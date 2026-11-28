@@ -1,16 +1,18 @@
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ImageOff, Images, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { groupColorStyle } from "../lib/groupStyle";
+import { useTintFlash } from "../lib/tintFlash";
 import { GRID_GAP, useEntranceWindow, useVirtualGrid, VirtualRow } from "../lib/virtualGrid";
 import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
 import { ImportJobTile, type ImportJob } from "./ImportJobs";
 import { TileShell } from "./PinShell";
 import { WorkflowBadge } from "./WorkflowBadge";
-import type { CardSummary } from "../lib/types";
+import type { CardSummary, GroupInfo } from "../lib/types";
 
 /** dataTransfer type used when dragging cards onto the groups panel. */
 export const CARD_DRAG_TYPE = "application/x-promptshelf-cards";
@@ -28,6 +30,8 @@ interface GridProps {
   selection: string[];
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
+  /** Group Appearance colours, resolved per tile so a colour edit re-tints the shelf. */
+  groups: GroupInfo[];
   /** The shelf's scroll container, used to window the rows. */
   scrollRef: RefObject<HTMLElement | null>;
 }
@@ -43,6 +47,10 @@ interface CardTileProps {
   onToggleSelect: (id: string) => void;
   selection: string[];
   onTogglePin: (id: string, pinned: boolean) => void;
+  /** The card's group Appearance colour; "" leaves the tile neutral. */
+  tint: string;
+  /** Group name behind the quiet colour dot. */
+  groupName: string;
 }
 
 function CardTileBase({
@@ -54,10 +62,15 @@ function CardTileBase({
   selected,
   onToggleSelect,
   selection,
-  onTogglePin
+  onTogglePin,
+  tint,
+  groupName
 }: CardTileProps) {
   const { formatDate, t, lang } = useI18n();
   const reduced = useReducedMotion();
+  const tintStyle = tint ? groupColorStyle(tint) : undefined;
+  const tinted = Boolean(tintStyle);
+  const tintFlash = useTintFlash(tint);
   const plural = pluralCategory(lang, card.variant_count);
   const variantLabel = t(`variant.more.${plural === "one" || plural === "few" || plural === "many" ? plural : "other"}`, { n: card.variant_count });
   const sheetTransition = { duration: reduced ? 0 : 0.4, ease: [0.32, 0.72, 0, 1] as const };
@@ -100,11 +113,16 @@ function CardTileBase({
       whileHover={reduced || selectMode || dragging ? "rest" : "spread"}
       whileFocus={reduced || selectMode ? "rest" : "spread"}
       className={`${entrance ? "anim-tile " : ""}group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-card border bg-card transition-[border-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:border-line-hover hover:shadow-tile-hover ${
+        tinted ? "tile-group" : ""
+      } ${
         dragging
-          ? "scale-[0.9] border-leaf-edge/80 shadow-none"
+          ? "scale-[0.9] border-leaf-edge/80 shadow-none tile-dragging"
           : "border-hairline"
       } ${card.pinned ? "tile-pinned" : ""}`}
-      style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
+      style={{
+        ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
+        ...tintStyle,
+      }}
       onClick={activate}
       role="button"
       tabIndex={0}
@@ -118,6 +136,18 @@ function CardTileBase({
         }
       }}
     >
+      {tinted && tintFlash > 0 && !reduced && (
+        <motion.span
+          key={`tint-${tintFlash}`}
+          inherit={false}
+          aria-hidden
+          className="tile-tint-flash"
+          initial={{ opacity: 0.8, scale: 0.96 }}
+          animate={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        />
+      )}
+
       {selectMode && (
         <span
           aria-hidden
@@ -258,7 +288,17 @@ function CardTileBase({
         </div>
 
         <div className="mt-auto flex items-center justify-between pt-2.5">
-          <span className="text-[11.5px] text-faint">{formatDate(card.created_at)}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-faint">
+            {tinted && (
+              <span
+                role="img"
+                aria-label={groupName || t("groups.default")}
+                title={groupName || t("groups.default")}
+                className="tile-group-dot"
+              />
+            )}
+            <span className="truncate">{formatDate(card.created_at)}</span>
+          </span>
           {card.rating > 0 ? (
             <span className="flex items-center gap-1 text-[11.5px] font-medium text-body">
               <Star size={11.5} className="fill-ink text-ink" />
@@ -287,7 +327,9 @@ const CardTile = memo(CardTileBase, (a: CardTileProps, b: CardTileProps) => (
   a.selection === b.selection &&
   a.onOpen === b.onOpen &&
   a.onToggleSelect === b.onToggleSelect &&
-  a.onTogglePin === b.onTogglePin
+  a.onTogglePin === b.onTogglePin &&
+  a.tint === b.tint &&
+  a.groupName === b.groupName
 ));
 
 interface CardRowProps {
@@ -300,6 +342,7 @@ interface CardRowProps {
   onOpen: (id: string) => void;
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
+  groupsById: Map<string, GroupInfo>;
 }
 
 /**
@@ -318,12 +361,14 @@ const CardRow = memo(function CardRow({
   selection,
   onOpen,
   onToggleSelect,
-  onTogglePin
+  onTogglePin,
+  groupsById
 }: CardRowProps) {
   return (
     <>
       {cards.slice(start, start + columns).map((card, column) => {
         const index = start + column;
+        const group = groupsById.get(card.group_id);
         return (
           <TileShell key={card.id} pinned={card.pinned}>
             <CardTile
@@ -336,6 +381,8 @@ const CardRow = memo(function CardRow({
               onToggleSelect={onToggleSelect}
               onTogglePin={onTogglePin}
               selection={selection}
+              tint={group?.color ?? ""}
+              groupName={group?.name ?? ""}
             />
           </TileShell>
         );
@@ -344,8 +391,9 @@ const CardRow = memo(function CardRow({
   );
 });
 
-export function CardGrid({ cards, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, scrollRef }: GridProps) {
+export function CardGrid({ cards, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, groups, scrollRef }: GridProps) {
   const entering = useEntranceWindow();
+  const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const { containerRef, columns, rows, totalHeight, measureRow, ready } = useVirtualGrid({
     count: cards.length,
     scrollRef,
@@ -390,6 +438,7 @@ export function CardGrid({ cards, jobs, onJobRetry, onJobDismiss, onOpen, select
                   onOpen={onOpen}
                   onToggleSelect={onToggleSelect}
                   onTogglePin={onTogglePin}
+                  groupsById={groupsById}
                 />
               </VirtualRow>
             );

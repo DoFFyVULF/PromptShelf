@@ -4,6 +4,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Layers, Pin, Star } from "lucide-react";
 import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { groupColorStyle } from "../lib/groupStyle";
+import { useTintFlash } from "../lib/tintFlash";
 import { GRID_GAP, useEntranceWindow, useVirtualGrid, VirtualRow } from "../lib/virtualGrid";
 import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
@@ -12,7 +14,7 @@ import { CARD_DRAG_TYPE } from "./Grid";
 import { LoraFamilyTile } from "./LoraFamilyTile";
 import { TileShell } from "./PinShell";
 import type { LoraFamily } from "../lib/loraFamilies";
-import type { LoraSummary } from "../lib/types";
+import type { GroupInfo, LoraSummary } from "../lib/types";
 
 interface LoraGridProps {
   loras: LoraSummary[];
@@ -29,6 +31,8 @@ interface LoraGridProps {
   onOpenFamily: (id: string) => void;
   /** Pins every variant in the group, so the deck floats to the top. */
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  /** Group Appearance colours, resolved per tile so a colour edit re-tints the shelf. */
+  groups: GroupInfo[];
   /** The shelf's scroll container, used to window the rows. */
   scrollRef: RefObject<HTMLElement | null>;
 }
@@ -43,6 +47,10 @@ interface LoraTileProps {
   selected: boolean;
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
+  /** The lora's group Appearance colour; "" leaves the tile neutral. */
+  tint: string;
+  /** Group name behind the quiet colour dot. */
+  groupName: string;
 }
 
 function LoraTileBase({
@@ -53,10 +61,15 @@ function LoraTileBase({
   selectMode,
   selected,
   onToggleSelect,
-  onTogglePin
+  onTogglePin,
+  tint,
+  groupName
 }: LoraTileProps) {
   const { formatDate, t } = useI18n();
   const reduced = useReducedMotion();
+  const tintStyle = tint ? groupColorStyle(tint) : undefined;
+  const tinted = Boolean(tintStyle);
+  const tintFlash = useTintFlash(tint);
   const [dragging, setDragging] = useState(false);
   // seeded once: a reorder must not replay the entrance animation
   const [stagger] = useState(() => Math.min(delay, 320));
@@ -90,9 +103,14 @@ function LoraTileBase({
   return (
     <article
       className={`${entrance ? "anim-tile " : ""}group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-card border bg-card transition-[border-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:border-line-hover hover:shadow-tile-hover ${
-        dragging ? "scale-[0.9] border-leaf-edge/80 shadow-none" : "border-hairline"
+        tinted ? "tile-group" : ""
+      } ${
+        dragging ? "scale-[0.9] border-leaf-edge/80 shadow-none tile-dragging" : "border-hairline"
       } ${lora.pinned ? "tile-pinned" : ""}`}
-      style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
+      style={{
+        ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
+        ...tintStyle,
+      }}
       onClick={activate}
       role="button"
       tabIndex={0}
@@ -106,6 +124,18 @@ function LoraTileBase({
         }
       }}
     >
+      {tinted && tintFlash > 0 && !reduced && (
+        <motion.span
+          key={`tint-${tintFlash}`}
+          inherit={false}
+          aria-hidden
+          className="tile-tint-flash"
+          initial={{ opacity: 0.8, scale: 0.96 }}
+          animate={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        />
+      )}
+
       {selectMode && (
         <span
           aria-hidden
@@ -223,7 +253,17 @@ function LoraTileBase({
 
         <div className="mt-auto flex items-center justify-between pt-2.5">
           {/* import date, not the CivitAI publish date */}
-          <span className="text-[11.5px] text-faint">{formatDate(lora.created_at)}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-faint">
+            {tinted && (
+              <span
+                role="img"
+                aria-label={groupName || t("groups.default")}
+                title={groupName || t("groups.default")}
+                className="tile-group-dot"
+              />
+            )}
+            <span className="truncate">{formatDate(lora.created_at)}</span>
+          </span>
           {lora.rating > 0 ? (
             <span className="flex items-center gap-1 text-[11.5px] font-medium text-body">
               <Star size={11.5} className="fill-ink text-ink" />
@@ -248,7 +288,9 @@ const LoraTile = memo(LoraTileBase, (a: LoraTileProps, b: LoraTileProps) => (
   a.selectMode === b.selectMode &&
   a.onOpen === b.onOpen &&
   a.onToggleSelect === b.onToggleSelect &&
-  a.onTogglePin === b.onTogglePin
+  a.onTogglePin === b.onTogglePin &&
+  a.tint === b.tint &&
+  a.groupName === b.groupName
 ));
 
 type LoraEntry =
@@ -267,6 +309,7 @@ interface LoraRowProps {
   onTogglePin: (id: string, pinned: boolean) => void;
   onOpenFamily: (id: string) => void;
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  groupsById: Map<string, GroupInfo>;
 }
 
 /**
@@ -285,7 +328,8 @@ const LoraRow = memo(function LoraRow({
   onToggleSelect,
   onTogglePin,
   onOpenFamily,
-  onToggleFamilyPin
+  onToggleFamilyPin,
+  groupsById
 }: LoraRowProps) {
   return (
     <>
@@ -306,6 +350,7 @@ const LoraRow = memo(function LoraRow({
             </TileShell>
           );
         }
+        const group = groupsById.get(entry.lora.group_id);
         return (
           <TileShell key={entry.key} pinned={entry.lora.pinned}>
             <LoraTile
@@ -317,6 +362,8 @@ const LoraRow = memo(function LoraRow({
               selected={selection.includes(entry.lora.id)}
               onToggleSelect={onToggleSelect}
               onTogglePin={onTogglePin}
+              tint={group?.color ?? ""}
+              groupName={group?.name ?? ""}
             />
           </TileShell>
         );
@@ -325,8 +372,9 @@ const LoraRow = memo(function LoraRow({
   );
 });
 
-export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, scrollRef }: LoraGridProps) {
+export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, groups, scrollRef }: LoraGridProps) {
   const entering = useEntranceWindow();
+  const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   // Members disappear from the grid and are represented by one deck tile at
   // the position of their newest member, so sorting stays intact. Building the
   // entries up front lets the virtual window count shelf rows, not members.
@@ -394,6 +442,7 @@ export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, select
                   onTogglePin={onTogglePin}
                   onOpenFamily={onOpenFamily}
                   onToggleFamilyPin={onToggleFamilyPin}
+                  groupsById={groupsById}
                 />
               </VirtualRow>
             );

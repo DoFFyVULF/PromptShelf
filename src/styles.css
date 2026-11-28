@@ -1113,6 +1113,103 @@ body {
   }
 }
 
+/* ------------------------------------------------------- group-tinted tiles
+
+   A group's Appearance colour is identity, not chrome: it never takes over the
+   ink/action grammar (buttons stay ink, links stay Action Blue, selection stays
+   emerald, pins stay gold). It lives in three quiet surfaces — one solid 2px
+   rule along the top edge, a soft wash on the paper and a tinted hairline
+   around it. Everything derives from a single resolved variable so all 20
+   palette keys and any custom #rrggbb read in both themes; a colour edit or a
+   card moving groups cross-fades on the same Apple curve as the rest of the
+   shelf. */
+
+.tile-group {
+  --tile-tint: var(--group-tint);
+  --tile-wash: 5%;
+
+  background-color: color-mix(in oklab, var(--tile-tint) var(--tile-wash), var(--color-card));
+  border-color: color-mix(in oklab, var(--tile-tint) 26%, var(--color-hairline));
+  transition:
+    background-color 0.42s var(--ease-apple),
+    border-color 0.42s var(--ease-apple),
+    box-shadow 0.2s var(--ease-apple),
+    transform 0.2s var(--ease-apple);
+}
+.dark .tile-group {
+  /* Custom hexes ship a lifted sibling; palette keys are already theme-aware. */
+  --tile-tint: var(--group-tint-dark, var(--group-tint));
+  --tile-wash: 9%;
+}
+.tile-group:hover {
+  border-color: color-mix(in oklab, var(--tile-tint) 52%, var(--color-line-hover));
+}
+
+/* The spine. A pinned tile keeps its single gilded rim instead, so two states
+   never stack two rules on the same edge. */
+.tile-group::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  height: 2px;
+  pointer-events: none;
+  background: var(--tile-tint);
+  opacity: 0.72;
+  transition:
+    background-color 0.42s var(--ease-apple),
+    opacity 0.3s var(--ease-apple);
+}
+.tile-group:hover::after,
+.tile-group:focus-visible::after {
+  opacity: 1;
+}
+.tile-group.tile-pinned::after {
+  opacity: 0;
+}
+.tile-group.tile-pinned,
+.tile-group.tile-pinned:hover {
+  border-color: color-mix(in oklab, var(--color-gold-edge) 82%, var(--color-hairline));
+}
+.tile-group.tile-dragging,
+.tile-group.tile-dragging:hover {
+  border-color: color-mix(in oklab, var(--color-leaf-icon) 78%, transparent);
+}
+
+/* A pin-prick of the group colour beside the date — the one place the group is
+   named, quiet enough to disappear on a single-group shelf. */
+.tile-group-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--tile-tint);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--tile-tint) 16%, transparent);
+}
+
+/* One-shot wash when a card is filed into another group (or its group's
+   Appearance colour is edited). Paint is static; only opacity and scale move,
+   so the blur stays on the compositor. */
+.tile-tint-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(
+    120% 95% at 50% 0%,
+    color-mix(in oklab, var(--tile-tint) 30%, transparent),
+    color-mix(in oklab, var(--tile-tint) 8%, transparent) 48%,
+    transparent 78%
+  );
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile-tint-flash {
+    display: none;
+  }
+}
+
 /* ----------------------------------------------------------- workflow seal */
 
 /* The seal lives in the card's meta row, not on the photo: a compact pill that

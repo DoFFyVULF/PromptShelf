@@ -1975,6 +1975,7 @@ function Shell() {
                   selection={selection}
                   onToggleSelect={toggleSelect}
                   onTogglePin={toggleCardPin}
+                  groups={groups}
                   scrollRef={scrollRef}
                 />
               </motion.div>
@@ -1994,6 +1995,7 @@ function Shell() {
                   selection={selection}
                   onToggleSelect={toggleSelect}
                   onTogglePin={toggleLoraPin}
+                  groups={loraGroups}
                   families={groupedFamilies}
                   onOpenFamily={setFamilyOpenId}
                   onToggleFamilyPin={toggleFamilyPin}
