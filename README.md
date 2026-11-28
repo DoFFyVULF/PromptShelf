@@ -87,9 +87,11 @@ nothing deletes it.
   A selection bar appears at the bottom: count, "Move to…", "Clear", "Done".
 - **Drag & drop cards into groups** — pick up a card and the groups panel slides out
   automatically. A shrunken copy of the card with its photo follows the cursor (with a count
-  badge when multiple cards are selected); the tile on the shelf shrinks and dims. Every group
-  becomes a target: a dashed emerald outline and an arrow on each row, the row under the cursor
-  fills with solid emerald. Drop — the cards move over. Selected cards can also be moved with the
+  badge when multiple cards are selected); the tile on the shelf shrinks and dims. During the drag
+  untouched groups stay quiet (keeping their own Appearance colour where set) — only the row under
+  the cursor lights up as the drop target (emerald, or the group's own Appearance colour), with a
+  matching arrow cue. Drop — the cards move over.
+  Selected cards can also be moved with the
   "Move here" button in the panel.
 - **Paste from clipboard** — ⌘V / Ctrl+V pastes a screenshot or a copied image file straight
   into a new card; prompt text pastes into the field as usual.
