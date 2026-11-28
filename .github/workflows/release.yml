@@ -58,27 +58,32 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.2.7**
+            **What's new in v0.2.8**
 
-            **The shelf keeps only what you can see**
+            **Prompts speak your language**
 
-            - Both shelves now render just the rows on screen plus two overscan rows, so even a very large library holds roughly 30–50 tiles in the DOM instead of every card. Cards keep their real, variable height — tags wrap, prompts run long — because each row is measured and cached, and rows that have not been measured yet use an estimate based on the actual column width.
-            - Rows are positioned at cached offsets, and when a row above the viewport changes height the scroll offset is nudged by the same amount. The shelf never jumps while it measures, while you filter, or while a card pins. LoRA family decks are collapsed into one entry before rows are counted, and import jobs stay above the list so their exits still animate.
-            - Covers decode asynchronously and fade in once ready instead of popping in mid-scroll. The entrance stagger plays only on the first beat; rows that scroll into view later fade quietly, and reduced-motion preferences are respected. The result is that WebView2 no longer decodes and holds bitmaps for the whole library at once.
+            - A translate button in the prompt header swaps the page you are reading for its translation in place. The stored text is never touched: the same button puts the original back, and while a translation is shown a small language chip sits beside the "Prompt" label — click it to return to the original. Copy follows what you see: the pager's copy button, the detail footer and ⌘/Ctrl+C all copy the translation while it is on screen.
+            - The target language lives in Settings → Translation. If none is set, the button opens a small bubble right under it whose "Set up" button jumps straight to that section — no hunting through the dialog. Prompts are translated on demand with Google Translate, so no API key is needed.
+            - Prompt tags are protected: `<lora:…>`, `<embedding:…>` and their kin are masked before the request and restored byte for byte, so a model name is never "translated". A 40,000-character cap and a session cache on both sides keep repeat toggles instant and a runaway paste harmless.
+            - The swap is quiet: the new text fades in from a soft blur while the old one leaves, a single hairline sweeps the top edge while the request is in flight, and one sheen marks arrival. All of it respects reduced motion, and the page counter stays pinned to the same spot even when a translation changes the length of the text.
 
-            **The shelf holds still**
+            **Groups wear their own colors**
 
-            - Tiles no longer jitter sideways in narrow windows. The shelf sat right on a column boundary, and a scrollbar appearing or disappearing shifted the content width by about 15px — flipping the grid between two and three columns and sliding every card. The scrollbar track is now reserved, the column switch has a small dead zone, and pin feedback lives in the bloom and lift rather than a spring flight, so a re-measured row cannot add motion on top of the width.
+            - Group appearance goes beyond the fixed palette: a collapsible custom section offers 12 hues with 5 shades each, a validated HEX field and the native color picker. Values normalise to `#rrggbb`, are validated by the backend, and are lifted in dark mode so a hand-picked dark color stays legible on the near-black shelf.
+            - Color is identity, not chrome. The selected group, the group picker and the groups panel now take their selection state from the group's own color — untouched groups keep the emerald accent — and every card on the shelf carries its group quietly: a 2px spine along the top edge, a soft wash in the paper, a tinted hairline and a pin-prick dot beside the date. A pinned card keeps its gilded rim instead, so the two states never stack.
+            - Filing a card into another group, or editing its group's color, plays one short wash in the new color — never on first paint, and never when the virtual shelf remounts a row while you scroll.
+            - While you drag a card, only the row under the pointer is a live destination; the rest stay neutral or keep their own color, so the panel reads as one target instead of a wall of green.
+            - Every group row, Home included, now reserves the same action slot, so names and counters no longer shift sideways when you switch between the default group and a created one.
 
-            **A pinned card opens gilded**
+            **Quick switches**
 
-            - Card and LoRA detail now inherit the pin state of the tile they were opened from. A pinned item opens as a two-tone gilded panel: the photo half carries the exact warm tint of its tile, the info half a quieter ivory, and a single metal hairline runs across the top like the tile's gilded rim.
-            - The pin seal sits in the corner of the photo half, beside a gold "Pinned" label. One click there toggles the pin in place and recolors the whole panel, so the modal always reads as the opened version of the card on the main screen — no trip back to the shelf.
+            - Ctrl+Tab cycles through the groups of the active shelf, Shift+Ctrl+Tab goes back, in the same order the panel shows them. Ctrl is used on macOS too, since ⌘+Tab belongs to the system. The shortcut only fires on the plain grid — never behind an open editor, viewer or dialog.
+            - The sort menu gained "With workflow": the prompt shelf narrows to cards carrying a ComfyUI graph, newest first. It behaves like a filter — clearing filters leaves it, an empty result reads as "nothing matched", and pinning still works inside the narrowed list.
+            - The sort panel now follows its trigger every animation frame, so it stays glued to the pill even when the header is mid-glide or a badge pops in.
 
             **Small things**
 
-            - Creating a LoRA now drops it into the group you are looking at, instead of wherever the shelf happened to be sorted.
-            - PromptShelf is now MIT-licensed.
+            - The translate button now joins copy, edit and delete in the shared hover reveal instead of sitting alone in the header; the language badge stays visible as metadata, and keyboard focus still reveals the whole tool row.
 
             ---
 
