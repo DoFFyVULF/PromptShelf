@@ -114,6 +114,107 @@ const MODEL_DEFAULTS = {
   nsfw: "None",
 };
 
+// Explore is unmounted whenever the shelf takes over, so filter state has to
+// live outside the component to survive leaving the room (and app restarts).
+type ImageFilters = {
+  sort: string;
+  period: string;
+  base: string;
+  nsfw: string;
+};
+type ModelFilters = {
+  sort: string;
+  period: string;
+  base: string;
+  type: string;
+  tag: string;
+  technique: string;
+  generation: boolean;
+  platform: boolean;
+  early: boolean;
+  nsfw: string;
+  query: string;
+};
+type BrowseFilterState = {
+  tab: Tab;
+  images: ImageFilters;
+  models: ModelFilters;
+};
+
+const FILTERS_KEY = "ps-browse-filters";
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function boolOr(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function enumOr(
+  value: unknown,
+  allowed: readonly string[],
+  fallback: string,
+): string {
+  return typeof value === "string" && allowed.includes(value) ? value : fallback;
+}
+
+function readBrowseFilters(): BrowseFilterState {
+  const fallback: BrowseFilterState = {
+    tab: "images",
+    images: { ...IMAGE_DEFAULTS },
+    models: { ...MODEL_DEFAULTS, query: "" },
+  };
+  try {
+    const raw = window.localStorage.getItem(FILTERS_KEY);
+    if (!raw) return fallback;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return fallback;
+    const state = saved as Record<string, unknown>;
+    const images =
+      state.images && typeof state.images === "object"
+        ? (state.images as Record<string, unknown>)
+        : {};
+    const models =
+      state.models && typeof state.models === "object"
+        ? (state.models as Record<string, unknown>)
+        : {};
+    return {
+      tab: state.tab === "models" ? "models" : "images",
+      images: {
+        sort: stringOr(images.sort, IMAGE_DEFAULTS.sort),
+        period: enumOr(images.period, PERIODS, IMAGE_DEFAULTS.period),
+        base: stringOr(images.base, IMAGE_DEFAULTS.base),
+        nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
+      },
+      models: {
+        sort: stringOr(models.sort, MODEL_DEFAULTS.sort),
+        period: enumOr(models.period, PERIODS, MODEL_DEFAULTS.period),
+        base: stringOr(models.base, MODEL_DEFAULTS.base),
+        type: stringOr(models.type, MODEL_DEFAULTS.type),
+        tag: stringOr(models.tag, MODEL_DEFAULTS.tag),
+        technique: stringOr(models.technique, MODEL_DEFAULTS.technique),
+        generation: boolOr(models.generation, MODEL_DEFAULTS.generation),
+        platform: boolOr(models.platform, MODEL_DEFAULTS.platform),
+        early: boolOr(models.early, MODEL_DEFAULTS.early),
+        // The models endpoint only accepts the two ends of the NSFW scale.
+        nsfw: enumOr(models.nsfw, ["None", "X"], MODEL_DEFAULTS.nsfw),
+        query: stringOr(models.query, ""),
+      },
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBrowseFilters(state: BrowseFilterState): void {
+  try {
+    window.localStorage.setItem(FILTERS_KEY, JSON.stringify(state));
+  } catch {
+    /* private mode / full storage — filters still work for this session */
+  }
+}
+
 const IMAGE_SORT_KEYS: Record<string, DictKey> = {
   "Most Reactions": "browse.sort.mostReactions",
   "Most Comments": "browse.sort.mostComments",
@@ -533,30 +634,41 @@ export function CivitaiBrowser({
   const { toast } = useToast();
   const reduce = useReducedMotion() ?? false;
 
-  const [tab, setTab] = useState<Tab>("images");
+  // Read once per mount so every filter starts from the last session's values.
+  const [initialFilters] = useState(readBrowseFilters);
+
+  const [tab, setTab] = useState<Tab>(initialFilters.tab);
   const [domain, setDomain] = useState<BrowseDomain>(() =>
     window.localStorage.getItem("ps-browse-domain") === "red" ? "red" : "com",
   );
 
-  const [imageSort, setImageSort] = useState(IMAGE_DEFAULTS.sort);
-  const [imagePeriod, setImagePeriod] = useState(IMAGE_DEFAULTS.period);
-  const [imageBase, setImageBase] = useState(IMAGE_DEFAULTS.base);
-  const [imageNsfw, setImageNsfw] = useState(IMAGE_DEFAULTS.nsfw);
+  const [imageSort, setImageSort] = useState(initialFilters.images.sort);
+  const [imagePeriod, setImagePeriod] = useState(initialFilters.images.period);
+  const [imageBase, setImageBase] = useState(initialFilters.images.base);
+  const [imageNsfw, setImageNsfw] = useState(initialFilters.images.nsfw);
 
-  const [modelSort, setModelSort] = useState(MODEL_DEFAULTS.sort);
-  const [modelPeriod, setModelPeriod] = useState(MODEL_DEFAULTS.period);
-  const [modelBase, setModelBase] = useState(MODEL_DEFAULTS.base);
-  const [modelType, setModelType] = useState(MODEL_DEFAULTS.type);
-  const [modelTag, setModelTag] = useState(MODEL_DEFAULTS.tag);
-  const [modelTechnique, setModelTechnique] = useState(MODEL_DEFAULTS.technique);
-  const [modelGeneration, setModelGeneration] = useState(
-    MODEL_DEFAULTS.generation,
+  const [modelSort, setModelSort] = useState(initialFilters.models.sort);
+  const [modelPeriod, setModelPeriod] = useState(initialFilters.models.period);
+  const [modelBase, setModelBase] = useState(initialFilters.models.base);
+  const [modelType, setModelType] = useState(initialFilters.models.type);
+  const [modelTag, setModelTag] = useState(initialFilters.models.tag);
+  const [modelTechnique, setModelTechnique] = useState(
+    initialFilters.models.technique,
   );
-  const [modelPlatform, setModelPlatform] = useState(MODEL_DEFAULTS.platform);
-  const [modelEarly, setModelEarly] = useState(MODEL_DEFAULTS.early);
-  const [modelNsfw, setModelNsfw] = useState(MODEL_DEFAULTS.nsfw);
-  const [modelQuery, setModelQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [modelGeneration, setModelGeneration] = useState(
+    initialFilters.models.generation,
+  );
+  const [modelPlatform, setModelPlatform] = useState(
+    initialFilters.models.platform,
+  );
+  const [modelEarly, setModelEarly] = useState(initialFilters.models.early);
+  const [modelNsfw, setModelNsfw] = useState(initialFilters.models.nsfw);
+  const [modelQuery, setModelQuery] = useState(initialFilters.models.query);
+  // Seed the debounced value too, so the first request already uses the
+  // restored search instead of briefly showing an unfiltered wall.
+  const [debouncedQuery, setDebouncedQuery] = useState(
+    initialFilters.models.query,
+  );
 
   const [enums, setEnums] = useState<BrowseEnums | null>(null);
   const [images, setImages] = useState<BrowseImage[]>([]);
@@ -574,6 +686,50 @@ export function CivitaiBrowser({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const wall = useWallColumns();
+
+  // Save after every change, so leaving Explore — or quitting the app while
+  // it is open — cannot drop the last adjustment.
+  useEffect(() => {
+    writeBrowseFilters({
+      tab,
+      images: {
+        sort: imageSort,
+        period: imagePeriod,
+        base: imageBase,
+        nsfw: imageNsfw,
+      },
+      models: {
+        sort: modelSort,
+        period: modelPeriod,
+        base: modelBase,
+        type: modelType,
+        tag: modelTag,
+        technique: modelTechnique,
+        generation: modelGeneration,
+        platform: modelPlatform,
+        early: modelEarly,
+        nsfw: modelNsfw,
+        query: modelQuery,
+      },
+    });
+  }, [
+    tab,
+    imageSort,
+    imagePeriod,
+    imageBase,
+    imageNsfw,
+    modelSort,
+    modelPeriod,
+    modelBase,
+    modelType,
+    modelTag,
+    modelTechnique,
+    modelGeneration,
+    modelPlatform,
+    modelEarly,
+    modelNsfw,
+    modelQuery,
+  ]);
 
   // ------------------------------------------------------------ enums
 
