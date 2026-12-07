@@ -80,8 +80,14 @@ pub fn find_inner(dir: &Path, input: &DuplicateCheckInput) -> Result<Vec<Duplica
 }
 
 #[tauri::command]
-pub fn check_duplicates(state: tauri::State<'_, crate::AppState>, input: DuplicateCheckInput) -> Result<Vec<DuplicateHit>, String> {
-    find_inner(&state.dir, &input)
+pub async fn check_duplicates(
+    state: tauri::State<'_, crate::AppState>,
+    input: DuplicateCheckInput,
+) -> Result<Vec<DuplicateHit>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || find_inner(&dir, &input))
+        .await
+        .map_err(es)?
 }
 
 // ---------------------------------------------------------------- migration

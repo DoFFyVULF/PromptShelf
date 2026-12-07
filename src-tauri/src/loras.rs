@@ -863,8 +863,14 @@ pub fn find_lora_duplicates(dir: &Path, input: &DuplicateCheckInput) -> Result<V
 // ---------------------------------------------------------------- commands (thin wrappers)
 
 #[tauri::command]
-pub fn list_loras(state: tauri::State<'_, crate::AppState>, filter: ListFilter) -> Result<Vec<LoraSummary>, String> {
-    list_loras_inner(&state.dir, &filter)
+pub async fn list_loras(
+    state: tauri::State<'_, crate::AppState>,
+    filter: ListFilter,
+) -> Result<Vec<LoraSummary>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_loras_inner(&dir, &filter))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -872,9 +878,18 @@ pub fn get_lora(state: tauri::State<'_, crate::AppState>, id: String) -> Result<
     get_lora_inner(&state.dir, &id)
 }
 
+// Same reason as `cards::create_card`: a CivitAI LoRA import can stage up to
+// 24 previews, and compressing them on the main thread freezes the window for
+// as long as the encodes take.
 #[tauri::command]
-pub fn create_lora(state: tauri::State<'_, crate::AppState>, input: NewLoraInput) -> Result<LoraDetail, String> {
-    create_lora_inner(&state.dir, input)
+pub async fn create_lora(
+    state: tauri::State<'_, crate::AppState>,
+    input: NewLoraInput,
+) -> Result<LoraDetail, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || create_lora_inner(&dir, input))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -888,8 +903,15 @@ pub fn delete_lora(state: tauri::State<'_, crate::AppState>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn add_lora_image(state: tauri::State<'_, crate::AppState>, lora: String, path: String) -> Result<ImageInfo, String> {
-    add_lora_image_inner(&state.dir, &lora, &path)
+pub async fn add_lora_image(
+    state: tauri::State<'_, crate::AppState>,
+    lora: String,
+    path: String,
+) -> Result<ImageInfo, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || add_lora_image_inner(&dir, &lora, &path))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -912,8 +934,11 @@ pub fn set_lora_pinned(
 }
 
 #[tauri::command]
-pub fn list_lora_tags(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
-    list_lora_tags_inner(&state.dir)
+pub async fn list_lora_tags(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_lora_tags_inner(&dir))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -952,11 +977,14 @@ pub fn move_loras(state: tauri::State<'_, crate::AppState>, input: MoveCardsInpu
 }
 
 #[tauri::command]
-pub fn check_lora_duplicates(
+pub async fn check_lora_duplicates(
     state: tauri::State<'_, crate::AppState>,
     input: DuplicateCheckInput,
 ) -> Result<Vec<DuplicateHit>, String> {
-    find_lora_duplicates(&state.dir, &input)
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || find_lora_duplicates(&dir, &input))
+        .await
+        .map_err(es)?
 }
 
 #[cfg(test)]
