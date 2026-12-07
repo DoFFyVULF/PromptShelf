@@ -1,0 +1,33 @@
+name: Retry failed Release
+
+# GitHub's hosted macOS pool occasionally fails before a job even starts:
+#   "The job was not acquired by Runner of type hosted even after multiple
+#    attempts" + "Internal server error. Correlation ID: …"
+# That is infrastructure noise, not a broken build, so re-run the failed jobs
+# of a release automatically — up to two extra attempts. Successful jobs
+# (e.g. the Windows build) are left untouched.
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    # attempt 1 failed → retry (attempt 2), attempt 2 failed → retry (attempt 3),
+    # attempt 3 failed → stop and leave it to a human.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run failed jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: gh run rerun "$RUN_ID" --failed --repo "$REPO"

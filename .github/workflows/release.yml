@@ -20,18 +20,25 @@ jobs:
       matrix:
         include:
           # Universal mac build: one .dmg for Apple Silicon and Intel.
-          - platform: macos-latest
+          # Deliberately an Intel runner: GitHub's arm64 macOS pool
+          # (macos-latest / macos-15) regularly runs out of capacity and the
+          # job dies before it starts with "The job was not acquired by Runner
+          # of type hosted". The Intel image has no such queue crunch, more
+          # CPU/RAM, and still produces a universal binary by cross-compiling
+          # the aarch64 slice.
+          - platform: macos-15-intel
             args: --target universal-apple-darwin
           - platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
