@@ -9,6 +9,7 @@ import type {
   CardSummary,
   CivitaiImport,
   CivitaiLoraImport,
+  DarkVariant,
   DuplicateHit,
   GroupInfo,
   Lang,
@@ -64,7 +65,12 @@ import type {
   BrowseImportOutcome,
 } from "./lib/civitaiBrowse";
 import { CornerDownRight, ListChecks, X } from "lucide-react";
-import { applyTheme, onSystemThemeChange, themeFromStorage } from "./lib/theme";
+import {
+  applyTheme,
+  darkVariantFromStorage,
+  onSystemThemeChange,
+  themeFromStorage,
+} from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 
@@ -196,16 +202,18 @@ function Shell() {
   const [loraSort, setLoraSort] = useState<Sort>("newest");
 
   const [theme, setTheme] = useState<Theme>(themeFromStorage);
+  const [darkVariant, setDarkVariant] = useState<DarkVariant>(darkVariantFromStorage);
 
   useEffect(() => {
-    applyTheme(theme);
+    applyTheme(theme, darkVariant);
     window.localStorage.setItem("ps-theme", theme);
-  }, [theme]);
+    window.localStorage.setItem("ps-dark-variant", darkVariant);
+  }, [theme, darkVariant]);
 
   useEffect(() => {
     if (theme !== "system") return;
-    return onSystemThemeChange(() => applyTheme("system"));
-  }, [theme]);
+    return onSystemThemeChange(() => applyTheme("system", darkVariant));
+  }, [theme, darkVariant]);
 
   // ---------------------------------------------------------------- groups
 
@@ -484,7 +492,9 @@ function Shell() {
       setLang(s.lang);
       window.localStorage.setItem("ps-lang", s.lang);
       setTheme(s.theme);
+      setDarkVariant(s.dark_variant ?? "classic");
       window.localStorage.setItem("ps-theme", s.theme);
+      window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
     } catch {
       setLoadError(true);
     }
@@ -1955,6 +1965,18 @@ function Shell() {
     [setTheme],
   );
 
+  const switchDarkVariant = useCallback(
+    (v: DarkVariant) => {
+      setDarkVariant(v);
+      window.localStorage.setItem("ps-dark-variant", v);
+      void api
+        .setSettings({ dark_variant: v })
+        .then((s) => setSettings(s))
+        .catch(() => undefined);
+    },
+    [setDarkVariant],
+  );
+
   // ---------------------------------------------------------------- render
 
   const activeCards = mode === "prompt" ? cards : loras;
@@ -2303,6 +2325,8 @@ function Shell() {
           onLang={switchLang}
           theme={theme}
           onTheme={switchTheme}
+          darkVariant={darkVariant}
+          onDarkVariant={switchDarkVariant}
           onClose={() => {
             setSettingsOpen(false);
             setSettingsFocus(null);

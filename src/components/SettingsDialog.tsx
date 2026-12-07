@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Download, Upload, FolderOpen, Loader2, Eye, EyeOff, Pencil, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
 import { save as saveFileDialog, open as openFileDialog, message } from "@tauri-apps/plugin-dialog";
@@ -7,7 +7,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
 import type { UpdateAvailability } from "../lib/useUpdateCheck";
-import type { AppSettings, Lang, LibraryPaths, Theme } from "../lib/types";
+import type { AppSettings, DarkVariant, Lang, LibraryPaths, Theme } from "../lib/types";
 import { TRANSLATE_LANGUAGES } from "../lib/translateLanguages";
 import { Dialog } from "./Dialog";
 import { useToast } from "./Toasts";
@@ -23,6 +23,8 @@ interface SettingsDialogProps {
   onLang: (l: Lang) => void;
   theme: Theme;
   onTheme: (t: Theme) => void;
+  darkVariant: DarkVariant;
+  onDarkVariant: (v: DarkVariant) => void;
   onClose: () => void;
   onSaved: (s: AppSettings) => void;
   onImported: () => void;
@@ -80,7 +82,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
 
@@ -92,6 +94,9 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   const [version, setVersion] = useState("");
   const translationRef = useRef<HTMLElement>(null);
   const [translationFlash, setTranslationFlash] = useState(false);
+  const [darkHover, setDarkHover] = useState(false);
+  const darkHoverRef = useRef<HTMLDivElement>(null);
+  const darkCloseTimer = useRef<number | null>(null);
 
   useEffect(() => {
     getVersion().then(setVersion).catch(() => undefined);
@@ -109,6 +114,19 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
       setKeyEditing(false);
     }
   }, [open, settings]);
+
+  useEffect(
+    () => () => {
+      if (darkCloseTimer.current !== null) window.clearTimeout(darkCloseTimer.current);
+    },
+    [],
+  );
+
+  // Theme switches are applied live from the header control, so keep the
+  // draft's copy in step before a later Save writes all settings at once.
+  useEffect(() => {
+    setDraft((d) => ({ ...d, theme, dark_variant: darkVariant }));
+  }, [theme, darkVariant]);
 
   // The card's "translation isn't set up" bubble opens the dialog here:
   // scroll the row into view once the panel has its final height, then let a
@@ -140,6 +158,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           originals: next.originals,
           thumbs: next.thumbs,
           theme: next.theme,
+          dark_variant: next.dark_variant,
           civitai_api_key: next.civitai_api_key ?? "",
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
@@ -277,6 +296,39 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
     }
   }, [t, toast]);
 
+  // Hovering the moon reveals the night-palette slider; focus opens it too so
+  // the same control is reachable from the keyboard. The timer and the bridge
+  // below keep the popover alive while the pointer crosses the small gap.
+  const openDark = () => {
+    if (darkCloseTimer.current !== null) {
+      window.clearTimeout(darkCloseTimer.current);
+      darkCloseTimer.current = null;
+    }
+    setDarkHover(true);
+  };
+  const closeDark = () => {
+    if (darkCloseTimer.current !== null) window.clearTimeout(darkCloseTimer.current);
+    darkCloseTimer.current = window.setTimeout(() => {
+      darkCloseTimer.current = null;
+      setDarkHover(false);
+    }, 180);
+  };
+  const trackDarkHover = (e: MouseEvent | FocusEvent) => {
+    const target = e.target as HTMLElement;
+    if (!darkHoverRef.current?.contains(target)) return;
+    if (target.closest("[data-dark-popover], [data-dark-bridge]")) {
+      openDark();
+      return;
+    }
+    if (
+      target.closest("button")?.getAttribute("aria-label") === t("settings.theme.dark")
+    ) {
+      openDark();
+    } else {
+      closeDark();
+    }
+  };
+
   return (
     <Dialog open={open} onClose={onClose} labelledBy="settings-title" width={580}>
       <div className="flex items-center justify-between px-7 pt-6 pb-1">
@@ -295,7 +347,13 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                 <label className="block text-[13.5px] font-medium text-ink">{t("settings.theme")}</label>
                 <p className="mt-0.5 text-[11.5px] text-faint">{t("settings.theme.hint")}</p>
               </div>
-              <div className="justify-self-end">
+              <div
+                ref={darkHoverRef}
+                className="relative justify-self-end"
+                onMouseOver={trackDarkHover}
+                onMouseLeave={closeDark}
+                onFocusCapture={trackDarkHover}
+              >
                 <SegmentedControl
                   id="theme"
                   ariaLabel={t("settings.theme")}
@@ -327,6 +385,110 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                     }
                   ]}
                 />
+
+                <AnimatePresence>
+                  {darkHover && (
+                    <>
+                      <div
+                        data-dark-bridge
+                        aria-hidden
+                        className="absolute top-full right-0 h-[10px] w-[246px]"
+                      />
+                      <motion.div
+                        data-dark-popover
+                        initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                        transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+                        className="absolute top-[calc(100%+10px)] right-0 z-30 w-[246px] rounded-[16px] border border-hairline bg-card/95 p-3 shadow-panel backdrop-blur-xl"
+                      >
+                      <div className="mb-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-faint">
+                          {t("settings.darkVariant")}
+                        </span>
+                        <span className="text-[10.5px] text-faint">
+                          {darkVariant === "gallery"
+                            ? t("settings.darkVariant.gallery")
+                            : t("settings.darkVariant.classic")}
+                        </span>
+                      </div>
+
+                      <div
+                        role="radiogroup"
+                        aria-label={t("settings.darkVariant")}
+                        className="relative flex rounded-full border border-hairline bg-canvas/60 p-0.5"
+                      >
+                        {(["classic", "gallery"] as DarkVariant[]).map((v) => {
+                          const active = darkVariant === v;
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => onDarkVariant(v)}
+                              className="relative z-0 flex h-7 flex-1 cursor-pointer items-center justify-center rounded-full"
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="dark-variant-knob"
+                                  transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                                  className="absolute inset-0 rounded-full bg-ink"
+                                />
+                              )}
+                              <span
+                                className={`relative z-10 text-[11.5px] font-medium ${
+                                  active ? "text-on-ink" : "text-muted"
+                                }`}
+                              >
+                                {t(
+                                  v === "gallery"
+                                    ? "settings.darkVariant.gallery"
+                                    : "settings.darkVariant.classic",
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        {(["classic", "gallery"] as DarkVariant[]).map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => onDarkVariant(v)}
+                            className={`rounded-[10px] border p-1.5 text-left transition-colors ${
+                              darkVariant === v
+                                ? "border-line-active"
+                                : "border-hairline hover:border-line-hover"
+                            }`}
+                          >
+                            <span className="flex h-4 overflow-hidden rounded-[5px]">
+                              <span
+                                className="flex-1"
+                                style={{ background: v === "gallery" ? "#0b0b0d" : "#19191b" }}
+                              />
+                              <span
+                                className="flex-1"
+                                style={{ background: v === "gallery" ? "#17171a" : "#272729" }}
+                              />
+                            </span>
+                            <span className="mt-1 block text-[10px] text-muted">
+                              {v === "gallery"
+                                ? t("settings.darkVariant.gallery")
+                                : t("settings.darkVariant.classic")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-[10.5px] leading-snug text-faint">
+                        {t("settings.darkVariant.hint")}
+                      </p>
+                    </motion.div>
+                    </>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
 
