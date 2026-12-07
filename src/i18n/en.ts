@@ -389,9 +389,6 @@ export const en = {
   "browse.back": "Back to shelf",
   "browse.tab.images": "Images",
   "browse.tab.models": "Models",
-  "browse.domain.com": "Safe",
-  "browse.domain.red": "Full",
-  "browse.domain.hint": "civitai.com shows the safe catalogue; civitai.red shows everything.",
   "browse.settings": "API key and settings",
 
   "browse.filter.sort": "Sort",

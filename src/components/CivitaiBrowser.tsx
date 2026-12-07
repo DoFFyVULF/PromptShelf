@@ -60,6 +60,10 @@ type Tab = "images" | "models";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 
+// The Safe/Full switch carried no useful choice, so Explore always reads the
+// full catalogue now. The Rust client already adds the headers .red expects.
+const BROWSE_DOMAIN: BrowseDomain = "red";
+
 const IMAGE_SORTS = [
   "Most Reactions",
   "Most Comments",
@@ -638,9 +642,7 @@ export function CivitaiBrowser({
   const [initialFilters] = useState(readBrowseFilters);
 
   const [tab, setTab] = useState<Tab>(initialFilters.tab);
-  const [domain, setDomain] = useState<BrowseDomain>(() =>
-    window.localStorage.getItem("ps-browse-domain") === "red" ? "red" : "com",
-  );
+  const domain = BROWSE_DOMAIN;
 
   const [imageSort, setImageSort] = useState(initialFilters.images.sort);
   const [imagePeriod, setImagePeriod] = useState(initialFilters.images.period);
@@ -1031,11 +1033,6 @@ export function CivitaiBrowser({
     }
   };
 
-  const switchDomain = (next: BrowseDomain) => {
-    setDomain(next);
-    window.localStorage.setItem("ps-browse-domain", next);
-  };
-
   const label = (value: string, keys: Record<string, DictKey>) =>
     keys[value] ? t(keys[value]) : value;
 
@@ -1195,30 +1192,6 @@ export function CivitaiBrowser({
                       )}
                     </span>
                   </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            className="hidden shrink-0 items-center rounded-full border border-hairline bg-card/55 p-1 sm:flex"
-            title={t("browse.domain.hint")}
-          >
-            {(["com", "red"] as const).map((value) => {
-              const active = domain === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => switchDomain(value)}
-                  className={`h-7 cursor-pointer rounded-full px-2.5 text-[11.5px] font-semibold transition-colors duration-200 ${
-                    active ? "bg-white text-[#05111c]" : "text-muted hover:text-ink"
-                  }`}
-                >
-                  {t(
-                    value === "com" ? "browse.domain.com" : "browse.domain.red",
-                  )}
                 </button>
               );
             })}

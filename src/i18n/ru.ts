@@ -389,9 +389,6 @@ export const ru: Record<DictKey, string> = {
   "browse.back": "Назад к полке",
   "browse.tab.images": "Изображения",
   "browse.tab.models": "Модели",
-  "browse.domain.com": "Безопасный",
-  "browse.domain.red": "Полный",
-  "browse.domain.hint": "civitai.com показывает безопасный каталог, civitai.red — весь контент.",
   "browse.settings": "API-ключ и настройки",
 
   "browse.filter.sort": "Сортировка",
