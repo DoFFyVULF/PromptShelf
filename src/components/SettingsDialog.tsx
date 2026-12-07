@@ -7,8 +7,9 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
 import type { UpdateAvailability } from "../lib/useUpdateCheck";
-import type { AppSettings, DarkVariant, Lang, LibraryPaths, Theme } from "../lib/types";
+import type { AppSettings, CardStyle, DarkVariant, Lang, LibraryPaths, Theme } from "../lib/types";
 import { TRANSLATE_LANGUAGES } from "../lib/translateLanguages";
+import { CardStylePicker } from "./CardStylePicker";
 import { Dialog } from "./Dialog";
 import { useToast } from "./Toasts";
 import { SegmentedControl } from "./SegmentedControl";
@@ -25,6 +26,8 @@ interface SettingsDialogProps {
   onTheme: (t: Theme) => void;
   darkVariant: DarkVariant;
   onDarkVariant: (v: DarkVariant) => void;
+  cardStyle: CardStyle;
+  onCardStyle: (v: CardStyle) => void;
   onClose: () => void;
   onSaved: (s: AppSettings) => void;
   onImported: () => void;
@@ -82,7 +85,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
 
@@ -122,11 +125,12 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
     [],
   );
 
-  // Theme switches are applied live from the header control, so keep the
-  // draft's copy in step before a later Save writes all settings at once.
+  // Theme and card-style switches are applied live from the header control,
+  // so keep the draft's copy in step before a later Save writes all settings
+  // at once.
   useEffect(() => {
-    setDraft((d) => ({ ...d, theme, dark_variant: darkVariant }));
-  }, [theme, darkVariant]);
+    setDraft((d) => ({ ...d, theme, dark_variant: darkVariant, card_style: cardStyle }));
+  }, [theme, darkVariant, cardStyle]);
 
   // The card's "translation isn't set up" bubble opens the dialog here:
   // scroll the row into view once the panel has its final height, then let a
@@ -159,6 +163,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           thumbs: next.thumbs,
           theme: next.theme,
           dark_variant: next.dark_variant,
+          card_style: next.card_style,
           civitai_api_key: next.civitai_api_key ?? "",
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
@@ -514,6 +519,18 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                   }))}
                 />
               </div>
+            </div>
+
+            {/* Card language: both shelves, one switch. The minis are the
+                label, so the choice reads at a glance instead of in words. */}
+            <div className="pt-1">
+              <label className="block text-[13.5px] font-medium text-ink">
+                {t("settings.cardStyle")}
+              </label>
+              <p className="mt-0.5 mb-2.5 text-[11.5px] text-faint">
+                {t("settings.cardStyle.hint")}
+              </p>
+              <CardStylePicker value={cardStyle} onChange={onCardStyle} />
             </div>
           </div>
         </section>

@@ -376,6 +376,11 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                     s.dark_variant = v;
                 }
             }
+            "card_style" => {
+                if crate::models::is_valid_card_style(&v) {
+                    s.card_style = v;
+                }
+            }
             "civitai_api_key" => s.civitai_api_key = v,
             "lora_previews" => {
                 if let Ok(n) = v.parse::<u32>() {
@@ -450,6 +455,11 @@ pub fn set_settings(
     if let Some(v) = patch.dark_variant {
         if crate::models::is_valid_dark_variant(&v) {
             put_setting(&conn, "dark_variant", &v)?;
+        }
+    }
+    if let Some(v) = patch.card_style {
+        if crate::models::is_valid_card_style(&v) {
+            put_setting(&conn, "card_style", &v)?;
         }
     }
     if let Some(v) = patch.civitai_api_key {

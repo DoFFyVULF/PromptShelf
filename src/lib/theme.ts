@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { DarkVariant, Theme } from "./types";
+import type { CardStyle, DarkVariant, Theme } from "./types";
 
 /**
  * Theme plumbing: `.dark` on <html> flips the token set, and `.dark-gallery`
@@ -25,6 +25,14 @@ export function themeFromStorage(): Theme {
 export function darkVariantFromStorage(): DarkVariant {
   return window.localStorage.getItem("ps-dark-variant") === "gallery"
     ? "gallery"
+    : "classic";
+}
+
+/** The card language is read straight from storage so the shelf paints its
+ * final shape before the settings round-trip lands. */
+export function cardStyleFromStorage(): CardStyle {
+  return window.localStorage.getItem("ps-card-style") === "explore"
+    ? "explore"
     : "classic";
 }
 

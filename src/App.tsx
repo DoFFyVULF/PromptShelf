@@ -6,6 +6,7 @@ import { api, setLibraryDir } from "./lib/api";
 import type {
   AppSettings,
   CardDetail as CardDetailData,
+  CardStyle,
   CardSummary,
   CivitaiImport,
   CivitaiLoraImport,
@@ -27,6 +28,7 @@ import { TopBar } from "./components/TopBar";
 import { FilterBar } from "./components/FilterBar";
 import { CardGrid, CARD_DRAG_TYPE } from "./components/Grid";
 import { LoraGrid } from "./components/LoraGrid";
+import { ExploreCardGrid, ExploreLoraGrid } from "./components/ExploreGrid";
 import { LoraFamilyDialog } from "./components/LoraFamilyDialog";
 import {
   detectFamilies,
@@ -67,6 +69,7 @@ import type {
 import { CornerDownRight, ListChecks, X } from "lucide-react";
 import {
   applyTheme,
+  cardStyleFromStorage,
   darkVariantFromStorage,
   onSystemThemeChange,
   themeFromStorage,
@@ -203,12 +206,19 @@ function Shell() {
 
   const [theme, setTheme] = useState<Theme>(themeFromStorage);
   const [darkVariant, setDarkVariant] = useState<DarkVariant>(darkVariantFromStorage);
+  // Card language is a shelf preference, not a theme: it rides the same
+  // localStorage mirror so the wall paints its final shape before settings land.
+  const [cardStyle, setCardStyle] = useState<CardStyle>(cardStyleFromStorage);
 
   useEffect(() => {
     applyTheme(theme, darkVariant);
     window.localStorage.setItem("ps-theme", theme);
     window.localStorage.setItem("ps-dark-variant", darkVariant);
   }, [theme, darkVariant]);
+
+  useEffect(() => {
+    window.localStorage.setItem("ps-card-style", cardStyle);
+  }, [cardStyle]);
 
   useEffect(() => {
     if (theme !== "system") return;
@@ -493,8 +503,10 @@ function Shell() {
       window.localStorage.setItem("ps-lang", s.lang);
       setTheme(s.theme);
       setDarkVariant(s.dark_variant ?? "classic");
+      setCardStyle(s.card_style === "explore" ? "explore" : "classic");
       window.localStorage.setItem("ps-theme", s.theme);
       window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
+      window.localStorage.setItem("ps-card-style", s.card_style === "explore" ? "explore" : "classic");
     } catch {
       setLoadError(true);
     }
@@ -1977,6 +1989,20 @@ function Shell() {
     [setDarkVariant],
   );
 
+  // The card language is applied the moment it is picked: the shelf behind the
+  // settings dialog re-lays itself out, so the choice is seen, not imagined.
+  const switchCardStyle = useCallback(
+    (v: CardStyle) => {
+      setCardStyle(v);
+      window.localStorage.setItem("ps-card-style", v);
+      void api
+        .setSettings({ card_style: v })
+        .then((s) => setSettings(s))
+        .catch(() => undefined);
+    },
+    [setCardStyle],
+  );
+
   // ---------------------------------------------------------------- render
 
   const activeCards = mode === "prompt" ? cards : loras;
@@ -2100,46 +2126,81 @@ function Shell() {
           <AnimatePresence mode="wait" initial={false}>
             {mode === "prompt" ? (
               <motion.div
-                key="prompt"
+                key={`prompt-${cardStyle}`}
                 exit={{ opacity: 0, y: -12, scale: 0.985 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
               >
-                <CardGrid
-                  cards={cards}
-                  jobs={jobs}
-                  onJobRetry={(job) => retryJob(job)}
-                  onJobDismiss={dismissJob}
-                  onOpen={openDetail}
-                  selectMode={selectMode}
-                  selection={selection}
-                  onToggleSelect={toggleSelect}
-                  onTogglePin={toggleCardPin}
-                  groups={groups}
-                  scrollRef={scrollRef}
-                />
+                {cardStyle === "explore" ? (
+                  <ExploreCardGrid
+                    cards={cards}
+                    jobs={jobs}
+                    onJobRetry={(job) => retryJob(job)}
+                    onJobDismiss={dismissJob}
+                    onOpen={openDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleCardPin}
+                    groups={groups}
+                    scrollRef={scrollRef}
+                  />
+                ) : (
+                  <CardGrid
+                    cards={cards}
+                    jobs={jobs}
+                    onJobRetry={(job) => retryJob(job)}
+                    onJobDismiss={dismissJob}
+                    onOpen={openDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleCardPin}
+                    groups={groups}
+                    scrollRef={scrollRef}
+                  />
+                )}
               </motion.div>
             ) : (
               <motion.div
-                key="lora"
+                key={`lora-${cardStyle}`}
                 exit={{ opacity: 0, y: -12, scale: 0.985 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
               >
-                <LoraGrid
-                  loras={loras}
-                  jobs={loraJobs}
-                  onJobRetry={(job) => retryLoraJob(job)}
-                  onJobDismiss={dismissLoraJob}
-                  onOpen={openLoraDetail}
-                  selectMode={selectMode}
-                  selection={selection}
-                  onToggleSelect={toggleSelect}
-                  onTogglePin={toggleLoraPin}
-                  groups={loraGroups}
-                  families={groupedFamilies}
-                  onOpenFamily={setFamilyOpenId}
-                  onToggleFamilyPin={toggleFamilyPin}
-                  scrollRef={scrollRef}
-                />
+                {cardStyle === "explore" ? (
+                  <ExploreLoraGrid
+                    loras={loras}
+                    jobs={loraJobs}
+                    onJobRetry={(job) => retryLoraJob(job)}
+                    onJobDismiss={dismissLoraJob}
+                    onOpen={openLoraDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleLoraPin}
+                    groups={loraGroups}
+                    families={groupedFamilies}
+                    onOpenFamily={setFamilyOpenId}
+                    onToggleFamilyPin={toggleFamilyPin}
+                    scrollRef={scrollRef}
+                  />
+                ) : (
+                  <LoraGrid
+                    loras={loras}
+                    jobs={loraJobs}
+                    onJobRetry={(job) => retryLoraJob(job)}
+                    onJobDismiss={dismissLoraJob}
+                    onOpen={openLoraDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleLoraPin}
+                    groups={loraGroups}
+                    families={groupedFamilies}
+                    onOpenFamily={setFamilyOpenId}
+                    onToggleFamilyPin={toggleFamilyPin}
+                    scrollRef={scrollRef}
+                  />
+                )}
               </motion.div>
             )}
           </AnimatePresence>
@@ -2327,6 +2388,8 @@ function Shell() {
           onTheme={switchTheme}
           darkVariant={darkVariant}
           onDarkVariant={switchDarkVariant}
+          cardStyle={cardStyle}
+          onCardStyle={switchCardStyle}
           onClose={() => {
             setSettingsOpen(false);
             setSettingsFocus(null);
