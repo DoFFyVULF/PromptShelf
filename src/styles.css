@@ -304,6 +304,83 @@ body {
   background: rgb(245 245 247 / 0.22);
 }
 
+/* ------------------------------------------------------------ civitai browse */
+
+/* The Explore view is a gallery after hours: a near-black wall in both themes,
+   so stepping into it reads as changing rooms rather than changing settings.
+   Every token used inside resolves to its dark value; the same block is put on
+   the portalled filter menus, which live outside the shell in <body>. */
+.browse-shell,
+.browse-pop {
+  color-scheme: dark;
+
+  --color-ink: #f5f5f7;
+  --color-body: #c7c7cc;
+  --color-muted: #a1a1a6;
+  --color-faint: #7d7d85;
+  --color-canvas: #0b0b0d;
+  --color-parchment: #161619;
+  --color-card: #17171a;
+  --color-hairline: rgb(255 255 255 / 0.1);
+  --color-line-soft: rgb(255 255 255 / 0.06);
+  --color-on-ink: #0b0b0d;
+  --color-ink-hover: #ffffff;
+  --color-line-hover: rgb(255 255 255 / 0.22);
+  --color-line-active: rgb(255 255 255 / 0.38);
+  --color-action: #2997ff;
+  --color-scroll: #3a3a3f;
+  --color-scroll-hover: #55555c;
+  --shadow-focus: 0 0 0 3px rgb(41 151 255 / 0.22);
+  --shadow-tile-hover: 0 18px 50px -18px rgb(0 0 0 / 0.8);
+}
+
+.browse-shell ::selection,
+.browse-pop ::selection {
+  background: rgb(245 245 247 / 0.22);
+}
+
+/* Skeleton tiles keep the masonry rhythm while a page is in flight. */
+@keyframes browse-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+.browse-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.035);
+}
+.browse-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.055),
+    transparent
+  );
+  animation: browse-shimmer 1.5s ease-in-out infinite;
+}
+
+/* A quiet scrim under the hover controls: the photo stays the subject, the
+   actions only need enough contrast to be read. */
+.browse-scrim {
+  background: linear-gradient(
+    to top,
+    rgb(0 0 0 / 0.78) 0%,
+    rgb(0 0 0 / 0.32) 38%,
+    rgb(0 0 0 / 0) 66%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browse-skeleton::after {
+    animation: none;
+  }
+}
+
 /* ------------------------------------------------------------------ type */
 
 .t-display {

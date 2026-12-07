@@ -1,3 +1,4 @@
+mod browse;
 mod cards;
 mod civitai;
 mod dedup;
@@ -92,6 +93,12 @@ pub fn run() {
             loras::check_lora_duplicates,
             civitai::civitai_lora_import,
             civitai::civitai_lora_source_key,
+            browse::civitai_browse_images,
+            browse::civitai_browse_image,
+            browse::civitai_browse_models,
+            browse::civitai_browse_model,
+            browse::civitai_browse_enums,
+            browse::civitai_browse_tags,
             dedup::check_duplicates,
             store::get_settings,
             store::set_settings,

@@ -1,0 +1,181 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Which Civitai host the Explore view reads from: the SFW-oriented .com or
+ *  the full-catalogue .red mirror. The Rust client adds the browser headers
+ *  the .red bot gate expects, so the webview never talks to Civitai directly. */
+export type BrowseDomain = "com" | "red";
+
+export interface BrowseStats {
+  likes: number;
+  hearts: number;
+  comments: number;
+  downloads: number;
+}
+
+export interface BrowseImage {
+  id: number;
+  url: string;
+  display_url: string;
+  full_url: string;
+  width: number;
+  height: number;
+  /** "None" | "Soft" | "Mature" | "X" */
+  nsfw: string;
+  /** Numeric bit level (1 PG, 2 PG-13, 4 R, 8 X). */
+  nsfw_level: number;
+  username: string;
+  created_at: string;
+  base_model: string;
+  stats: BrowseStats;
+  post_id: number | null;
+  /** Short prompt head for the hover reveal; "" when the page has none. */
+  prompt: string;
+}
+
+export interface BrowseImagePage {
+  items: BrowseImage[];
+  next_cursor: string | null;
+}
+
+export interface BrowseResource {
+  kind: string;
+  name: string;
+  weight: number | null;
+  model_version_id: number | null;
+}
+
+export interface BrowseImageDetail {
+  image: BrowseImage;
+  prompt: string;
+  negative_prompt: string;
+  resources: BrowseResource[];
+  tags: string[];
+  params: { k: string; v: string }[];
+  page_url: string;
+  post_url: string | null;
+}
+
+export interface BrowseModel {
+  id: number;
+  name: string;
+  kind: string;
+  base_models: string[];
+  username: string;
+  created_at: string;
+  stats: BrowseStats;
+  tags: string[];
+  nsfw: boolean;
+  supports_generation: boolean;
+  cover_url: string;
+  cover_display_url: string;
+  cover_width: number;
+  cover_height: number;
+  version_id: number | null;
+  version_name: string;
+  version_count: number;
+  description: string;
+  page_url: string;
+}
+
+export interface BrowseModelPage {
+  items: BrowseModel[];
+  next_cursor: string | null;
+}
+
+export interface BrowseModelVersion {
+  id: number;
+  name: string;
+  base_model: string;
+  published_at: string;
+  downloads: number;
+  images: BrowseImage[];
+}
+
+export interface BrowseModelDetail {
+  model: BrowseModel;
+  description: string;
+  versions: BrowseModelVersion[];
+  gallery: BrowseImage[];
+}
+
+export interface BrowseEnums {
+  model_types: string[];
+  base_models: string[];
+  image_sorts: string[];
+  model_sorts: string[];
+  periods: string[];
+  checkpoint_types: string[];
+  nsfw_levels: string[];
+}
+
+export interface BrowseImageQuery {
+  cursor?: string | null;
+  limit?: number;
+  sort?: string | null;
+  period?: string | null;
+  nsfw?: string | null;
+  base_model?: string | null;
+  username?: string | null;
+  domain?: BrowseDomain;
+}
+
+export interface BrowseModelQuery {
+  cursor?: string | null;
+  limit?: number;
+  sort?: string | null;
+  period?: string | null;
+  nsfw?: string | null;
+  base_model?: string | null;
+  model_type?: string | null;
+  query?: string | null;
+  tag?: string | null;
+  checkpoint_type?: string | null;
+  supports_generation?: boolean | null;
+  from_platform?: boolean | null;
+  early_access?: boolean | null;
+  domain?: BrowseDomain;
+}
+
+export const browseApi = {
+  images: (query: BrowseImageQuery) =>
+    invoke<BrowseImagePage>("civitai_browse_images", { query }),
+  image: (id: number, domain: BrowseDomain) =>
+    invoke<BrowseImageDetail>("civitai_browse_image", { id, domain }),
+  models: (query: BrowseModelQuery) =>
+    invoke<BrowseModelPage>("civitai_browse_models", { query }),
+  model: (id: number, domain: BrowseDomain) =>
+    invoke<BrowseModelDetail>("civitai_browse_model", { id, domain }),
+  enums: (domain: BrowseDomain) =>
+    invoke<BrowseEnums>("civitai_browse_enums", { domain }),
+  tags: (query: string, domain: BrowseDomain) =>
+    invoke<string[]>("civitai_browse_tags", {
+      query: query.trim() || null,
+      domain,
+    }),
+};
+
+/** What an "Add to shelf" click resolved to, mirrored by the import flow. */
+export type BrowseImportOutcome =
+  | "added"
+  | "duplicate"
+  | "noprompt"
+  | "error";
+
+/** Human label for a generation resource kind ("lora" → "LoRA"). */
+export function resourceKindLabel(kind: string): string {
+  const k = kind.toLowerCase();
+  if (k === "lora" || k === "locon" || k === "dora") return "LoRA";
+  if (k === "checkpoint") return "Checkpoint";
+  if (k === "embed" || k === "textualinversion") return "Embedding";
+  if (k === "vae") return "VAE";
+  if (k === "upscaler") return "Upscaler";
+  if (k === "controlnet") return "ControlNet";
+  return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "Resource";
+}
+
+/** Compact count for hover chips: 17 209 → 17.2K, 1 234 567 → 1.2M. */
+export function compactCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}

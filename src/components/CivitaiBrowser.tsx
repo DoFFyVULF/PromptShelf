@@ -1,0 +1,1369 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import {
+  ArrowLeft,
+  Boxes,
+  CalendarDays,
+  Check,
+  CloudOff,
+  Compass,
+  Factory,
+  FlaskConical,
+  Heart,
+  ImageOff,
+  Images,
+  Layers,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Search,
+  Settings2,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
+} from "lucide-react";
+import { useI18n, type DictKey } from "../i18n";
+import {
+  browseApi,
+  compactCount,
+  type BrowseDomain,
+  type BrowseEnums,
+  type BrowseImage,
+  type BrowseImportOutcome,
+  type BrowseModel,
+} from "../lib/civitaiBrowse";
+import { useToast } from "./Toasts";
+import { BrowseMenu, type BrowseOption } from "./BrowseMenu";
+import { BrowseTagMenu } from "./BrowseTagMenu";
+import {
+  CivitaiDetail,
+  type BrowseAddState,
+  type BrowseTarget,
+} from "./CivitaiDetail";
+
+interface CivitaiBrowserProps {
+  onExit: () => void;
+  onOpenSettings: () => void;
+  /** Saves a browsed image through the existing CivitAI import chain. */
+  onAddImage: (id: number, domain: BrowseDomain) => Promise<BrowseImportOutcome>;
+  /** Saves a browsed model through the existing lora import chain. */
+  onAddModel: (
+    id: number,
+    versionId: number | null,
+    domain: BrowseDomain,
+  ) => Promise<BrowseImportOutcome>;
+}
+
+type Tab = "images" | "models";
+
+const EASE = [0.32, 0.72, 0, 1] as const;
+
+const IMAGE_SORTS = [
+  "Most Reactions",
+  "Most Comments",
+  "Most Collected",
+  "Newest",
+  "Oldest",
+  "Random",
+];
+const MODEL_SORTS = [
+  "Highest Rated",
+  "Most Downloaded",
+  "Most Liked",
+  "Most Discussed",
+  "Most Collected",
+  "Most Images",
+  "Newest",
+  "Oldest",
+];
+const PERIODS = ["AllTime", "Year", "Month", "Week", "Day"];
+const NSFW_LEVELS = ["None", "Soft", "Mature", "X"];
+const FALLBACK_TYPES = [
+  "Checkpoint",
+  "LORA",
+  "LoCon",
+  "DoRA",
+  "Controlnet",
+  "TextualInversion",
+  "VAE",
+  "Upscaler",
+  "MotionModule",
+  "Poses",
+  "Workflows",
+  "Other",
+];
+
+const IMAGE_DEFAULTS = {
+  sort: "Most Reactions",
+  period: "Month",
+  base: "",
+  nsfw: "None",
+};
+const MODEL_DEFAULTS = {
+  sort: "Most Downloaded",
+  period: "Month",
+  base: "",
+  type: "",
+  tag: "",
+  technique: "",
+  generation: false,
+  platform: false,
+  early: false,
+  nsfw: "None",
+};
+
+const IMAGE_SORT_KEYS: Record<string, DictKey> = {
+  "Most Reactions": "browse.sort.mostReactions",
+  "Most Comments": "browse.sort.mostComments",
+  "Most Collected": "browse.sort.mostCollected",
+  Newest: "browse.sort.newest",
+  Oldest: "browse.sort.oldest",
+  Random: "browse.sort.random",
+};
+const MODEL_SORT_KEYS: Record<string, DictKey> = {
+  "Highest Rated": "browse.sort.highestRated",
+  "Most Downloaded": "browse.sort.mostDownloaded",
+  "Most Liked": "browse.sort.mostLiked",
+  "Most Discussed": "browse.sort.mostDiscussed",
+  "Most Collected": "browse.sort.mostCollected",
+  "Most Images": "browse.sort.mostImages",
+  Newest: "browse.sort.newest",
+  Oldest: "browse.sort.oldest",
+};
+const PERIOD_KEYS: Record<string, DictKey> = {
+  AllTime: "browse.period.allTime",
+  Year: "browse.period.year",
+  Month: "browse.period.month",
+  Week: "browse.period.week",
+  Day: "browse.period.day",
+};
+const NSFW_KEYS: Record<string, DictKey> = {
+  None: "browse.nsfw.none",
+  Soft: "browse.nsfw.soft",
+  Mature: "browse.nsfw.mature",
+  X: "browse.nsfw.all",
+};
+/** Civitai's numeric browsing levels: 1 PG, 2 PG-13, 4 R, 8 X. */
+function nsfwLimitOf(level: string): number {
+  if (level === "None") return 1;
+  if (level === "Soft") return 2;
+  if (level === "Mature") return 4;
+  return 999;
+}
+const TECHNIQUE_KEYS: Record<string, DictKey> = {
+  Trained: "browse.technique.trained",
+  Merge: "browse.technique.merge",
+};
+
+function TogglePill({
+  active,
+  label,
+  hint,
+  icon: Icon,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  hint: string;
+  icon: typeof Sparkles;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      title={hint}
+      onClick={onClick}
+      className={`press-bg flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors duration-200 ${
+        active
+          ? "border-action/45 bg-action/10 text-action"
+          : "border-hairline bg-card/55 text-muted hover:border-line-hover hover:text-ink"
+      }`}
+    >
+      <Icon size={13} strokeWidth={2.2} aria-hidden />
+      {label}
+    </button>
+  );
+}
+
+function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
+  const s = String(error);
+  if (s.includes("CIVITAI_AUTH")) return "auth";
+  if (s.includes("CIVITAI_RATE_LIMIT")) return "rate";
+  if (s.includes("CIVITAI_NOT_FOUND")) return "notFound";
+  return "generic";
+}
+
+/** Two pages can overlap after a cursor jump; keep the first copy. */
+function mergeById<T extends { id: number }>(prev: T[], next: T[]): T[] {
+  const seen = new Set(prev.map((x) => x.id));
+  return [...prev, ...next.filter((x) => !seen.has(x.id))];
+}
+
+function aspectOf(width: number, height: number): string {
+  const ratio =
+    width > 0 && height > 0 ? Math.min(1.9, Math.max(0.55, width / height)) : 0.8;
+  return `${ratio}`;
+}
+
+// ---------------------------------------------------------------- tiles
+
+function TileAddButton({
+  state,
+  label,
+  onAdd,
+}: {
+  state: BrowseAddState;
+  label: string;
+  onAdd: () => void;
+}) {
+  const { t } = useI18n();
+  const settled = state === "added" || state === "inShelf";
+  const text =
+    state === "loading"
+      ? t("browse.adding")
+      : state === "added"
+        ? t("browse.added")
+        : state === "inShelf"
+          ? t("browse.inShelf")
+          : state === "error"
+            ? t("browse.addFailed")
+            : label;
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      disabled={state === "loading" || settled}
+      className="pointer-events-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white/95 px-3 text-[11.5px] font-semibold text-[#0b0b0d] shadow-[0_6px_22px_-8px_rgb(0_0_0/0.75)] backdrop-blur-md transition-[background-color,transform] duration-200 hover:bg-white active:scale-95 disabled:cursor-default"
+    >
+      {state === "loading" ? (
+        <Loader2 size={13} className="spin" />
+      ) : settled ? (
+        <Check size={13} strokeWidth={2.9} />
+      ) : (
+        <Plus size={13} strokeWidth={2.6} />
+      )}
+      <span className="whitespace-nowrap">{text}</span>
+    </button>
+  );
+}
+
+function ImageTile({
+  image,
+  index,
+  addState,
+  onOpen,
+  onAdd,
+}: {
+  image: BrowseImage;
+  index: number;
+  addState: BrowseAddState;
+  onOpen: () => void;
+  onAdd: () => void;
+}) {
+  const { t } = useI18n();
+  const reduce = useReducedMotion() ?? false;
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <motion.div
+      initial={reduce ? false : { opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.42,
+        ease: EASE,
+        delay: Math.min(index, 14) * 0.028,
+      }}
+      style={{ aspectRatio: aspectOf(image.width, image.height) }}
+      className="group relative mb-3 break-inside-avoid overflow-hidden rounded-[14px] bg-card"
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={t("browse.openImage")}
+        className="absolute inset-0 block cursor-zoom-in overflow-hidden"
+      >
+        {!failed && (
+          <img
+            src={image.url}
+            alt={image.prompt || `Civitai image ${image.id}`}
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            onError={() => setFailed(true)}
+            className={`h-full w-full object-cover transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.045] ${
+              loaded ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        )}
+        {failed && (
+          <span className="flex h-full w-full flex-col items-center justify-center gap-2 bg-parchment text-faint">
+            <ImageOff size={22} />
+            <span className="text-[11px]">{image.username || `#${image.id}`}</span>
+          </span>
+        )}
+        {!loaded && !failed && (
+          <span className="browse-skeleton absolute inset-0 block" aria-hidden />
+        )}
+      </button>
+
+      <div className="browse-scrim pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100" />
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100">
+        <div className="flex flex-wrap gap-1.5">
+          {image.nsfw && image.nsfw !== "None" && (
+            <span className="rounded-full border border-white/15 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/80 backdrop-blur-md">
+              {image.nsfw}
+            </span>
+          )}
+          {image.base_model && (
+            <span className="max-w-[150px] truncate rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10px] font-medium text-white/65 backdrop-blur-md">
+              {image.base_model}
+            </span>
+          )}
+        </div>
+        {image.stats.hearts > 0 && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-white/70 backdrop-blur-md">
+            <Heart size={10.5} strokeWidth={2.4} />
+            {compactCount(image.stats.hearts)}
+          </span>
+        )}
+      </div>
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex translate-y-2 flex-col gap-2.5 p-3 opacity-0 transition-[opacity,transform] duration-300 ease-[var(--ease-spring)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
+        <div className="min-w-0">
+          {image.prompt && (
+            <p className="line-clamp-2 text-[11.5px] leading-snug text-white/80">
+              {image.prompt}
+            </p>
+          )}
+          <p className="mt-0.5 truncate text-[10.5px] text-white/50">
+            {image.username ? `@${image.username}` : ""}
+          </p>
+        </div>
+        <div className="flex items-end justify-between gap-2">
+          <span className="text-[10px] text-white/35">#{image.id}</span>
+          <TileAddButton
+            state={addState}
+            label={t("browse.add")}
+            onAdd={onAdd}
+          />
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function ModelTile({
+  model,
+  index,
+  addState,
+  onOpen,
+  onAdd,
+}: {
+  model: BrowseModel;
+  index: number;
+  addState: BrowseAddState;
+  onOpen: () => void;
+  onAdd: () => void;
+}) {
+  const { t } = useI18n();
+  const reduce = useReducedMotion() ?? false;
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <motion.div
+      initial={reduce ? false : { opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        duration: 0.42,
+        ease: EASE,
+        delay: Math.min(index, 14) * 0.028,
+      }}
+      style={{
+        aspectRatio: aspectOf(
+          model.cover_width || 3,
+          model.cover_height || 4,
+        ),
+      }}
+      className="group relative mb-3 break-inside-avoid overflow-hidden rounded-[14px] bg-card"
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={t("browse.openImage")}
+        className="absolute inset-0 block cursor-zoom-in overflow-hidden"
+      >
+        {model.cover_url && !failed ? (
+          <img
+            src={model.cover_url}
+            alt={model.name}
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            onError={() => setFailed(true)}
+            className={`h-full w-full object-cover transition-[transform,opacity] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] group-hover:scale-[1.045] ${
+              loaded ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        ) : (
+          <span className="flex h-full w-full flex-col items-center justify-center gap-2 bg-parchment text-faint">
+            <Boxes size={22} />
+            <span className="px-4 text-center text-[11px]">{model.name}</span>
+          </span>
+        )}
+        {!loaded && !failed && model.cover_url && (
+          <span className="browse-skeleton absolute inset-0 block" aria-hidden />
+        )}
+      </button>
+
+      <div className="browse-scrim pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100" />
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100">
+        <span className="rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70 backdrop-blur-md">
+          {model.kind}
+        </span>
+        {model.base_models[0] && (
+          <span className="max-w-[150px] truncate rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10px] font-medium text-white/65 backdrop-blur-md">
+            {model.base_models[0]}
+          </span>
+        )}
+      </div>
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex translate-y-2 flex-col gap-2.5 p-3 opacity-0 transition-[opacity,transform] duration-300 ease-[var(--ease-spring)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
+        <div className="min-w-0">
+          <p className="truncate text-[12.5px] font-semibold text-white">
+            {model.name}
+          </p>
+          <p className="mt-0.5 truncate text-[10.5px] text-white/50">
+            {model.username ? `@${model.username}` : ""}
+            {model.version_name ? ` · ${model.version_name}` : ""}
+          </p>
+        </div>
+        <div className="flex items-end justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-[10px] text-white/40">
+            <Layers size={10.5} />
+            {model.version_count}
+          </span>
+          <TileAddButton
+            state={addState}
+            label={t("browse.addLora")}
+            onAdd={onAdd}
+          />
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ---------------------------------------------------------------- skeleton
+
+const SKELETON_RATIOS = [0.72, 1.28, 0.66, 1.5, 0.98, 0.8, 1.34, 0.7, 1.12, 1.62];
+
+function SkeletonWall() {
+  return (
+    <div className="columns-2 gap-3 md:columns-3 xl:columns-4 2xl:columns-5">
+      {SKELETON_RATIOS.map((ratio, i) => (
+        <div
+          key={i}
+          className="browse-skeleton mb-3 break-inside-avoid rounded-[14px]"
+          style={{ aspectRatio: `${ratio}` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Keeps a masonry wall stable while pages stream in: CSS columns re-balance
+ *  every item on each append, which makes the whole gallery jump. Placing each
+ *  new tile in the shortest column appends without moving earlier ones. */
+function distributeColumns<T>(
+  items: T[],
+  count: number,
+  ratioOf: (item: T) => number,
+): { item: T; index: number }[][] {
+  const columns = Array.from({ length: count }, () => [] as { item: T; index: number }[]);
+  const heights = new Array<number>(count).fill(0);
+  items.forEach((item, index) => {
+    let at = 0;
+    for (let i = 1; i < count; i += 1) {
+      if (heights[i] < heights[at] - 1e-6) at = i;
+    }
+    columns[at].push({ item, index });
+    const ratio = Math.max(0.45, Math.min(2, ratioOf(item) || 0.8));
+    heights[at] += 1 / ratio + 0.09;
+  });
+  return columns;
+}
+
+/** Tailwind's md/xl/2xl breakpoints, measured on the wall itself so the
+ *  scrollbar and page padding can't push it into the wrong column count. */
+function useWallColumns() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [count, setCount] = useState(4);
+  useEffect(() => {
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      setCount(w >= 1536 ? 5 : w >= 1280 ? 4 : w >= 768 ? 3 : 2);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return { setEl, count };
+}
+
+// ---------------------------------------------------------------- browser
+
+export function CivitaiBrowser({
+  onExit,
+  onOpenSettings,
+  onAddImage,
+  onAddModel,
+}: CivitaiBrowserProps) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const reduce = useReducedMotion() ?? false;
+
+  const [tab, setTab] = useState<Tab>("images");
+  const [domain, setDomain] = useState<BrowseDomain>(() =>
+    window.localStorage.getItem("ps-browse-domain") === "red" ? "red" : "com",
+  );
+
+  const [imageSort, setImageSort] = useState(IMAGE_DEFAULTS.sort);
+  const [imagePeriod, setImagePeriod] = useState(IMAGE_DEFAULTS.period);
+  const [imageBase, setImageBase] = useState(IMAGE_DEFAULTS.base);
+  const [imageNsfw, setImageNsfw] = useState(IMAGE_DEFAULTS.nsfw);
+
+  const [modelSort, setModelSort] = useState(MODEL_DEFAULTS.sort);
+  const [modelPeriod, setModelPeriod] = useState(MODEL_DEFAULTS.period);
+  const [modelBase, setModelBase] = useState(MODEL_DEFAULTS.base);
+  const [modelType, setModelType] = useState(MODEL_DEFAULTS.type);
+  const [modelTag, setModelTag] = useState(MODEL_DEFAULTS.tag);
+  const [modelTechnique, setModelTechnique] = useState(MODEL_DEFAULTS.technique);
+  const [modelGeneration, setModelGeneration] = useState(
+    MODEL_DEFAULTS.generation,
+  );
+  const [modelPlatform, setModelPlatform] = useState(MODEL_DEFAULTS.platform);
+  const [modelEarly, setModelEarly] = useState(MODEL_DEFAULTS.early);
+  const [modelNsfw, setModelNsfw] = useState(MODEL_DEFAULTS.nsfw);
+  const [modelQuery, setModelQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  const [enums, setEnums] = useState<BrowseEnums | null>(null);
+  const [images, setImages] = useState<BrowseImage[]>([]);
+  const [models, setModels] = useState<BrowseModel[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
+
+  const seq = useRef(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const wall = useWallColumns();
+
+  // ------------------------------------------------------------ enums
+
+  useEffect(() => {
+    let alive = true;
+    browseApi
+      .enums(domain)
+      .then((e) => {
+        if (alive) setEnums(e);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [domain]);
+
+  // ------------------------------------------------------------ fetching
+
+  const fetchImages = useCallback(
+    (at: string | null) =>
+      browseApi.images({
+        cursor: at,
+        limit: 36,
+        sort: imageSort,
+        period: imagePeriod,
+        nsfw: imageNsfw,
+        base_model: imageBase || null,
+        domain,
+      }),
+    [imageSort, imagePeriod, imageNsfw, imageBase, domain],
+  );
+
+  const fetchModels = useCallback(
+    (at: string | null) =>
+      browseApi.models({
+        cursor: at,
+        limit: 24,
+        sort: modelSort,
+        period: modelPeriod,
+        nsfw: modelNsfw,
+        base_model: modelBase || null,
+        model_type: modelType || null,
+        query: debouncedQuery.trim() || null,
+        tag: modelTag || null,
+        checkpoint_type: modelTechnique || null,
+        supports_generation: modelGeneration || null,
+        from_platform: modelPlatform || null,
+        early_access: modelEarly || null,
+        domain,
+      }),
+    [
+      modelSort,
+      modelPeriod,
+      modelNsfw,
+      modelBase,
+      modelType,
+      modelTag,
+      modelTechnique,
+      modelGeneration,
+      modelPlatform,
+      modelEarly,
+      debouncedQuery,
+      domain,
+    ],
+  );
+
+  const loadFirst = useCallback(
+    async (clear: boolean) => {
+      const id = ++seq.current;
+      setLoading(true);
+      setError(null);
+      setMore(false);
+      setMoreError(false);
+      setCursor(null);
+      setSelectedId(null);
+      if (clear) {
+        setImages([]);
+        setModels([]);
+      }
+      try {
+        if (tab === "images") {
+          const page = await fetchImages(null);
+          if (id !== seq.current) return;
+          setImages(page.items);
+          setCursor(page.next_cursor);
+        } else {
+          const page = await fetchModels(null);
+          if (id !== seq.current) return;
+          setModels(page.items);
+          setCursor(page.next_cursor);
+        }
+      } catch (e) {
+        if (id === seq.current) setError(errorKind(e));
+      } finally {
+        if (id === seq.current) setLoading(false);
+      }
+    },
+    [tab, fetchImages, fetchModels],
+  );
+
+  useEffect(() => {
+    void loadFirst(true);
+  }, [loadFirst]);
+
+  const loadMore = useCallback(async () => {
+    if (loading || more || !cursor) return;
+    const id = ++seq.current;
+    setMore(true);
+    setMoreError(false);
+    try {
+      if (tab === "images") {
+        const page = await fetchImages(cursor);
+        if (id !== seq.current) return;
+        setImages((prev) => mergeById(prev, page.items));
+        setCursor(page.next_cursor);
+      } else {
+        const page = await fetchModels(cursor);
+        if (id !== seq.current) return;
+        setModels((prev) => mergeById(prev, page.items));
+        setCursor(page.next_cursor);
+      }
+    } catch {
+      if (id === seq.current) setMoreError(true);
+    } finally {
+      if (id === seq.current) setMore(false);
+    }
+  }, [loading, more, cursor, tab, fetchImages, fetchModels]);
+
+  // The sentinel sits under the wall; the observer is rebuilt whenever a page
+  // lands, so a short first page still fills the viewport.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || loading) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore();
+      },
+      { root: scrollRef.current, rootMargin: "1400px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loadMore, loading, images.length, models.length]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedQuery(modelQuery), 260);
+    return () => window.clearTimeout(id);
+  }, [modelQuery]);
+
+  // ------------------------------------------------------------ add flow
+
+  const setAdd = (kind: Tab, id: number, state: BrowseAddState) => {
+    setAddStates((prev) => ({ ...prev, [`${kind}:${id}`]: state }));
+  };
+
+  const add = async (
+    kind: Tab,
+    id: number,
+    run: () => Promise<BrowseImportOutcome>,
+  ) => {
+    const key = `${kind}:${id}`;
+    const current = addStates[key] ?? "idle";
+    if (current === "loading" || current === "added" || current === "inShelf") {
+      return;
+    }
+    setAdd(kind, id, "loading");
+    let outcome: BrowseImportOutcome = "error";
+    try {
+      outcome = await run();
+    } catch {
+      outcome = "error";
+    }
+    const next: BrowseAddState =
+      outcome === "added"
+        ? "added"
+        : outcome === "duplicate"
+          ? "inShelf"
+          : "idle";
+    setAdd(kind, id, next);
+    if (outcome === "added") {
+      toast(kind === "images" ? t("browse.toast.added") : t("browse.toast.addedLora"));
+    } else if (outcome === "duplicate") {
+      toast(
+        kind === "images"
+          ? t("browse.toast.duplicate")
+          : t("browse.toast.duplicateLora"),
+        "info",
+      );
+    } else if (outcome === "noprompt") {
+      toast(t("browse.toast.noprompt"), "info");
+    } else {
+      toast(
+        kind === "images"
+          ? t("browse.toast.error")
+          : t("browse.toast.errorLora"),
+        "error",
+      );
+    }
+  };
+
+  // ------------------------------------------------------------ selection
+
+  const list: (BrowseImage | BrowseModel)[] = tab === "images" ? images : models;
+  const selectedIndex = selectedId
+    ? list.findIndex((item) => item.id === selectedId)
+    : -1;
+  const selected: BrowseTarget | null =
+    selectedIndex >= 0
+      ? tab === "images"
+        ? { kind: "image", item: images[selectedIndex] }
+        : { kind: "model", item: models[selectedIndex] }
+      : null;
+
+  const nav = useCallback(
+    (dir: 1 | -1) => {
+      const next = selectedIndex + dir;
+      if (next >= 0 && next < list.length) setSelectedId(list[next].id);
+    },
+    [selectedIndex, list],
+  );
+
+  useEffect(() => {
+    if (selectedIndex < 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSelectedId(null);
+      } else if (
+        tab === "images" &&
+        (e.key === "ArrowLeft" || e.key === "ArrowRight")
+      ) {
+        e.preventDefault();
+        nav(e.key === "ArrowLeft" ? -1 : 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedIndex, tab, nav]);
+
+  // Esc leaves the room when no detail panel is open. Open filter menus stop
+  // the event in the capture phase, so they close first. Because the room's
+  // listener was registered before the menu opened, it has to stand down
+  // while any popover reports itself expanded.
+  useEffect(() => {
+    if (selectedIndex >= 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (
+        document.querySelector(
+          '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls]',
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      onExit();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [selectedIndex, onExit]);
+
+  // ------------------------------------------------------------ filters
+
+  const imageDirty =
+    imageSort !== IMAGE_DEFAULTS.sort ||
+    imagePeriod !== IMAGE_DEFAULTS.period ||
+    imageBase !== IMAGE_DEFAULTS.base ||
+    imageNsfw !== IMAGE_DEFAULTS.nsfw;
+  const modelDirty =
+    modelSort !== MODEL_DEFAULTS.sort ||
+    modelPeriod !== MODEL_DEFAULTS.period ||
+    modelBase !== MODEL_DEFAULTS.base ||
+    modelType !== MODEL_DEFAULTS.type ||
+    modelTag !== MODEL_DEFAULTS.tag ||
+    modelTechnique !== MODEL_DEFAULTS.technique ||
+    modelGeneration !== MODEL_DEFAULTS.generation ||
+    modelPlatform !== MODEL_DEFAULTS.platform ||
+    modelEarly !== MODEL_DEFAULTS.early ||
+    modelNsfw !== MODEL_DEFAULTS.nsfw ||
+    modelQuery.trim() !== "";
+
+  const resetFilters = () => {
+    if (tab === "images") {
+      setImageSort(IMAGE_DEFAULTS.sort);
+      setImagePeriod(IMAGE_DEFAULTS.period);
+      setImageBase(IMAGE_DEFAULTS.base);
+      setImageNsfw(IMAGE_DEFAULTS.nsfw);
+    } else {
+      setModelSort(MODEL_DEFAULTS.sort);
+      setModelPeriod(MODEL_DEFAULTS.period);
+      setModelBase(MODEL_DEFAULTS.base);
+      setModelType(MODEL_DEFAULTS.type);
+      setModelTag(MODEL_DEFAULTS.tag);
+      setModelTechnique(MODEL_DEFAULTS.technique);
+      setModelGeneration(MODEL_DEFAULTS.generation);
+      setModelPlatform(MODEL_DEFAULTS.platform);
+      setModelEarly(MODEL_DEFAULTS.early);
+      setModelNsfw(MODEL_DEFAULTS.nsfw);
+      setModelQuery("");
+    }
+  };
+
+  const switchDomain = (next: BrowseDomain) => {
+    setDomain(next);
+    window.localStorage.setItem("ps-browse-domain", next);
+  };
+
+  const label = (value: string, keys: Record<string, DictKey>) =>
+    keys[value] ? t(keys[value]) : value;
+
+  const imageSortOptions: BrowseOption[] = (enums?.image_sorts ?? IMAGE_SORTS).map(
+    (v) => ({ value: v, label: label(v, IMAGE_SORT_KEYS) }),
+  );
+  const modelSortOptions: BrowseOption[] = (enums?.model_sorts ?? MODEL_SORTS).map(
+    (v) => ({ value: v, label: label(v, MODEL_SORT_KEYS) }),
+  );
+  const periodOptions: BrowseOption[] = (enums?.periods ?? PERIODS).map((v) => ({
+    value: v,
+    label: label(v, PERIOD_KEYS),
+  }));
+  const nsfwOptions: BrowseOption[] = (enums?.nsfw_levels ?? NSFW_LEVELS).map(
+    (v) => ({ value: v, label: label(v, NSFW_KEYS) }),
+  );
+  // The models endpoint only understands a boolean: Safe or Everything.
+  const tabNsfwOptions =
+    tab === "images"
+      ? nsfwOptions
+      : nsfwOptions.filter((o) => o.value === "None" || o.value === "X");
+  const baseOptions: BrowseOption[] = [
+    { value: "", label: t("browse.filter.any") },
+    ...(enums?.base_models ?? []).map((v) => ({ value: v, label: v })),
+  ];
+  const typeOptions: BrowseOption[] = [
+    { value: "", label: t("browse.filter.any") },
+    ...(enums?.model_types ?? FALLBACK_TYPES).map((v) => ({ value: v, label: v })),
+  ];
+  const techniqueOptions: BrowseOption[] = [
+    { value: "", label: t("browse.filter.any") },
+    ...(enums?.checkpoint_types ?? ["Trained", "Merge"]).map((v) => ({
+      value: v,
+      label: TECHNIQUE_KEYS[v] ? t(TECHNIQUE_KEYS[v]) : v,
+    })),
+  ];
+
+  const count = tab === "images" ? images.length : models.length;
+  const countLabel =
+    tab === "images"
+      ? t("browse.count.images", { n: `${count}${cursor ? "+" : ""}` })
+      : t("browse.count.models", { n: `${count}${cursor ? "+" : ""}` });
+
+  const targets = useMemo<BrowseTarget[]>(
+    () =>
+      tab === "images"
+        ? images.map((item) => ({ kind: "image" as const, item }))
+        : models.map((item) => ({ kind: "model" as const, item })),
+    [tab, images, models],
+  );
+
+  const wallColumns = useMemo(
+    () =>
+      distributeColumns(targets, wall.count, (target) =>
+        target.kind === "image"
+          ? target.item.width > 0 && target.item.height > 0
+            ? target.item.width / target.item.height
+            : 0.8
+          : (target.item.cover_width || 3) / (target.item.cover_height || 4),
+      ),
+    [targets, wall.count],
+  );
+
+  const errorText =
+    error === "auth"
+      ? t("browse.error.auth")
+      : error === "rate"
+        ? t("browse.error.rate")
+        : error === "notFound"
+          ? t("browse.error.notFound")
+          : t("browse.error.hint");
+
+  const addStateOf = (kind: Tab, id: number): BrowseAddState =>
+    addStates[`${kind}:${id}`] ?? "idle";
+
+  const targetAddState = selected
+    ? addStateOf(
+        selected.kind === "image" ? "images" : "models",
+        selected.item.id,
+      )
+    : "idle";
+
+  // ------------------------------------------------------------ render
+
+  return (
+    <div className="browse-shell fixed inset-0 z-[90] flex flex-col bg-canvas text-ink">
+      <header className="relative z-40 shrink-0 border-b border-hairline bg-canvas/85 backdrop-blur-2xl">
+        <div className="flex h-14 items-center gap-2.5 px-4">
+          <button
+            type="button"
+            onClick={onExit}
+            title={t("browse.back")}
+            className="press flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-card/55 pr-3 pl-2.5 text-[12.5px] font-medium text-body transition-colors hover:border-line-hover hover:text-ink"
+          >
+            <ArrowLeft size={14} />
+            <span className="hidden md:inline">{t("browse.back")}</span>
+          </button>
+
+          <span className="h-4 w-px shrink-0 bg-hairline" aria-hidden />
+
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-action/12 text-action">
+              <Compass size={15} strokeWidth={2.2} />
+            </span>
+            <span className="wordmark text-[15px] leading-none text-ink">
+              {t("browse.brand")}
+            </span>
+            <span className="hidden text-[12.5px] font-medium text-faint sm:inline">
+              Civitai
+            </span>
+          </div>
+
+          <div className="flex-1" />
+
+          <div
+            role="tablist"
+            aria-label="Civitai"
+            className="relative flex shrink-0 items-center rounded-full border border-hairline bg-card/55 p-1"
+          >
+            {(["images", "models"] as const).map((value) => {
+              const active = tab === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(value)}
+                  className="relative flex h-7 cursor-pointer items-center rounded-full px-3 text-[12px] font-semibold"
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="browse-tab"
+                      className="absolute inset-0 rounded-full bg-white"
+                      transition={
+                        reduce
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 520, damping: 38, mass: 0.9 }
+                      }
+                    />
+                  )}
+                  <span
+                    className={`relative z-10 flex items-center gap-1.5 transition-colors duration-200 ${
+                      active ? "text-[#05111c]" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {value === "images" ? (
+                      <Images size={13} />
+                    ) : (
+                      <Boxes size={13} />
+                    )}
+                    <span className="hidden sm:inline">
+                      {t(
+                        value === "images"
+                          ? "browse.tab.images"
+                          : "browse.tab.models",
+                      )}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="hidden shrink-0 items-center rounded-full border border-hairline bg-card/55 p-1 sm:flex"
+            title={t("browse.domain.hint")}
+          >
+            {(["com", "red"] as const).map((value) => {
+              const active = domain === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => switchDomain(value)}
+                  className={`h-7 cursor-pointer rounded-full px-2.5 text-[11.5px] font-semibold transition-colors duration-200 ${
+                    active ? "bg-white text-[#05111c]" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {t(
+                    value === "com" ? "browse.domain.com" : "browse.domain.red",
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label={t("browse.settings")}
+            title={t("browse.settings")}
+            className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/55 text-muted transition-colors hover:border-line-hover hover:text-ink"
+          >
+            <Settings2 size={15} />
+          </button>
+        </div>
+
+        <div className="flex h-12 items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {tab === "models" && (
+            <div className="relative w-[210px] shrink-0">
+              <Search
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
+              />
+              <input
+                type="text"
+                value={modelQuery}
+                onChange={(e) => setModelQuery(e.target.value)}
+                placeholder={t("browse.filter.searchModels")}
+                spellCheck={false}
+                className="h-8 w-full rounded-full border border-hairline bg-card/55 pr-3 pl-8 text-[12.5px] text-ink placeholder:text-faint transition-[border-color,box-shadow] duration-200 hover:border-line-hover focus:border-line-active focus:shadow-focus focus:outline-none"
+              />
+            </div>
+          )}
+
+          <BrowseMenu
+            label={t("browse.filter.sort")}
+            value={tab === "images" ? imageSort : modelSort}
+            options={tab === "images" ? imageSortOptions : modelSortOptions}
+            onChange={tab === "images" ? setImageSort : setModelSort}
+            icon={SlidersHorizontal}
+            width={182}
+          />
+          <BrowseMenu
+            label={t("browse.filter.period")}
+            value={tab === "images" ? imagePeriod : modelPeriod}
+            options={periodOptions}
+            onChange={tab === "images" ? setImagePeriod : setModelPeriod}
+            icon={CalendarDays}
+            width={150}
+          />
+          {tab === "models" && (
+            <BrowseMenu
+              label={t("browse.filter.type")}
+              value={modelType}
+              options={typeOptions}
+              onChange={setModelType}
+              icon={Boxes}
+              width={156}
+              searchable
+              searchPlaceholder={t("browse.filter.searchType")}
+            />
+          )}
+          {tab === "models" && (
+            <BrowseTagMenu
+              label={t("browse.filter.tag")}
+              value={modelTag}
+              onChange={setModelTag}
+              domain={domain}
+              icon={Tag}
+              width={168}
+              searchPlaceholder={t("browse.filter.searchTag")}
+              anyLabel={t("browse.filter.any")}
+            />
+          )}
+          {tab === "models" && (
+            <BrowseMenu
+              label={t("browse.filter.technique")}
+              value={modelTechnique}
+              options={techniqueOptions}
+              onChange={setModelTechnique}
+              icon={FlaskConical}
+              width={158}
+            />
+          )}
+          <BrowseMenu
+            label={t("browse.filter.baseModel")}
+            value={tab === "images" ? imageBase : modelBase}
+            options={baseOptions}
+            onChange={tab === "images" ? setImageBase : setModelBase}
+            icon={Layers}
+            width={184}
+            searchable
+            searchPlaceholder={t("browse.filter.searchBase")}
+          />
+          <BrowseMenu
+            label={t("browse.filter.content")}
+            value={tab === "images" ? imageNsfw : modelNsfw}
+            options={tabNsfwOptions}
+            onChange={tab === "images" ? setImageNsfw : setModelNsfw}
+            icon={Shield}
+            width={156}
+          />
+          {tab === "models" && (
+            <>
+              <TogglePill
+                active={modelGeneration}
+                label={t("browse.mod.generation")}
+                hint={t("browse.mod.generation.hint")}
+                icon={Sparkles}
+                onClick={() => setModelGeneration((v) => !v)}
+              />
+              <TogglePill
+                active={modelPlatform}
+                label={t("browse.mod.platform")}
+                hint={t("browse.mod.platform.hint")}
+                icon={Factory}
+                onClick={() => setModelPlatform((v) => !v)}
+              />
+              <TogglePill
+                active={modelEarly}
+                label={t("browse.mod.early")}
+                hint={t("browse.mod.early.hint")}
+                icon={Rocket}
+                onClick={() => setModelEarly((v) => !v)}
+              />
+            </>
+          )}
+
+          {(tab === "images" ? imageDirty : modelDirty) && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="press flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted transition-colors hover:text-ink"
+            >
+              <RefreshCw size={12.5} />
+              {t("browse.filter.reset")}
+            </button>
+          )}
+
+          <span className="ml-auto hidden shrink-0 pl-3 text-[11.5px] tabular-nums text-faint md:block">
+            {countLabel}
+          </span>
+        </div>
+      </header>
+
+      <div
+        ref={scrollRef}
+        className={`relative min-h-0 flex-1 overscroll-contain ${
+          selected ? "overflow-hidden" : "overflow-y-auto"
+        }`}
+      >
+        <div className="px-4 pt-4 pb-16">
+          {error ? (
+            <div className="flex min-h-[52vh] flex-col items-center justify-center gap-3 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-hairline bg-card text-faint">
+                <CloudOff size={20} />
+              </span>
+              <p className="t-title text-ink">{t("browse.error.title")}</p>
+              <p className="max-w-[380px] text-[12.5px] leading-relaxed text-muted">
+                {errorText}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  scrollRef.current?.scrollTo({ top: 0 });
+                  void loadFirst(false);
+                }}
+                className="press mt-1 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white px-4 text-[12.5px] font-semibold text-[#0b0b0d] transition-colors hover:bg-white/90"
+              >
+                <RefreshCw size={13} />
+                {t("action.retry")}
+              </button>
+            </div>
+          ) : loading && count === 0 ? (
+            <SkeletonWall />
+          ) : count === 0 ? (
+            <div className="flex min-h-[52vh] flex-col items-center justify-center gap-2.5 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-hairline bg-card text-faint">
+                {tab === "images" ? <Images size={20} /> : <Boxes size={20} />}
+              </span>
+              <p className="text-[14px] font-semibold text-ink">
+                {t("browse.empty")}
+              </p>
+              <p className="max-w-[340px] text-[12.5px] text-muted">
+                {t("browse.empty.hint")}
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="press mt-1 flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline px-3 text-[12px] font-medium text-body transition-colors hover:border-line-hover hover:text-ink"
+              >
+                <RefreshCw size={12.5} />
+                {t("browse.filter.reset")}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div ref={wall.setEl} className="flex items-start gap-3">
+                {wallColumns.map((column, ci) => (
+                  <div key={ci} className="flex min-w-0 flex-1 flex-col">
+                    {column.map(({ item: target, index }) =>
+                      target.kind === "image" ? (
+                        <ImageTile
+                          key={target.item.id}
+                          image={target.item}
+                          index={index}
+                          addState={addStateOf("images", target.item.id)}
+                          onOpen={() => setSelectedId(target.item.id)}
+                          onAdd={() =>
+                            void add("images", target.item.id, () =>
+                              onAddImage(target.item.id, domain),
+                            )
+                          }
+                        />
+                      ) : (
+                        <ModelTile
+                          key={target.item.id}
+                          model={target.item}
+                          index={index}
+                          addState={addStateOf("models", target.item.id)}
+                          onOpen={() => setSelectedId(target.item.id)}
+                          onAdd={() =>
+                            void add("models", target.item.id, () =>
+                              onAddModel(
+                                target.item.id,
+                                target.item.version_id,
+                                domain,
+                              ),
+                            )
+                          }
+                        />
+                      ),
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div ref={sentinelRef} className="h-8" aria-hidden />
+
+              {more && (
+                <div className="flex items-center justify-center gap-2 py-4 text-[12px] text-faint">
+                  <Loader2 size={14} className="spin" />
+                  {t("browse.loadingMore")}
+                </div>
+              )}
+              {moreError && (
+                <div className="flex justify-center pb-4">
+                  <button
+                    type="button"
+                    onClick={() => void loadMore()}
+                    className="press flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline px-3 text-[12px] font-medium text-body transition-colors hover:border-line-hover hover:text-ink"
+                  >
+                    <RefreshCw size={12.5} />
+                    {t("action.retry")}
+                  </button>
+                </div>
+              )}
+              {!cursor && !more && count > 0 && (
+                <p className="pt-2 text-center text-[11px] text-faint">
+                  {t("browse.end")}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {selected && (
+            <CivitaiDetail
+              target={selected}
+              domain={domain}
+              addState={targetAddState}
+              maxNsfw={nsfwLimitOf(tab === "images" ? imageNsfw : modelNsfw)}
+              onAdd={() => {
+                if (selected.kind === "image") {
+                  void add("images", selected.item.id, () =>
+                    onAddImage(selected.item.id, domain),
+                  );
+                } else {
+                  void add("models", selected.item.id, () =>
+                    onAddModel(
+                      selected.item.id,
+                      selected.item.version_id,
+                      domain,
+                    ),
+                  );
+                }
+              }}
+              onClose={() => setSelectedId(null)}
+              onPrev={() => nav(-1)}
+              onNext={() => nav(1)}
+              hasPrev={tab === "images" && selectedIndex > 0}
+              hasNext={
+                tab === "images" &&
+                selectedIndex >= 0 &&
+                selectedIndex < list.length - 1
+              }
+            />
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
