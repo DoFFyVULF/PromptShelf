@@ -58,32 +58,36 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.2.8**
+            **What's new in v0.3.0**
 
-            **Prompts speak your language**
+            **A window to CivitAI**
 
-            - A translate button in the prompt header swaps the page you are reading for its translation in place. The stored text is never touched: the same button puts the original back, and while a translation is shown a small language chip sits beside the "Prompt" label — click it to return to the original. Copy follows what you see: the pager's copy button, the detail footer and ⌘/Ctrl+C all copy the translation while it is on screen.
-            - The target language lives in Settings → Translation. If none is set, the button opens a small bubble right under it whose "Set up" button jumps straight to that section — no hunting through the dialog. Prompts are translated on demand with Google Translate, so no API key is needed.
-            - Prompt tags are protected: `<lora:…>`, `<embedding:…>` and their kin are masked before the request and restored byte for byte, so a model name is never "translated". A 40,000-character cap and a session cache on both sides keep repeat toggles instant and a runaway paste harmless.
-            - The swap is quiet: the new text fades in from a soft blur while the old one leaves, a single hairline sweeps the top edge while the request is in flight, and one sheen marks arrival. All of it respects reduced motion, and the page counter stays pinned to the same spot even when a translation changes the length of the text.
+            - The compass in the header opens Explore — a room of its own, not a dialog, so it keeps its header, filters and scroll position while you are in it. Two tabs, Images and Models, sit over one masonry wall: every tile is cropped to its own aspect ratio, images load lazily, and the prompt, tags, date, rating, image count and workflow node count arrive on hover. Videos keep their poster frame with a small Video badge on the wall and play in place, with controls, in the detail view. Like the shelf, the wall is windowed — only the tiles you can see exist in the DOM.
+            - A single Filters pill opens one sheet and carries a badge with the number of active filters: media type (everything, images only or videos only), sort, period and content rating; base models and tags are searchable lists that stay open while you tick several. On the Models tab the same sheet adds a name search, model type, technique and the three modifiers (supports generation, from platform, early access). Any clears a group, Reset appears only when something is actually set, and the whole filter state survives leaving Explore and restarting the app.
+            - Explore now wears both themes: a parchment mat by day, the near-black lightbox at night — only the surfaces change, the photo itself is never tinted.
+            - Clicking a tile opens the full detail: prompt and negative prompt, resources with real model names and weights (resolved through the API instead of raw `modelVersionId`s), generation parameters, tags, author, date, base model and stats, with a link to the post or the model page. ← and → walk the wall, and the prompt copies in one click.
+            - Add to PromptShelf / Add to LoraShelf runs the normal import pipeline — download, compression, duplicate check, temp-file cleanup — and reports added, duplicate, no prompt or error as a toast. Nothing reaches your library until that click. A CivitAI API key is optional: browsing works without one, and the key only unlocks gated or region-locked content and brings community tags along with an import.
 
-            **Groups wear their own colors**
+            **Your shelf, two ways**
 
-            - Group appearance goes beyond the fixed palette: a collapsible custom section offers 12 hues with 5 shades each, a validated HEX field and the native color picker. Values normalise to `#rrggbb`, are validated by the backend, and are lifted in dark mode so a hand-picked dark color stays legible on the near-black shelf.
-            - Color is identity, not chrome. The selected group, the group picker and the groups panel now take their selection state from the group's own color — untouched groups keep the emerald accent — and every card on the shelf carries its group quietly: a 2px spine along the top edge, a soft wash in the paper, a tinted hairline and a pin-prick dot beside the date. A pinned card keeps its gilded rim instead, so the two states never stack.
-            - Filing a card into another group, or editing its group's color, plays one short wash in the new color — never on first paint, and never when the virtual shelf remounts a row while you scroll.
-            - While you drag a card, only the row under the pointer is a live destination; the rest stay neutral or keep their own color, so the panel reads as one target instead of a wall of green.
-            - Every group row, Home included, now reserves the same action slot, so names and counters no longer shift sideways when you switch between the default group and a created one.
+            - Settings → Card layout now offers two live miniatures instead of one more word: the classic paper card, or Explore — the image-first wall the browser is built on. Both shelves switch in place the moment you pick one, with no restart.
+            - In wall mode every tile takes its cover's aspect ratio (clamped so there are no sliver panoramas), columns balance themselves, and the prompt, tags and meta appear on hover.
+            - Everything else is the same shelf: opening, select mode, dragging between groups, pinning with the gold seal, group tints, LoRA family decks, and import placeholder tiles with retry and dismiss.
 
-            **Quick switches**
+            **Choose your night**
 
-            - Ctrl+Tab cycles through the groups of the active shelf, Shift+Ctrl+Tab goes back, in the same order the panel shows them. Ctrl is used on macOS too, since ⌘+Tab belongs to the system. The shortcut only fires on the plain grid — never behind an open editor, viewer or dialog.
-            - The sort menu gained "With workflow": the prompt shelf narrows to cards carrying a ComfyUI graph, newest first. It behaves like a filter — clearing filters leaves it, an empty result reads as "nothing matched", and pinning still works inside the narrowed list.
-            - The sort panel now follows its trigger every animation frame, so it stays glued to the pill even when the header is mid-glide or a badge pops in.
+            - Appearance still offers Light, Dark and System, but hovering the moon now reveals a small palette popover with two night tones. Classic keeps the familiar slate shelf; Gallery is Explore's near-black room, with swatches so you can compare the two before choosing.
+            - Keyboard focus opens the popover just like the pointer, the choice applies instantly, and the native window chrome follows it.
+
+            **Saving without the hitch**
+
+            - Saving from Explore used to decode, resize and WebP-encode a full-size photo on the thread that draws the window — and a CivitAI LoRA import can stage up to 24 previews at once. Those saves now run on the blocking pool, together with card and LoRA listing, tag queries and duplicate checks, so the window keeps painting and the hover states stay live while an import finishes.
 
             **Small things**
 
-            - The translate button now joins copy, edit and delete in the shared hover reveal instead of sitting alone in the header; the language badge stays visible as metadata, and keyboard focus still reveals the whole tool row.
+            - The Safe/Full switch is gone: Explore always reads the full catalogue and sends the headers the `.red` host expects. An image whose post carries no tags now inherits them from the models it uses, and resources that arrive as bare ids are resolved to names before the panel shows them.
+            - Because the public API has no image-tag index, tag suggestions are learned from the wall itself; picking several tags narrows to images that carry all of them (models ask the server for the first tag and narrow the rest locally).
+            - Skeleton loaders now follow the light theme, video tiles use their real poster frames, and coming back from settings returns you to Explore rather than dropping you on the shelf.
 
             ---
 
