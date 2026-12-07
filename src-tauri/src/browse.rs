@@ -13,8 +13,10 @@
 use crate::models::MetaItem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const IMAGE_LIMIT: u32 = 36;
@@ -154,6 +156,7 @@ pub struct ImageQuery {
     pub period: Option<String>,
     pub nsfw: Option<String>,
     pub base_model: Option<String>,
+    pub tag: Option<String>,
     pub username: Option<String>,
     pub domain: Option<String>,
 }
@@ -233,6 +236,21 @@ fn get_json(
         Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
     }
+}
+
+/// Image tag ids are learned from the image feed (`withTags=true`) and kept
+/// for the session; the public API has no name→id lookup of its own.
+fn tag_cache() -> &'static Mutex<HashMap<String, i64>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tag_id(tag: &str) -> Option<i64> {
+    let key = tag.trim().to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    tag_cache().lock().ok()?.get(&key).copied()
 }
 
 /// Percent-encode one query value (spaces, commas, pipes…). The values are
@@ -692,6 +710,28 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
     param(&mut params, "baseModels", q.base_model.as_deref());
+    let requested_tags: Vec<&str> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !requested_tags.is_empty() {
+        // A restored filter may be used before the picker ever opened.
+        let _ = image_tag_names(dir, domain);
+    }
+    let tag_ids: Vec<String> = requested_tags
+        .iter()
+        .filter_map(|t| tag_id(t).map(|id| id.to_string()))
+        .collect();
+    // If a tag cannot be resolved, showing an unfiltered feed would be worse
+    // than showing nothing; only apply the filter when every tag resolved.
+    if !requested_tags.is_empty() && tag_ids.len() == requested_tags.len() {
+        // The docs define comma-separated ids as "must carry all of them".
+        params.push(format!("tags={}", tag_ids.join(",")));
+    }
     param(&mut params, "username", q.username.as_deref());
     param(&mut params, "cursor", q.cursor.as_deref());
     let path = format!("/api/v1/images?{}", params.join("&"));
@@ -871,7 +911,18 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     param(&mut params, "baseModels", q.base_model.as_deref());
     param(&mut params, "types", q.model_type.as_deref());
     param(&mut params, "query", q.query.as_deref());
-    param(&mut params, "tag", q.tag.as_deref());
+    // `/models` accepts one tag at a time; use the first for the request and
+    // narrow the page locally when several are selected.
+    let tags: Vec<String> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    param(&mut params, "tag", tags.first().map(String::as_str));
     param(&mut params, "checkpointType", q.checkpoint_type.as_deref());
     flag(&mut params, "supportsGeneration", q.supports_generation);
     flag(&mut params, "fromPlatform", q.from_platform);
@@ -879,7 +930,7 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     param(&mut params, "cursor", q.cursor.as_deref());
     let path = format!("/api/v1/models?{}", params.join("&"));
     let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
-    let items = v
+    let mut items: Vec<BrowseModel> = v
         .get("items")
         .and_then(|x| x.as_array())
         .map(|a| {
@@ -888,6 +939,15 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
                 .collect()
         })
         .unwrap_or_default();
+    if tags.len() > 1 {
+        items.retain(|m| {
+            tags.iter().all(|tag| {
+                m.tags
+                    .iter()
+                    .any(|model_tag| model_tag.eq_ignore_ascii_case(tag))
+            })
+        });
+    }
     Ok(BrowseModelPage {
         items,
         next_cursor: v.pointer("/metadata/nextCursor").and_then(scalar),
@@ -1040,6 +1100,75 @@ fn tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<Str
     Ok(out)
 }
 
+/// Image tags use a different vocabulary from model tags. The public API only
+/// exposes them on image rows (`withTags=true`), so build a name→id cache from
+/// a couple of popular feeds and reuse it for both the picker and the filter.
+fn image_tag_names(dir: &Path, domain: Option<&str>) -> Result<Vec<String>, String> {
+    static CACHE: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    let store = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(names) = store.lock() {
+        if !names.is_empty() {
+            return Ok(names.clone());
+        }
+    }
+
+    let key = api_key(dir);
+    let mut counts: HashMap<String, (i64, i64)> = HashMap::new();
+    for sort in ["Most Reactions", "Most Collected"] {
+        let path = format!(
+            "/api/v1/images?limit=200&sort={}&withTags=true&nsfw=X",
+            enc(sort)
+        );
+        let Ok(v) = get_json(&agent(domain), domain, &path, &key) else {
+            continue;
+        };
+        let Some(items) = v.get("items").and_then(|x| x.as_array()) else {
+            continue;
+        };
+        for item in items {
+            let Some(tags) = item.get("tags").and_then(|x| x.as_array()) else {
+                continue;
+            };
+            for t in tags {
+                let Some(id) = t.get("id").and_then(|n| n.as_i64()) else {
+                    continue;
+                };
+                let name = text(t, "name").trim().to_lowercase();
+                if name.is_empty() {
+                    continue;
+                }
+                counts.entry(name).or_insert((id, 0)).1 += 1;
+            }
+        }
+    }
+
+    if let Ok(mut cache) = tag_cache().lock() {
+        for (name, (id, _)) in counts.iter() {
+            cache.insert(name.clone(), *id);
+        }
+    }
+    let mut ranked: Vec<(String, i64)> = counts
+        .into_iter()
+        .map(|(name, (_, count))| (name, count))
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let names: Vec<String> = ranked.into_iter().map(|(name, _)| name).collect();
+    if let Ok(mut cache) = store.lock() {
+        *cache = names.clone();
+    }
+    Ok(names)
+}
+
+fn image_tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<String>, String> {
+    let names = image_tag_names(dir, domain)?;
+    let q = query.unwrap_or("").trim().to_lowercase();
+    Ok(names
+        .into_iter()
+        .filter(|name| q.is_empty() || name.contains(&q))
+        .take(40)
+        .collect())
+}
+
 // ---------------------------------------------------------------- tauri
 
 #[tauri::command]
@@ -1120,6 +1249,22 @@ pub async fn civitai_browse_tags(
     let dir = state.dir.clone();
     let handle = tauri::async_runtime::spawn_blocking(move || {
         tags(&dir, query.as_deref(), domain.as_deref())
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_image_tags(
+    state: tauri::State<'_, crate::AppState>,
+    query: Option<String>,
+    domain: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        image_tags(&dir, query.as_deref(), domain.as_deref())
     });
     match handle.await {
         Ok(res) => res,

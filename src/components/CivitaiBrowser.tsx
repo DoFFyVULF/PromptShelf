@@ -103,6 +103,7 @@ const IMAGE_DEFAULTS = {
   sort: "Most Reactions",
   period: "Month",
   base: "",
+  tag: "",
   nsfw: "None",
 };
 const MODEL_DEFAULTS = {
@@ -124,6 +125,7 @@ type ImageFilters = {
   sort: string;
   period: string;
   base: string;
+  tag: string;
   nsfw: string;
 };
 type ModelFilters = {
@@ -189,6 +191,7 @@ function readBrowseFilters(): BrowseFilterState {
         sort: stringOr(images.sort, IMAGE_DEFAULTS.sort),
         period: enumOr(images.period, PERIODS, IMAGE_DEFAULTS.period),
         base: stringOr(images.base, IMAGE_DEFAULTS.base),
+        tag: stringOr(images.tag, IMAGE_DEFAULTS.tag),
         nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
       },
       models: {
@@ -647,6 +650,7 @@ export function CivitaiBrowser({
   const [imageSort, setImageSort] = useState(initialFilters.images.sort);
   const [imagePeriod, setImagePeriod] = useState(initialFilters.images.period);
   const [imageBase, setImageBase] = useState(initialFilters.images.base);
+  const [imageTag, setImageTag] = useState(initialFilters.images.tag);
   const [imageNsfw, setImageNsfw] = useState(initialFilters.images.nsfw);
 
   const [modelSort, setModelSort] = useState(initialFilters.models.sort);
@@ -698,6 +702,7 @@ export function CivitaiBrowser({
         sort: imageSort,
         period: imagePeriod,
         base: imageBase,
+        tag: imageTag,
         nsfw: imageNsfw,
       },
       models: {
@@ -719,6 +724,7 @@ export function CivitaiBrowser({
     imageSort,
     imagePeriod,
     imageBase,
+    imageTag,
     imageNsfw,
     modelSort,
     modelPeriod,
@@ -759,9 +765,10 @@ export function CivitaiBrowser({
         period: imagePeriod,
         nsfw: imageNsfw,
         base_model: imageBase || null,
+        tag: imageTag || null,
         domain,
       }),
-    [imageSort, imagePeriod, imageNsfw, imageBase, domain],
+    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, domain],
   );
 
   const fetchModels = useCallback(
@@ -998,6 +1005,7 @@ export function CivitaiBrowser({
     imageSort !== IMAGE_DEFAULTS.sort ||
     imagePeriod !== IMAGE_DEFAULTS.period ||
     imageBase !== IMAGE_DEFAULTS.base ||
+    imageTag !== IMAGE_DEFAULTS.tag ||
     imageNsfw !== IMAGE_DEFAULTS.nsfw;
   const modelDirty =
     modelSort !== MODEL_DEFAULTS.sort ||
@@ -1017,6 +1025,7 @@ export function CivitaiBrowser({
       setImageSort(IMAGE_DEFAULTS.sort);
       setImagePeriod(IMAGE_DEFAULTS.period);
       setImageBase(IMAGE_DEFAULTS.base);
+      setImageTag(IMAGE_DEFAULTS.tag);
       setImageNsfw(IMAGE_DEFAULTS.nsfw);
     } else {
       setModelSort(MODEL_DEFAULTS.sort);
@@ -1254,18 +1263,18 @@ export function CivitaiBrowser({
               searchPlaceholder={t("browse.filter.searchType")}
             />
           )}
-          {tab === "models" && (
-            <BrowseTagMenu
-              label={t("browse.filter.tag")}
-              value={modelTag}
-              onChange={setModelTag}
-              domain={domain}
-              icon={Tag}
-              width={168}
-              searchPlaceholder={t("browse.filter.searchTag")}
-              anyLabel={t("browse.filter.any")}
-            />
-          )}
+          <BrowseTagMenu
+            label={t("browse.filter.tag")}
+            value={tab === "images" ? imageTag : modelTag}
+            onChange={tab === "images" ? setImageTag : setModelTag}
+            domain={domain}
+            icon={Tag}
+            width={168}
+            multiple
+            imageTags={tab === "images"}
+            searchPlaceholder={t("browse.filter.searchTag")}
+            anyLabel={t("browse.filter.any")}
+          />
           {tab === "models" && (
             <BrowseMenu
               label={t("browse.filter.technique")}

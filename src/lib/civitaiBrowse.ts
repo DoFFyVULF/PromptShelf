@@ -115,6 +115,7 @@ export interface BrowseImageQuery {
   period?: string | null;
   nsfw?: string | null;
   base_model?: string | null;
+  tag?: string | null;
   username?: string | null;
   domain?: BrowseDomain;
 }
@@ -149,6 +150,11 @@ export const browseApi = {
     invoke<BrowseEnums>("civitai_browse_enums", { domain }),
   tags: (query: string, domain: BrowseDomain) =>
     invoke<string[]>("civitai_browse_tags", {
+      query: query.trim() || null,
+      domain,
+    }),
+  imageTags: (query: string, domain: BrowseDomain) =>
+    invoke<string[]>("civitai_browse_image_tags", {
       query: query.trim() || null,
       domain,
     }),

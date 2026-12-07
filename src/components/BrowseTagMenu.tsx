@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, ChevronDown, Loader2, Search } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useI18n } from "../i18n";
 import { browseApi, type BrowseDomain } from "../lib/civitaiBrowse";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
@@ -20,13 +21,17 @@ interface BrowseTagMenuProps {
   width?: number;
   searchPlaceholder: string;
   anyLabel: string;
+  /** `value` becomes a comma-separated list and choices toggle instead of close. */
+  multiple?: boolean;
+  /** Search image tags (id-bearing vocabulary) instead of model tags. */
+  imageTags?: boolean;
 }
 
 /**
- * Tag picker for the model feed. `/api/v1/tags` returns names only, so the
- * panel searches the catalogue on the Rust side and hands back plain labels;
- * choosing one writes `/models?tag=<name>`. Kept separate from `BrowseMenu`
- * because its option list is remote and changes with every keystroke.
+ * Tag picker for the Explore feeds. `/api/v1/tags` returns names only, so the
+ * panel searches the catalogue on the Rust side and hands back plain labels.
+ * In `multiple` mode the value is a comma-separated list; images resolve the
+ * names to ids, models narrow the page by every selected tag.
  */
 export function BrowseTagMenu({
   label,
@@ -37,7 +42,10 @@ export function BrowseTagMenu({
   width = 168,
   searchPlaceholder,
   anyLabel,
+  multiple = false,
+  imageTags = false,
 }: BrowseTagMenuProps) {
+  const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -49,6 +57,17 @@ export function BrowseTagMenu({
   const [tags, setTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
+
+  const selectedValues = multiple
+    ? value.split(",").map((v) => v.trim()).filter(Boolean)
+    : value
+      ? [value]
+      : [];
+  const checked = (tag: string) => selectedValues.includes(tag);
+  const triggerLabel =
+    multiple && selectedValues.length > 1
+      ? `${selectedValues[0]} +${selectedValues.length - 1}`
+      : value || label;
 
   const measure = useCallback(() => {
     const el = buttonRef.current;
@@ -133,8 +152,7 @@ export function BrowseTagMenu({
     const timer = window.setTimeout(
       () => {
         setLoading(true);
-        browseApi
-          .tags(query, domain)
+        (imageTags ? browseApi.imageTags : browseApi.tags)(query, domain)
           .then((list) => {
             if (id === seq.current) setTags(list);
           })
@@ -148,7 +166,7 @@ export function BrowseTagMenu({
       query.trim() ? 220 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [open, query, domain]);
+  }, [open, query, domain, imageTags]);
 
   const openMenu = () => {
     setQuery("");
@@ -157,6 +175,18 @@ export function BrowseTagMenu({
   };
 
   const choose = (next: string) => {
+    if (multiple) {
+      if (next === "") {
+        onChange("");
+      } else {
+        const values = new Set(selectedValues);
+        if (values.has(next)) values.delete(next);
+        else values.add(next);
+        onChange([...values].join(","));
+      }
+      requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
+      return;
+    }
     onChange(next);
     setOpen(false);
     requestAnimationFrame(() =>
@@ -164,7 +194,11 @@ export function BrowseTagMenu({
     );
   };
 
-  const options = value && !tags.some((t) => t === value) ? [value, ...tags] : tags;
+  const options = multiple
+    ? [...selectedValues.filter((v) => !tags.includes(v)), ...tags]
+    : value && !tags.some((t) => t === value)
+      ? [value, ...tags]
+      : tags;
 
   return (
     <>
@@ -174,7 +208,7 @@ export function BrowseTagMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`${label}: ${value || anyLabel}`}
+        aria-label={`${label}: ${multiple ? (selectedValues.length ? selectedValues.join(", ") : anyLabel) : (value || anyLabel)}`}
         title={label}
         onClick={() => (open ? setOpen(false) : openMenu())}
         style={{ width }}
@@ -193,9 +227,9 @@ export function BrowseTagMenu({
           aria-hidden
         />
         <span className="min-w-0 flex-1 truncate text-left">
-          {value || label}
+          {triggerLabel}
         </span>
-        {value ? (
+        {selectedValues.length > 0 ? (
           <span
             role="button"
             tabIndex={-1}
@@ -274,21 +308,21 @@ export function BrowseTagMenu({
                 {!query.trim() && (
                   <button
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={!value}
+                    role={multiple ? "menuitemcheckbox" : "menuitemradio"}
+                    aria-checked={selectedValues.length === 0}
                     onClick={() => choose("")}
                     className={`flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left outline-none transition-colors duration-150 ${
-                      !value ? "bg-parchment" : "hover:bg-parchment/70"
+                      selectedValues.length === 0 ? "bg-parchment" : "hover:bg-parchment/70"
                     }`}
                   >
                     <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                      {!value && (
+                      {selectedValues.length === 0 && (
                         <Check size={13} strokeWidth={2.8} className="text-action" />
                       )}
                     </span>
                     <span
                       className={`min-w-0 flex-1 truncate text-[12.5px] font-medium ${
-                        !value ? "text-ink" : "text-body"
+                        selectedValues.length === 0 ? "text-ink" : "text-body"
                       }`}
                     >
                       {anyLabel}
@@ -306,12 +340,12 @@ export function BrowseTagMenu({
                   </p>
                 ) : (
                   options.map((tag) => {
-                    const isSelected = tag === value;
+                    const isSelected = checked(tag);
                     return (
                       <button
                         key={tag}
                         type="button"
-                        role="menuitemradio"
+                        role={multiple ? "menuitemcheckbox" : "menuitemradio"}
                         aria-checked={isSelected}
                         onClick={() => choose(tag)}
                         className={`flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left outline-none transition-colors duration-150 ${
@@ -339,6 +373,17 @@ export function BrowseTagMenu({
                   })
                 )}
               </div>
+              {multiple && selectedValues.length > 0 && (
+                <div className="shrink-0 border-t border-line-soft p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onChange("")}
+                    className="press-bg flex h-8 w-full cursor-pointer items-center justify-center rounded-[10px] text-[12px] font-medium text-muted transition-colors hover:bg-parchment hover:text-ink"
+                  >
+                    {t("browse.filter.clear")}
+                  </button>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>,

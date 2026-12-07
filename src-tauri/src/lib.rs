@@ -99,6 +99,7 @@ pub fn run() {
             browse::civitai_browse_model,
             browse::civitai_browse_enums,
             browse::civitai_browse_tags,
+            browse::civitai_browse_image_tags,
             dedup::check_duplicates,
             store::get_settings,
             store::set_settings,
