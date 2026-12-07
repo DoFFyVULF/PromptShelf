@@ -17,6 +17,10 @@ export interface BrowseImage {
   url: string;
   display_url: string;
   full_url: string;
+  /** "image" | "video" | "audio" */
+  media_type: string;
+  /** Poster frame for videos; empty for stills. */
+  thumbnail_url: string;
   width: number;
   height: number;
   /** "None" | "Soft" | "Mature" | "X" */
@@ -116,6 +120,7 @@ export interface BrowseImageQuery {
   nsfw?: string | null;
   base_model?: string | null;
   tag?: string | null;
+  media_type?: string | null;
   username?: string | null;
   domain?: BrowseDomain;
 }

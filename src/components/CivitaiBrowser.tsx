@@ -3,26 +3,21 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
   Boxes,
-  CalendarDays,
   Check,
+  ChevronDown,
   CloudOff,
   Compass,
-  Factory,
-  FlaskConical,
   Heart,
   ImageOff,
   Images,
   Layers,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
-  Rocket,
   Search,
   Settings2,
-  Shield,
   SlidersHorizontal,
-  Sparkles,
-  Tag,
 } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import {
@@ -35,8 +30,13 @@ import {
   type BrowseModel,
 } from "../lib/civitaiBrowse";
 import { useToast } from "./Toasts";
-import { BrowseMenu, type BrowseOption } from "./BrowseMenu";
-import { BrowseTagMenu } from "./BrowseTagMenu";
+import type { BrowseOption } from "./BrowseMenu";
+import {
+  BrowseFilterSheet,
+  type BrowseFilterKey,
+  type BrowseFilterOptions,
+  type BrowseFilterValues,
+} from "./BrowseFilterSheet";
 import {
   CivitaiDetail,
   type BrowseAddState,
@@ -104,6 +104,7 @@ const IMAGE_DEFAULTS = {
   period: "Month",
   base: "",
   tag: "",
+  media: "",
   nsfw: "None",
 };
 const MODEL_DEFAULTS = {
@@ -126,6 +127,7 @@ type ImageFilters = {
   period: string;
   base: string;
   tag: string;
+  media: string;
   nsfw: string;
 };
 type ModelFilters = {
@@ -192,6 +194,7 @@ function readBrowseFilters(): BrowseFilterState {
         period: enumOr(images.period, PERIODS, IMAGE_DEFAULTS.period),
         base: stringOr(images.base, IMAGE_DEFAULTS.base),
         tag: stringOr(images.tag, IMAGE_DEFAULTS.tag),
+        media: stringOr(images.media, IMAGE_DEFAULTS.media),
         nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
       },
       models: {
@@ -264,37 +267,6 @@ const TECHNIQUE_KEYS: Record<string, DictKey> = {
   Trained: "browse.technique.trained",
   Merge: "browse.technique.merge",
 };
-
-function TogglePill({
-  active,
-  label,
-  hint,
-  icon: Icon,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  hint: string;
-  icon: typeof Sparkles;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      title={hint}
-      onClick={onClick}
-      className={`press-bg flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors duration-200 ${
-        active
-          ? "border-action/45 bg-action/10 text-action"
-          : "border-hairline bg-card/55 text-muted hover:border-line-hover hover:text-ink"
-      }`}
-    >
-      <Icon size={13} strokeWidth={2.2} aria-hidden />
-      {label}
-    </button>
-  );
-}
 
 function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
   const s = String(error);
@@ -375,6 +347,7 @@ function ImageTile({
   const reduce = useReducedMotion() ?? false;
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const isVideo = image.media_type === "video";
 
   return (
     <motion.div
@@ -396,7 +369,7 @@ function ImageTile({
       >
         {!failed && (
           <img
-            src={image.url}
+            src={isVideo ? image.thumbnail_url || image.url : image.url}
             alt={image.prompt || `Civitai image ${image.id}`}
             draggable={false}
             loading="lazy"
@@ -423,6 +396,12 @@ function ImageTile({
 
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100">
         <div className="flex flex-wrap gap-1.5">
+          {isVideo && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/85 backdrop-blur-md">
+              <Play size={9.5} strokeWidth={2.6} fill="currentColor" />
+              {t("browse.media.video")}
+            </span>
+          )}
           {image.nsfw && image.nsfw !== "None" && (
             <span className="rounded-full border border-white/15 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/80 backdrop-blur-md">
               {image.nsfw}
@@ -651,6 +630,7 @@ export function CivitaiBrowser({
   const [imagePeriod, setImagePeriod] = useState(initialFilters.images.period);
   const [imageBase, setImageBase] = useState(initialFilters.images.base);
   const [imageTag, setImageTag] = useState(initialFilters.images.tag);
+  const [imageMedia, setImageMedia] = useState(initialFilters.images.media);
   const [imageNsfw, setImageNsfw] = useState(initialFilters.images.nsfw);
 
   const [modelSort, setModelSort] = useState(initialFilters.models.sort);
@@ -687,6 +667,7 @@ export function CivitaiBrowser({
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const seq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -703,6 +684,7 @@ export function CivitaiBrowser({
         period: imagePeriod,
         base: imageBase,
         tag: imageTag,
+        media: imageMedia,
         nsfw: imageNsfw,
       },
       models: {
@@ -725,6 +707,7 @@ export function CivitaiBrowser({
     imagePeriod,
     imageBase,
     imageTag,
+    imageMedia,
     imageNsfw,
     modelSort,
     modelPeriod,
@@ -766,9 +749,10 @@ export function CivitaiBrowser({
         nsfw: imageNsfw,
         base_model: imageBase || null,
         tag: imageTag || null,
+        media_type: imageMedia || null,
         domain,
       }),
-    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, domain],
+    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, imageMedia, domain],
   );
 
   const fetchModels = useCallback(
@@ -1006,6 +990,7 @@ export function CivitaiBrowser({
     imagePeriod !== IMAGE_DEFAULTS.period ||
     imageBase !== IMAGE_DEFAULTS.base ||
     imageTag !== IMAGE_DEFAULTS.tag ||
+    imageMedia !== IMAGE_DEFAULTS.media ||
     imageNsfw !== IMAGE_DEFAULTS.nsfw;
   const modelDirty =
     modelSort !== MODEL_DEFAULTS.sort ||
@@ -1026,6 +1011,7 @@ export function CivitaiBrowser({
       setImagePeriod(IMAGE_DEFAULTS.period);
       setImageBase(IMAGE_DEFAULTS.base);
       setImageTag(IMAGE_DEFAULTS.tag);
+      setImageMedia(IMAGE_DEFAULTS.media);
       setImageNsfw(IMAGE_DEFAULTS.nsfw);
     } else {
       setModelSort(MODEL_DEFAULTS.sort);
@@ -1084,6 +1070,131 @@ export function CivitaiBrowser({
     tab === "images"
       ? t("browse.count.images", { n: `${count}${cursor ? "+" : ""}` })
       : t("browse.count.models", { n: `${count}${cursor ? "+" : ""}` });
+
+  const filterValues: BrowseFilterValues =
+    tab === "images"
+      ? {
+          sort: imageSort,
+          period: imagePeriod,
+          base: imageBase,
+          tag: imageTag,
+          nsfw: imageNsfw,
+          media: imageMedia,
+          type: "",
+          technique: "",
+          generation: false,
+          platform: false,
+          early: false,
+        }
+      : {
+          sort: modelSort,
+          period: modelPeriod,
+          base: modelBase,
+          tag: modelTag,
+          nsfw: modelNsfw,
+          media: "",
+          type: modelType,
+          technique: modelTechnique,
+          generation: modelGeneration,
+          platform: modelPlatform,
+          early: modelEarly,
+        };
+
+  const filterOptions: BrowseFilterOptions = {
+    sort: tab === "images" ? imageSortOptions : modelSortOptions,
+    period: periodOptions,
+    base: baseOptions,
+    nsfw: tabNsfwOptions,
+    type: tab === "images" ? [] : typeOptions,
+    technique: tab === "images" ? [] : techniqueOptions,
+  };
+
+  const setFilterValue = (key: BrowseFilterKey, value: string | boolean) => {
+    const text = String(value);
+    if (tab === "images") {
+      switch (key) {
+        case "sort":
+          setImageSort(text);
+          break;
+        case "period":
+          setImagePeriod(text);
+          break;
+        case "base":
+          setImageBase(text);
+          break;
+        case "tag":
+          setImageTag(text);
+          break;
+        case "nsfw":
+          setImageNsfw(text);
+          break;
+        case "media":
+          setImageMedia(text);
+          break;
+        default:
+          break;
+      }
+      return;
+    }
+    switch (key) {
+      case "sort":
+        setModelSort(text);
+        break;
+      case "period":
+        setModelPeriod(text);
+        break;
+      case "base":
+        setModelBase(text);
+        break;
+      case "tag":
+        setModelTag(text);
+        break;
+      case "nsfw":
+        setModelNsfw(text);
+        break;
+      case "type":
+        setModelType(text);
+        break;
+      case "technique":
+        setModelTechnique(text);
+        break;
+      case "generation":
+        setModelGeneration(Boolean(value));
+        break;
+      case "platform":
+        setModelPlatform(Boolean(value));
+        break;
+      case "early":
+        setModelEarly(Boolean(value));
+        break;
+      default:
+        break;
+    }
+  };
+
+  const activeFilterCount =
+    tab === "images"
+      ? [
+          imageSort !== IMAGE_DEFAULTS.sort,
+          imagePeriod !== IMAGE_DEFAULTS.period,
+          imageBase !== "",
+          imageTag !== "",
+          imageNsfw !== IMAGE_DEFAULTS.nsfw,
+          imageMedia !== "",
+        ].filter(Boolean).length
+      : [
+          modelSort !== MODEL_DEFAULTS.sort,
+          modelPeriod !== MODEL_DEFAULTS.period,
+          modelBase !== "",
+          modelTag !== "",
+          modelType !== "",
+          modelTechnique !== "",
+          modelNsfw !== MODEL_DEFAULTS.nsfw,
+          modelGeneration,
+          modelPlatform,
+          modelEarly,
+          modelQuery.trim() !== "",
+        ].filter(Boolean).length;
 
   const targets = useMemo<BrowseTarget[]>(
     () =>
@@ -1235,100 +1346,35 @@ export function CivitaiBrowser({
             </div>
           )}
 
-          <BrowseMenu
-            label={t("browse.filter.sort")}
-            value={tab === "images" ? imageSort : modelSort}
-            options={tab === "images" ? imageSortOptions : modelSortOptions}
-            onChange={tab === "images" ? setImageSort : setModelSort}
-            icon={SlidersHorizontal}
-            width={182}
-          />
-          <BrowseMenu
-            label={t("browse.filter.period")}
-            value={tab === "images" ? imagePeriod : modelPeriod}
-            options={periodOptions}
-            onChange={tab === "images" ? setImagePeriod : setModelPeriod}
-            icon={CalendarDays}
-            width={150}
-          />
-          {tab === "models" && (
-            <BrowseMenu
-              label={t("browse.filter.type")}
-              value={modelType}
-              options={typeOptions}
-              onChange={setModelType}
-              icon={Boxes}
-              width={156}
-              searchable
-              searchPlaceholder={t("browse.filter.searchType")}
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={filtersOpen}
+            className={`press-bg flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-full border pr-2.5 pl-3 text-[12.5px] font-medium outline-none transition-colors duration-200 focus-visible:border-line-active focus-visible:shadow-focus ${
+              activeFilterCount > 0
+                ? "border-line-active bg-parchment text-ink"
+                : "border-hairline bg-card/55 text-body hover:border-line-hover hover:text-ink"
+            }`}
+          >
+            <SlidersHorizontal
+              size={13.5}
+              strokeWidth={2}
+              className={activeFilterCount > 0 ? "shrink-0 text-action" : "shrink-0 text-faint"}
+              aria-hidden
             />
-          )}
-          <BrowseTagMenu
-            label={t("browse.filter.tag")}
-            value={tab === "images" ? imageTag : modelTag}
-            onChange={tab === "images" ? setImageTag : setModelTag}
-            domain={domain}
-            icon={Tag}
-            width={168}
-            multiple
-            imageTags={tab === "images"}
-            searchPlaceholder={t("browse.filter.searchTag")}
-            anyLabel={t("browse.filter.any")}
-          />
-          {tab === "models" && (
-            <BrowseMenu
-              label={t("browse.filter.technique")}
-              value={modelTechnique}
-              options={techniqueOptions}
-              onChange={setModelTechnique}
-              icon={FlaskConical}
-              width={158}
+            <span>{t("browse.filters")}</span>
+            {activeFilterCount > 0 && (
+              <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-action/15 px-1 text-[10.5px] font-semibold tabular-nums text-action">
+                {activeFilterCount}
+              </span>
+            )}
+            <ChevronDown
+              size={12}
+              aria-hidden
+              className="shrink-0 text-faint transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
             />
-          )}
-          <BrowseMenu
-            label={t("browse.filter.baseModel")}
-            value={tab === "images" ? imageBase : modelBase}
-            options={baseOptions}
-            onChange={tab === "images" ? setImageBase : setModelBase}
-            icon={Layers}
-            width={184}
-            searchable
-            multiple
-            searchPlaceholder={t("browse.filter.searchBase")}
-          />
-          <BrowseMenu
-            label={t("browse.filter.content")}
-            value={tab === "images" ? imageNsfw : modelNsfw}
-            options={tabNsfwOptions}
-            onChange={tab === "images" ? setImageNsfw : setModelNsfw}
-            icon={Shield}
-            width={156}
-          />
-          {tab === "models" && (
-            <>
-              <TogglePill
-                active={modelGeneration}
-                label={t("browse.mod.generation")}
-                hint={t("browse.mod.generation.hint")}
-                icon={Sparkles}
-                onClick={() => setModelGeneration((v) => !v)}
-              />
-              <TogglePill
-                active={modelPlatform}
-                label={t("browse.mod.platform")}
-                hint={t("browse.mod.platform.hint")}
-                icon={Factory}
-                onClick={() => setModelPlatform((v) => !v)}
-              />
-              <TogglePill
-                active={modelEarly}
-                label={t("browse.mod.early")}
-                hint={t("browse.mod.early.hint")}
-                icon={Rocket}
-                onClick={() => setModelEarly((v) => !v)}
-              />
-            </>
-          )}
+          </button>
 
           {(tab === "images" ? imageDirty : modelDirty) && (
             <button
@@ -1503,6 +1549,18 @@ export function CivitaiBrowser({
           )}
         </AnimatePresence>
       </div>
+
+      <BrowseFilterSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        tab={tab}
+        domain={domain}
+        values={filterValues}
+        options={filterOptions}
+        onChange={setFilterValue}
+        onReset={resetFilters}
+        dirty={tab === "images" ? imageDirty : modelDirty}
+      />
     </div>
   );
 }

@@ -391,6 +391,13 @@ export const en = {
   "browse.tab.models": "Models",
   "browse.settings": "API key and settings",
 
+  "browse.filters": "Filters",
+  "browse.filter.media": "Media",
+  "browse.media.all": "All",
+  "browse.media.images": "Images",
+  "browse.media.videos": "Videos",
+  "browse.media.video": "Video",
+  "browse.filter.done": "Done",
   "browse.filter.sort": "Sort",
   "browse.filter.period": "Period",
   "browse.filter.baseModel": "Base model",

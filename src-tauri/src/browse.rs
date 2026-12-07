@@ -44,6 +44,10 @@ pub struct BrowseImage {
     pub display_url: String,
     /// The untouched original, for "open in browser" and full-size viewing.
     pub full_url: String,
+    /// `image` | `video` | `audio`.
+    pub media_type: String,
+    /// Poster frame for videos; empty for stills.
+    pub thumbnail_url: String,
     pub width: i64,
     pub height: i64,
     /// "None" | "Soft" | "Mature" | "X".
@@ -157,6 +161,7 @@ pub struct ImageQuery {
     pub nsfw: Option<String>,
     pub base_model: Option<String>,
     pub tag: Option<String>,
+    pub media_type: Option<String>,
     pub username: Option<String>,
     pub domain: Option<String>,
 }
@@ -437,11 +442,34 @@ fn image_from_value(v: &Value) -> Option<BrowseImage> {
     let meta = meta_view(v).unwrap_or(&Value::Null);
     let prompt = pick(meta, &["prompt", "positivePrompt"]).unwrap_or_default();
     let nsfw_level = nsfw_level_of(v);
+    let media_type = {
+        let kind = text(v, "type");
+        if kind.is_empty() {
+            "image".to_string()
+        } else {
+            kind
+        }
+    };
+    let thumbnail_url = v
+        .pointer("/thumbnail/url")
+        .and_then(scalar)
+        .unwrap_or_default();
+    let still = media_type == "image";
     Some(BrowseImage {
         id,
-        url: sized(&full, 450),
-        display_url: sized(&full, 1200),
+        url: if !still && !thumbnail_url.is_empty() {
+            thumbnail_url.clone()
+        } else {
+            sized(&full, 450)
+        },
+        display_url: if still {
+            sized(&full, 1200)
+        } else {
+            full.clone()
+        },
         full_url: full,
+        media_type,
+        thumbnail_url,
         width: int(v, "width"),
         height: int(v, "height"),
         nsfw: nsfw_label(nsfw_level).to_string(),
@@ -710,6 +738,7 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
     param(&mut params, "baseModels", q.base_model.as_deref());
+    param(&mut params, "type", q.media_type.as_deref());
     let requested_tags: Vec<&str> = q
         .tag
         .as_deref()

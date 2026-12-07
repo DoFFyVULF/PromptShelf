@@ -230,6 +230,10 @@ function ImageDetail({
   }, [item.id, domain]);
 
   const image = detail?.image ?? item;
+  const isVideo = image.media_type === "video";
+  const stageSrc = isVideo
+    ? image.thumbnail_url || image.display_url
+    : image.display_url;
   const prompt = detail?.prompt ?? "";
   const negative = detail?.negative_prompt ?? "";
   const resources = detail?.resources ?? [];
@@ -243,22 +247,37 @@ function ImageDetail({
           stage, the sharp image stays contained and untouched */}
       <div className="relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#050506] md:min-h-0">
         <img
-          src={image.display_url}
+          src={stageSrc}
           alt=""
           aria-hidden
           draggable={false}
           className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-3xl"
         />
-        <motion.img
-          key={image.id}
-          src={image.display_url}
-          alt={prompt || `Civitai image ${image.id}`}
-          draggable={false}
-          initial={reduce ? false : { opacity: 0, scale: 0.985 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.35, ease: EASE }}
-          className="relative max-h-full max-w-full object-contain"
-        />
+        {isVideo ? (
+          <video
+            key={image.id}
+            src={image.display_url}
+            poster={image.thumbnail_url || undefined}
+            controls
+            autoPlay
+            muted
+            loop
+            playsInline
+            aria-label={prompt || `Civitai video ${image.id}`}
+            className="relative max-h-full max-w-full object-contain"
+          />
+        ) : (
+          <motion.img
+            key={image.id}
+            src={image.display_url}
+            alt={prompt || `Civitai image ${image.id}`}
+            draggable={false}
+            initial={reduce ? false : { opacity: 0, scale: 0.985 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.35, ease: EASE }}
+            className="relative max-h-full max-w-full object-contain"
+          />
+        )}
 
         <button
           type="button"
@@ -508,7 +527,10 @@ function ModelDetail({
     (img) => (Number(img.nsfw_level) || 1) <= maxNsfw,
   );
   const active = gallery[Math.min(galleryIdx, gallery.length - 1)];
-  const imageSrc = active?.display_url || model.cover_display_url;
+  const imageSrc =
+    active && active.media_type !== "image"
+      ? active.thumbnail_url || active.display_url
+      : active?.display_url || model.cover_display_url;
   const pageUrl = model.page_url || `https://civitai.${domain}/models/${item.id}`;
   const description = detail?.description ?? model.description;
 

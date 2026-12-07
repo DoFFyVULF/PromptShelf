@@ -391,6 +391,13 @@ export const ru: Record<DictKey, string> = {
   "browse.tab.models": "Модели",
   "browse.settings": "API-ключ и настройки",
 
+  "browse.filters": "Фильтры",
+  "browse.filter.media": "Медиа",
+  "browse.media.all": "Все",
+  "browse.media.images": "Изображения",
+  "browse.media.videos": "Видео",
+  "browse.media.video": "Видео",
+  "browse.filter.done": "Готово",
   "browse.filter.sort": "Сортировка",
   "browse.filter.period": "Период",
   "browse.filter.baseModel": "Базовая модель",
