@@ -398,6 +398,7 @@ export const ru: Record<DictKey, string> = {
   "browse.filter.content": "Контент",
   "browse.filter.any": "Любой",
   "browse.filter.reset": "Сбросить",
+  "browse.filter.clear": "Очистить выбор",
   "browse.filter.searchModels": "Поиск моделей…",
   "browse.filter.searchBase": "Найти базовую модель…",
   "browse.filter.searchType": "Найти тип…",

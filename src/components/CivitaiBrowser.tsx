@@ -1284,6 +1284,7 @@ export function CivitaiBrowser({
             icon={Layers}
             width={184}
             searchable
+            multiple
             searchPlaceholder={t("browse.filter.searchBase")}
           />
           <BrowseMenu

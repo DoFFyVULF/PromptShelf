@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useI18n } from "../i18n";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 const GAP = 8;
@@ -28,6 +29,8 @@ interface BrowseMenuProps {
   searchPlaceholder?: string;
   /** Fixed trigger width, so a row of filters keeps its rhythm. */
   width?: number;
+  /** `value` becomes a comma-separated list and choices toggle instead of close. */
+  multiple?: boolean;
 }
 
 /**
@@ -45,7 +48,9 @@ export function BrowseMenu({
   searchable = false,
   searchPlaceholder,
   width = 176,
+  multiple = false,
 }: BrowseMenuProps) {
+  const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -57,8 +62,31 @@ export function BrowseMenu({
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState(0);
 
-  const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
+  const selectedValues = useMemo(
+    () =>
+      multiple
+        ? value.split(",").map((v) => v.trim()).filter(Boolean)
+        : value
+          ? [value]
+          : [],
+    [multiple, value],
+  );
+  const checked = (option: string) =>
+    option === ""
+      ? selectedValues.length === 0
+      : selectedValues.includes(option);
+
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex(
+      (o) => o.value === (multiple ? (selectedValues[0] ?? "") : value),
+    ),
+  );
   const selected = options[selectedIndex] ?? options[0];
+  const triggerLabel =
+    multiple && selectedValues.length > 1
+      ? `${options.find((o) => o.value === selectedValues[0])?.label ?? selectedValues[0]} +${selectedValues.length - 1}`
+      : (selected?.label ?? label);
 
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -158,7 +186,30 @@ export function BrowseMenu({
     }
   };
 
+  const clear = () => {
+    onChange("");
+    requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }));
+  };
+
   const choose = (next: string) => {
+    if (multiple) {
+      // "Any" clears the whole selection; other choices toggle and keep the
+      // panel open so several base models can be picked in one pass.
+      if (next === "") {
+        onChange("");
+      } else {
+        const values = new Set(selectedValues);
+        if (values.has(next)) values.delete(next);
+        else values.add(next);
+        onChange([...values].join(","));
+      }
+      requestAnimationFrame(() =>
+        searchable
+          ? searchRef.current?.focus({ preventScroll: true })
+          : itemRefs.current[active]?.focus({ preventScroll: true }),
+      );
+      return;
+    }
     onChange(next);
     setOpen(false);
     requestAnimationFrame(() =>
@@ -203,7 +254,7 @@ export function BrowseMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`${label}: ${selected?.label ?? ""}`}
+        aria-label={`${label}: ${multiple ? (selectedValues.length ? selectedValues.join(", ") : t("browse.filter.any")) : (selected?.label ?? "")}`}
         title={label}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={(e) => {
@@ -226,7 +277,7 @@ export function BrowseMenu({
           aria-hidden
         />
         <span className="min-w-0 flex-1 truncate text-left">
-          {selected?.label ?? label}
+          {triggerLabel}
         </span>
         <ChevronDown
           size={12}
@@ -301,7 +352,7 @@ export function BrowseMenu({
                   </p>
                 ) : (
                   visible.map((option, i) => {
-                    const isSelected = option.value === value;
+                    const isSelected = checked(option.value);
                     return (
                       <button
                         key={option.value || "__any"}
@@ -309,7 +360,7 @@ export function BrowseMenu({
                           itemRefs.current[i] = el;
                         }}
                         type="button"
-                        role="menuitemradio"
+                        role={multiple ? "menuitemcheckbox" : "menuitemradio"}
                         aria-checked={isSelected}
                         tabIndex={i === active ? 0 : -1}
                         onMouseEnter={() => setActive(i)}
@@ -340,6 +391,17 @@ export function BrowseMenu({
                   })
                 )}
               </div>
+              {multiple && selectedValues.length > 0 && (
+                <div className="shrink-0 border-t border-line-soft p-1.5">
+                  <button
+                    type="button"
+                    onClick={clear}
+                    className="press-bg flex h-8 w-full cursor-pointer items-center justify-center rounded-[10px] text-[12px] font-medium text-muted transition-colors hover:bg-parchment hover:text-ink"
+                  >
+                    {t("browse.filter.clear")}
+                  </button>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>,

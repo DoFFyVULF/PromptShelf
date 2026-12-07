@@ -398,6 +398,7 @@ export const en = {
   "browse.filter.content": "Content",
   "browse.filter.any": "Any",
   "browse.filter.reset": "Reset",
+  "browse.filter.clear": "Clear selection",
   "browse.filter.searchModels": "Search models…",
   "browse.filter.searchBase": "Find a base model…",
   "browse.filter.searchType": "Find a type…",
