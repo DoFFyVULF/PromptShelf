@@ -1,7 +1,7 @@
 import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import type { MotionValue } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Search, Plus, Settings2, CloudDownload } from "lucide-react";
+import { Search, Plus, Settings2, CloudDownload, Compass } from "lucide-react";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 import type { Mode, Sort } from "../lib/types";
@@ -17,6 +17,8 @@ interface TopBarProps {
   onSort: (s: Sort) => void;
   onNew: () => void;
   onImportCivitai: () => void;
+  /** Opens the Explore room (Civitai browsing). */
+  onBrowse: () => void;
   onSettings: () => void;
   updateAvailable: boolean;
   onUpdateOpen: () => void;
@@ -180,7 +182,7 @@ function SwappableLabel({ show, text, reduce, className = "" }: { show: boolean;
   );
 }
 
-export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, onNew, onImportCivitai, onSettings, updateAvailable, onUpdateOpen, familyCount, onGroupFamilies, onDismissFamilies }: TopBarProps) {
+export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, onNew, onImportCivitai, onBrowse, onSettings, updateAvailable, onUpdateOpen, familyCount, onGroupFamilies, onDismissFamilies }: TopBarProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const layout = reduce ? false : true;
@@ -326,6 +328,20 @@ export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, onNew
       <motion.div layout={layout} transition={LAYOUT_SPRING} className="relative">
         <SortMenu mode={mode} sort={sort} onSort={onSort} />
       </motion.div>
+
+      <motion.button
+        type="button"
+        layout={layout}
+        transition={LAYOUT_SPRING}
+        whileTap={reduce ? undefined : { scale: 0.96 }}
+        className="btn-ghost press-bg cursor-pointer"
+        aria-label={t("browse.open")}
+        title={t("browse.open")}
+        onClick={onBrowse}
+      >
+        <Compass size={15.5} strokeWidth={2} />
+        <span className="hidden xl:inline">{t("browse.open")}</span>
+      </motion.button>
 
       <motion.button
         type="button"

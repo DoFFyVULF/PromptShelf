@@ -1,0 +1,1443 @@
+//! Civitai browsing: read-only feeds for the Explore view.
+//!
+//! Nothing is downloaded, staged or saved here — the commands return the same
+//! shapes the site's own gallery uses (thumbnails, prompts, stats, resources).
+//! Saving a photo stays the import flow's job, so browsing can never leave a
+//! temp file behind.
+//!
+//! Two hosts are supported. `civitai.com` is the default, SFW-oriented host;
+//! `civitai.red` serves the full catalogue and wants a browser-like
+//! User-Agent/Referer to pass its bot gate. Both go through the Rust HTTP
+//! client, which sidesteps the webview's CORS restrictions entirely.
+
+use crate::models::MetaItem;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+const IMAGE_LIMIT: u32 = 36;
+const MODEL_LIMIT: u32 = 24;
+const MAX_BODY: u64 = 12 * 1024 * 1024;
+const MAX_DESCRIPTION: usize = 2400;
+const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+// ---------------------------------------------------------------- payloads
+
+#[derive(Serialize, Clone, Default)]
+pub struct BrowseStats {
+    pub likes: i64,
+    pub hearts: i64,
+    pub comments: i64,
+    pub downloads: i64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseImage {
+    pub id: i64,
+    /// Grid thumbnail (`width=450`, optimized webp where Civitai has one).
+    pub url: String,
+    /// Detail render (`width=1200`).
+    pub display_url: String,
+    /// The untouched original, for "open in browser" and full-size viewing.
+    pub full_url: String,
+    /// `image` | `video` | `audio`.
+    pub media_type: String,
+    /// Poster frame for videos; empty for stills.
+    pub thumbnail_url: String,
+    pub width: i64,
+    pub height: i64,
+    /// "None" | "Soft" | "Mature" | "X".
+    pub nsfw: String,
+    /// Civitai's numeric bit level (1 PG, 2 PG-13, 4 R, 8 X). The label is
+    /// what the UI shows; the number is what the gallery can compare.
+    pub nsfw_level: i64,
+    pub username: String,
+    pub created_at: String,
+    pub base_model: String,
+    pub stats: BrowseStats,
+    pub post_id: Option<i64>,
+    /// A short prompt head for the hover reveal ("" when none was published).
+    pub prompt: String,
+}
+
+#[derive(Serialize)]
+pub struct BrowseImagePage {
+    pub items: Vec<BrowseImage>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseResource {
+    pub kind: String,
+    pub name: String,
+    pub weight: Option<f64>,
+    pub model_version_id: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct BrowseImageDetail {
+    pub image: BrowseImage,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub resources: Vec<BrowseResource>,
+    pub tags: Vec<String>,
+    pub params: Vec<MetaItem>,
+    pub page_url: String,
+    pub post_url: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseModel {
+    pub id: i64,
+    pub name: String,
+    /// Checkpoint / LORA / Controlnet / …
+    pub kind: String,
+    pub base_models: Vec<String>,
+    pub username: String,
+    pub created_at: String,
+    pub stats: BrowseStats,
+    pub tags: Vec<String>,
+    pub nsfw: bool,
+    pub supports_generation: bool,
+    pub cover_url: String,
+    pub cover_display_url: String,
+    pub cover_width: i64,
+    pub cover_height: i64,
+    pub version_id: Option<i64>,
+    pub version_name: String,
+    pub version_count: usize,
+    pub description: String,
+    pub page_url: String,
+}
+
+#[derive(Serialize)]
+pub struct BrowseModelPage {
+    pub items: Vec<BrowseModel>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseModelVersion {
+    pub id: i64,
+    pub name: String,
+    pub base_model: String,
+    pub published_at: String,
+    pub downloads: i64,
+    pub images: Vec<BrowseImage>,
+}
+
+#[derive(Serialize)]
+pub struct BrowseModelDetail {
+    pub model: BrowseModel,
+    pub description: String,
+    pub versions: Vec<BrowseModelVersion>,
+    pub gallery: Vec<BrowseImage>,
+}
+
+#[derive(Serialize)]
+pub struct BrowseEnums {
+    pub model_types: Vec<String>,
+    pub base_models: Vec<String>,
+    pub image_sorts: Vec<String>,
+    pub model_sorts: Vec<String>,
+    pub periods: Vec<String>,
+    pub checkpoint_types: Vec<String>,
+    pub nsfw_levels: Vec<String>,
+}
+
+// ---------------------------------------------------------------- queries
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ImageQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+    pub sort: Option<String>,
+    pub period: Option<String>,
+    pub nsfw: Option<String>,
+    pub base_model: Option<String>,
+    pub tag: Option<String>,
+    pub media_type: Option<String>,
+    pub username: Option<String>,
+    pub domain: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct ModelQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+    pub sort: Option<String>,
+    pub period: Option<String>,
+    pub nsfw: Option<String>,
+    pub base_model: Option<String>,
+    pub model_type: Option<String>,
+    pub query: Option<String>,
+    pub tag: Option<String>,
+    pub checkpoint_type: Option<String>,
+    pub supports_generation: Option<bool>,
+    pub from_platform: Option<bool>,
+    pub early_access: Option<bool>,
+    pub domain: Option<String>,
+}
+
+// ---------------------------------------------------------------- http
+
+fn host(domain: Option<&str>) -> &'static str {
+    match domain {
+        Some(d) if d.eq_ignore_ascii_case("red") => "https://civitai.red",
+        _ => "https://civitai.com",
+    }
+}
+
+fn agent(domain: Option<&str>) -> ureq::Agent {
+    let full = host(domain).ends_with(".red");
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(45))
+        .user_agent(if full { BROWSER_UA } else { "PromptShelf/0.2" })
+        .build()
+}
+
+fn api_key(dir: &Path) -> String {
+    crate::store::open(dir)
+        .and_then(|c| crate::store::read_settings(&c))
+        .map(|s| s.civitai_api_key)
+        .unwrap_or_default()
+}
+
+fn get_json(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    path: &str,
+    api_key: &str,
+) -> Result<Value, String> {
+    let host = host(domain);
+    let mut req = agent
+        .get(&format!("{host}{path}"))
+        .set("Origin", host)
+        .set("Referer", &format!("{host}/"))
+        .set("Accept", "application/json");
+    if !api_key.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {api_key}"));
+    }
+    match req.call() {
+        Ok(resp) => {
+            let mut body = String::new();
+            resp.into_reader()
+                .take(MAX_BODY)
+                .read_to_string(&mut body)
+                .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+            serde_json::from_str(&body).map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))
+        }
+        Err(ureq::Error::Status(429, _)) => Err("CIVITAI_RATE_LIMIT".to_string()),
+        Err(ureq::Error::Status(401, _)) | Err(ureq::Error::Status(403, _)) => {
+            Err("CIVITAI_AUTH".to_string())
+        }
+        Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+/// Image tag ids are learned from the image feed (`withTags=true`) and kept
+/// for the session; the public API has no name→id lookup of its own.
+fn tag_cache() -> &'static Mutex<HashMap<String, i64>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn tag_id(tag: &str) -> Option<i64> {
+    let key = tag.trim().to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    tag_cache().lock().ok()?.get(&key).copied()
+}
+
+/// Percent-encode one query value (spaces, commas, pipes…). The values are
+/// Civitai's own enum labels ("Most Reactions", "SDXL 1.0"), so this is all
+/// the escaping a query string needs.
+fn enc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn param(params: &mut Vec<String>, key: &str, value: Option<&str>) {
+    if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
+        params.push(format!("{key}={}", enc(v)));
+    }
+}
+
+fn flag(params: &mut Vec<String>, key: &str, value: Option<bool>) {
+    if let Some(v) = value {
+        params.push(format!("{key}={v}"));
+    }
+}
+
+// ---------------------------------------------------------------- json helpers
+
+fn scalar(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        let s = s.trim();
+        return if s.is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        };
+    }
+    if let Some(n) = v.as_i64() {
+        return Some(n.to_string());
+    }
+    if let Some(n) = v.as_f64() {
+        if n.fract() == 0.0 {
+            return Some(format!("{n:.0}"));
+        }
+        return Some(format!("{n}"));
+    }
+    if let Some(b) = v.as_bool() {
+        return Some(b.to_string());
+    }
+    None
+}
+
+fn num(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(|n| n.as_f64())
+}
+
+fn int(v: &Value, key: &str) -> i64 {
+    v.get(key)
+        .and_then(|n| n.as_i64())
+        .or_else(|| v.get(key).and_then(|n| n.as_f64()).map(|n| n as i64))
+        .unwrap_or(0)
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v.get(key).and_then(scalar).unwrap_or_default()
+}
+
+/// Civitai sends `nsfwLevel` in two shapes: string labels ("None", "Soft",
+/// "Mature", "X") on the image feed, numbers (1/2/4/8/16 bit flags) on
+/// model-version previews. A safe image carries `nsfwLevel: null` and a
+/// numeric `browsingLevel`. Normalise everything to a canonical flag
+/// (1 PG, 2 PG-13, 4 R, 8 X) so the label and the gallery's content filter
+/// agree.
+fn canonical_nsfw(level: i64) -> i64 {
+    if level & 8 != 0 || level & 16 != 0 {
+        8
+    } else if level & 4 != 0 {
+        4
+    } else if level & 2 != 0 {
+        2
+    } else {
+        1
+    }
+}
+
+fn nsfw_level_of(v: &Value) -> i64 {
+    match v.get("nsfwLevel") {
+        Some(Value::Number(n)) => return canonical_nsfw(n.as_i64().unwrap_or(1)),
+        Some(Value::String(s)) => match s.as_str() {
+            "None" => return 1,
+            "Soft" => return 2,
+            "Mature" => return 4,
+            "X" => return 8,
+            other => {
+                if let Ok(n) = other.parse::<i64>() {
+                    return canonical_nsfw(n);
+                }
+            }
+        },
+        _ => {}
+    }
+    // Null / missing `nsfwLevel`: the feed's `browsingLevel` has the number.
+    let level = v
+        .get("browsingLevel")
+        .and_then(|n| n.as_i64())
+        .unwrap_or(1);
+    canonical_nsfw(level)
+}
+
+fn nsfw_label(level: i64) -> &'static str {
+    match canonical_nsfw(level) {
+        8 => "X",
+        4 => "Mature",
+        2 => "Soft",
+        _ => "None",
+    }
+}
+
+fn stats_of(v: &Value) -> BrowseStats {
+    let s = v.get("stats").unwrap_or(&Value::Null);
+    BrowseStats {
+        likes: int(s, "likeCount").max(int(s, "thumbsUpCount")),
+        hearts: int(s, "heartCount"),
+        comments: int(s, "commentCount"),
+        downloads: int(s, "downloadCount"),
+    }
+}
+
+/// `/images?withMeta=true` wraps the generation data one level deeper:
+///   item.meta = { id: <imageId>, meta: { seed, prompt, resources, … } }
+fn meta_view(item: &Value) -> Option<&Value> {
+    let m = item.get("meta")?;
+    if m.get("meta").is_some() && m.get("id").is_some() {
+        m.get("meta")
+    } else {
+        Some(m)
+    }
+}
+
+fn pick(meta: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(v) = meta.get(*key).and_then(scalar) {
+            if !v.trim().is_empty() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// Civitai serves one original asset through an on-the-fly resizer:
+/// `…/original=true/<name>.jpeg`. Swapping that segment asks for a sized,
+/// optimized render instead of the full 10 MB original.
+fn sized(url: &str, width: u32) -> String {
+    let marker = "/original=true/";
+    if url.contains(marker) {
+        url.replace(marker, &format!("/width={width},optimized=true/"))
+    } else {
+        url.to_string()
+    }
+}
+
+fn image_from_value(v: &Value) -> Option<BrowseImage> {
+    let full = text(v, "url");
+    if full.is_empty() {
+        return None;
+    }
+    // Feed images carry an id; version images inside a model detail often only
+    // carry a hash. Derive a stable pseudo-id from the hash prefix so the
+    // gallery can still key and de-duplicate them.
+    let id = v
+        .get("id")
+        .and_then(|n| n.as_i64())
+        .or_else(|| {
+            let hash = text(v, "hash");
+            let head: String = hash.chars().take(15).collect();
+            i64::from_str_radix(&head, 16).ok()
+        })
+        .unwrap_or(0);
+    let meta = meta_view(v).unwrap_or(&Value::Null);
+    let prompt = pick(meta, &["prompt", "positivePrompt"]).unwrap_or_default();
+    let nsfw_level = nsfw_level_of(v);
+    let media_type = {
+        let kind = text(v, "type");
+        if kind.is_empty() {
+            "image".to_string()
+        } else {
+            kind
+        }
+    };
+    let thumbnail_url = v
+        .pointer("/thumbnail/url")
+        .and_then(scalar)
+        .unwrap_or_default();
+    let still = media_type == "image";
+    Some(BrowseImage {
+        id,
+        url: if !still && !thumbnail_url.is_empty() {
+            thumbnail_url.clone()
+        } else {
+            sized(&full, 450)
+        },
+        display_url: if still {
+            sized(&full, 1200)
+        } else {
+            full.clone()
+        },
+        full_url: full,
+        media_type,
+        thumbnail_url,
+        width: int(v, "width"),
+        height: int(v, "height"),
+        nsfw: nsfw_label(nsfw_level).to_string(),
+        nsfw_level,
+        username: text(v, "username"),
+        created_at: text(v, "createdAt"),
+        base_model: {
+            let b = text(v, "baseModel");
+            if b.is_empty() {
+                text(meta, "baseModel")
+            } else {
+                b
+            }
+        },
+        stats: stats_of(v),
+        post_id: v.get("postId").and_then(|n| n.as_i64()),
+        prompt: prompt.chars().take(280).collect(),
+    })
+}
+
+fn strip_html(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'");
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn model_from_value(v: &Value, host: &str) -> Option<BrowseModel> {
+    let id = v.get("id").and_then(|n| n.as_i64())?;
+    let versions = v.get("modelVersions").and_then(|x| x.as_array());
+    let latest = versions.and_then(|a| a.first());
+    let version_id = latest.and_then(|m| m.get("id")).and_then(|n| n.as_i64());
+    // Prefer a cover that is not mature: the gallery grid is a first
+    // impression, and the content filter can still be widened inside the
+    // detail panel.
+    let images = latest
+        .and_then(|m| m.get("images"))
+        .and_then(|x| x.as_array());
+    let cover = images.and_then(|a| {
+        a.iter()
+            .find(|i| nsfw_level_of(i) <= 1)
+            .or_else(|| a.first())
+    });
+    let (cover_url, cover_display, cw, ch) = match cover {
+        Some(img) => {
+            let url = text(img, "url");
+            (
+                sized(&url, 450),
+                sized(&url, 900),
+                int(img, "width"),
+                int(img, "height"),
+            )
+        }
+        None => (String::new(), String::new(), 0, 0),
+    };
+    let description = strip_html(&text(v, "description"));
+    Some(BrowseModel {
+        id,
+        name: text(v, "name"),
+        kind: text(v, "type"),
+        base_models: v
+            .get("baseModels")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(scalar).collect())
+            .unwrap_or_default(),
+        username: v
+            .pointer("/creator/username")
+            .and_then(scalar)
+            .unwrap_or_default(),
+        created_at: latest.map(|m| text(m, "publishedAt")).unwrap_or_default(),
+        stats: stats_of(v),
+        tags: v
+            .get("tags")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(scalar).take(12).collect())
+            .unwrap_or_default(),
+        nsfw: v.get("nsfw").and_then(|b| b.as_bool()).unwrap_or(false),
+        supports_generation: v
+            .get("supportsGeneration")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
+        cover_url,
+        cover_display_url: cover_display,
+        cover_width: cw,
+        cover_height: ch,
+        version_id,
+        version_name: latest.map(|m| text(m, "name")).unwrap_or_default(),
+        version_count: versions.map(|a| a.len()).unwrap_or(0),
+        description: description.chars().take(MAX_DESCRIPTION).collect(),
+        page_url: match version_id {
+            Some(vid) => format!("{host}/models/{id}?modelVersionId={vid}"),
+            None => format!("{host}/models/{id}"),
+        },
+    })
+}
+
+/// Resources arrive in two generations of the schema: the current
+/// `meta.civitaiResources` (type/weight/modelVersionId/modelVersionName) and
+/// the legacy `meta.resources` (type/name/weight/hash). Merge both, preferring
+/// the richer entry, and keep the list stable for the detail panel.
+fn resources_of(meta: &Value) -> Vec<BrowseResource> {
+    let mut out: Vec<BrowseResource> = Vec::new();
+    let mut seen: Vec<(String, String)> = Vec::new();
+
+    let push = |out: &mut Vec<BrowseResource>,
+                seen: &mut Vec<(String, String)>,
+                kind: String,
+                name: String,
+                weight: Option<f64>,
+                vid: Option<i64>| {
+        let kind = if kind.is_empty() {
+            "other".into()
+        } else {
+            kind
+        };
+        let key = (
+            kind.to_lowercase(),
+            if name.is_empty() {
+                vid.map(|v| v.to_string()).unwrap_or_default()
+            } else {
+                name.to_lowercase()
+            },
+        );
+        if key.1.is_empty() || seen.iter().any(|s| *s == key) {
+            return;
+        }
+        seen.push(key);
+        out.push(BrowseResource {
+            kind,
+            name,
+            weight,
+            model_version_id: vid,
+        });
+    };
+
+    if let Some(list) = meta.get("civitaiResources").and_then(|x| x.as_array()) {
+        for r in list {
+            let kind = text(r, "type");
+            let name = {
+                let n = text(r, "modelVersionName");
+                if n.is_empty() {
+                    text(r, "modelName")
+                } else {
+                    n
+                }
+            };
+            push(
+                &mut out,
+                &mut seen,
+                kind,
+                name,
+                num(r, "weight"),
+                r.get("modelVersionId").and_then(|n| n.as_i64()),
+            );
+        }
+    }
+    if let Some(list) = meta.get("resources").and_then(|x| x.as_array()) {
+        for r in list {
+            push(
+                &mut out,
+                &mut seen,
+                text(r, "type"),
+                text(r, "name"),
+                num(r, "weight"),
+                r.get("modelVersionId").and_then(|n| n.as_i64()),
+            );
+        }
+    }
+    out
+}
+
+/// The generation parameters worth showing, in the order the site shows them.
+const PARAM_KEYS: &[(&str, &[&str])] = &[
+    ("Sampler", &["sampler", "Sampler"]),
+    ("Steps", &["steps", "Steps"]),
+    ("CFG scale", &["cfgScale", "cfg", "CFG scale"]),
+    ("Seed", &["seed", "Seed"]),
+    ("Size", &["Size", "size"]),
+    ("Clip skip", &["clipSkip", "Clip skip"]),
+    ("Model", &["Model", "model"]),
+    ("VAE", &["VAE", "vae"]),
+];
+
+fn params_of(meta: &Value) -> Vec<MetaItem> {
+    let mut out: Vec<MetaItem> = Vec::new();
+    let mut used: Vec<&str> = vec![
+        "prompt",
+        "positivePrompt",
+        "negativePrompt",
+        "negative_prompt",
+        "Negative prompt",
+        "negative",
+        "uc",
+        "resources",
+        "civitaiResources",
+        "hashes",
+        "comfy",
+        "workflow",
+        "baseModel",
+        "civitai",
+        "id",
+        "meta",
+        "Size",
+        "size",
+        "sampler",
+        "steps",
+        "cfgScale",
+        "seed",
+        "clipSkip",
+        "Model",
+        "VAE",
+    ];
+    for (label, keys) in PARAM_KEYS {
+        if let Some(v) = pick(meta, keys) {
+            out.push(MetaItem {
+                k: (*label).to_string(),
+                v,
+            });
+        }
+    }
+    // Everything else that is short and scalar: draft flags, remix ids,
+    // scheduler names… Skipped keys are the ones already shown or handled
+    // elsewhere, so the panel never repeats the prompt.
+    if let Some(obj) = meta.as_object() {
+        let mut extras = 0;
+        for (k, v) in obj {
+            if extras >= 8 || used.iter().any(|u| u.eq_ignore_ascii_case(k)) {
+                continue;
+            }
+            if let Some(s) = scalar(v) {
+                if s.len() <= 80 {
+                    used.push(k);
+                    out.push(MetaItem { k: k.clone(), v: s });
+                    extras += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- commands
+
+fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    let domain = q.domain.as_deref();
+    let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
+    let mut params = vec![format!("limit={limit}"), "withMeta=true".to_string()];
+    param(&mut params, "sort", q.sort.as_deref());
+    param(&mut params, "period", q.period.as_deref());
+    param(&mut params, "nsfw", q.nsfw.as_deref());
+    param(&mut params, "baseModels", q.base_model.as_deref());
+    param(&mut params, "type", q.media_type.as_deref());
+    let requested_tags: Vec<&str> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
+    if !requested_tags.is_empty() {
+        // A restored filter may be used before the picker ever opened.
+        let _ = image_tag_names(dir, domain);
+    }
+    let tag_ids: Vec<String> = requested_tags
+        .iter()
+        .filter_map(|t| tag_id(t).map(|id| id.to_string()))
+        .collect();
+    // If a tag cannot be resolved, showing an unfiltered feed would be worse
+    // than showing nothing; only apply the filter when every tag resolved.
+    if !requested_tags.is_empty() && tag_ids.len() == requested_tags.len() {
+        // The docs define comma-separated ids as "must carry all of them".
+        params.push(format!("tags={}", tag_ids.join(",")));
+    }
+    param(&mut params, "username", q.username.as_deref());
+    param(&mut params, "cursor", q.cursor.as_deref());
+    let path = format!("/api/v1/images?{}", params.join("&"));
+    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    let items = v
+        .get("items")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(image_from_value).collect())
+        .unwrap_or_default();
+    Ok(BrowseImagePage {
+        items,
+        next_cursor: v.pointer("/metadata/nextCursor").and_then(scalar),
+    })
+}
+
+/// A model-version response carries both a version title and the parent
+/// model's title. Prefer the version title, as Civitai's own resource list does.
+fn version_name(v: &Value) -> String {
+    let name = text(v, "name");
+    if !name.is_empty() {
+        return name;
+    }
+    let model = v.get("model").unwrap_or(&Value::Null);
+    text(model, "name")
+}
+
+/// New Civitai metadata stores only `modelVersionId` for each resource, so the
+/// detail panel would otherwise show a bare `#123` instead of a model name.
+/// Resolve those ids through the public API; a failed lookup just keeps the id.
+/// When the post itself has no tags, also collect the tags of the models used.
+fn enrich_resources(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    api_key: &str,
+    resources: &mut [BrowseResource],
+    with_tags: bool,
+) -> Vec<String> {
+    let mut ids: Vec<i64> = Vec::new();
+    for r in resources.iter() {
+        if let Some(id) = r.model_version_id {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+
+    let mut model_ids: Vec<i64> = Vec::new();
+    let mut tags: Vec<String> = Vec::new();
+    // One image can carry a long tail of resources; keep a detail open quick.
+    for id in ids.into_iter().take(12) {
+        let Ok(v) = get_json(
+            agent,
+            domain,
+            &format!("/api/v1/model-versions/{id}"),
+            api_key,
+        ) else {
+            continue;
+        };
+        let name = version_name(&v);
+        if !name.is_empty() {
+            for r in resources.iter_mut() {
+                if r.name.is_empty() && r.model_version_id == Some(id) {
+                    r.name = name.clone();
+                }
+            }
+        }
+        if with_tags {
+            if let Some(mid) = v.get("modelId").and_then(|n| n.as_i64()) {
+                if !model_ids.contains(&mid) {
+                    model_ids.push(mid);
+                }
+            }
+        }
+    }
+
+    if with_tags {
+        for mid in model_ids.into_iter().take(8) {
+            let Ok(m) = get_json(agent, domain, &format!("/api/v1/models/{mid}"), api_key) else {
+                continue;
+            };
+            let Some(list) = m.get("tags").and_then(|x| x.as_array()) else {
+                continue;
+            };
+            for t in list.iter().take(12) {
+                let name = t
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| t.get("name").and_then(scalar));
+                if let Some(name) = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    if !tags.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+                        tags.push(name);
+                    }
+                }
+            }
+        }
+    }
+    tags.truncate(16);
+    tags
+}
+
+fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImageDetail, String> {
+    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
+    let agent = agent(domain);
+    let key = api_key(dir);
+    let v = get_json(&agent, domain, &path, &key)?;
+    let item = v
+        .get("items")
+        .and_then(|x| x.as_array())
+        .and_then(|a| a.first())
+        .ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
+    let image = image_from_value(item).ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
+    let meta = meta_view(item).unwrap_or(&Value::Null);
+
+    let prompt = pick(meta, &["prompt", "positivePrompt"]).unwrap_or_default();
+    let negative_prompt = pick(
+        meta,
+        &[
+            "negativePrompt",
+            "negative_prompt",
+            "Negative prompt",
+            "negative",
+            "uc",
+        ],
+    )
+    .unwrap_or_default();
+
+    // The post carries the uploader's own tags; they are the only tag list the
+    // public API exposes for an image without an authenticated tRPC call.
+    let mut tags: Vec<String> = Vec::new();
+    if let Some(pid) = image.post_id {
+        if let Ok(post) = get_json(&agent, domain, &format!("/api/v1/posts/{pid}"), &key) {
+            if let Some(list) = post.get("tags").and_then(|x| x.as_array()) {
+                for t in list.iter().take(24) {
+                    if let Some(name) = t.get("name").and_then(scalar) {
+                        tags.push(name);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut resources = resources_of(meta);
+    let model_tags = enrich_resources(&agent, domain, &key, &mut resources, tags.is_empty());
+    tags.extend(model_tags);
+
+    Ok(BrowseImageDetail {
+        page_url: format!("{}/images/{id}", host(domain)),
+        post_url: image
+            .post_id
+            .map(|pid| format!("{}/posts/{pid}", host(domain))),
+        image,
+        prompt,
+        negative_prompt,
+        resources,
+        tags,
+        params: params_of(meta),
+    })
+}
+
+fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
+    let domain = q.domain.as_deref();
+    let limit = q.limit.unwrap_or(MODEL_LIMIT).clamp(1, 100);
+    let mut params = vec![format!("limit={limit}")];
+    param(&mut params, "sort", q.sort.as_deref());
+    param(&mut params, "period", q.period.as_deref());
+    // The models endpoint takes a boolean, not a level. Soft sits with the SFW
+    // catalogue because the API cannot express it; the detail panel can still
+    // open a mature model by id.
+    let nsfw = match q.nsfw.as_deref() {
+        Some("Mature") | Some("X") => Some("true"),
+        Some("None") | Some("Soft") => Some("false"),
+        Some(v) if v.eq_ignore_ascii_case("true") => Some("true"),
+        Some(v) if v.eq_ignore_ascii_case("false") => Some("false"),
+        _ => None,
+    };
+    param(&mut params, "nsfw", nsfw);
+    param(&mut params, "baseModels", q.base_model.as_deref());
+    param(&mut params, "types", q.model_type.as_deref());
+    param(&mut params, "query", q.query.as_deref());
+    // `/models` accepts one tag at a time; use the first for the request and
+    // narrow the page locally when several are selected.
+    let tags: Vec<String> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    param(&mut params, "tag", tags.first().map(String::as_str));
+    param(&mut params, "checkpointType", q.checkpoint_type.as_deref());
+    flag(&mut params, "supportsGeneration", q.supports_generation);
+    flag(&mut params, "fromPlatform", q.from_platform);
+    flag(&mut params, "earlyAccess", q.early_access);
+    param(&mut params, "cursor", q.cursor.as_deref());
+    let path = format!("/api/v1/models?{}", params.join("&"));
+    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    let mut items: Vec<BrowseModel> = v
+        .get("items")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| model_from_value(m, host(domain)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if tags.len() > 1 {
+        items.retain(|m| {
+            tags.iter().all(|tag| {
+                m.tags
+                    .iter()
+                    .any(|model_tag| model_tag.eq_ignore_ascii_case(tag))
+            })
+        });
+    }
+    Ok(BrowseModelPage {
+        items,
+        next_cursor: v.pointer("/metadata/nextCursor").and_then(scalar),
+    })
+}
+
+fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModelDetail, String> {
+    let path = format!("/api/v1/models/{id}");
+    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    let model =
+        model_from_value(&v, host(domain)).ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
+    let description = strip_html(&text(&v, "description"));
+    let mut versions: Vec<BrowseModelVersion> = Vec::new();
+    let mut gallery: Vec<BrowseImage> = Vec::new();
+    if let Some(list) = v.get("modelVersions").and_then(|x| x.as_array()) {
+        for ver in list {
+            // Safe samples first; the gallery still honours the feed's content
+            // filter on the frontend, and a mature thumbnail should not push
+            // an SFW one out of the six-preview strip.
+            let mut candidates: Vec<&Value> = ver
+                .get("images")
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().collect())
+                .unwrap_or_default();
+            candidates.sort_by_key(|img| nsfw_level_of(img));
+            let images: Vec<BrowseImage> = candidates
+                .into_iter()
+                .filter_map(image_from_value)
+                .take(24)
+                .collect();
+            // The detail gallery is a strip of the version's own renders; cap
+            // it so a model with 200 samples does not blow up the payload.
+            for img in images.iter().take(6) {
+                if gallery.len() < 18 && !gallery.iter().any(|g| g.id == img.id) {
+                    gallery.push(img.clone());
+                }
+            }
+            versions.push(BrowseModelVersion {
+                id: int(ver, "id"),
+                name: text(ver, "name"),
+                base_model: text(ver, "baseModel"),
+                published_at: text(ver, "publishedAt"),
+                downloads: ver
+                    .pointer("/stats/downloadCount")
+                    .and_then(|n| n.as_i64())
+                    .unwrap_or(0),
+                images,
+            });
+        }
+    }
+    Ok(BrowseModelDetail {
+        model,
+        description: description.chars().take(MAX_DESCRIPTION).collect(),
+        versions,
+        gallery,
+    })
+}
+
+fn enums(dir: &Path, domain: Option<&str>) -> Result<BrowseEnums, String> {
+    let v = get_json(&agent(domain), domain, "/api/v1/enums", &api_key(dir))?;
+    let list = |key: &str| -> Vec<String> {
+        v.get(key)
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().filter_map(scalar).collect())
+            .unwrap_or_default()
+    };
+    let mut base_models = list("ActiveBaseModel");
+    if base_models.is_empty() {
+        base_models = list("BaseModel");
+    }
+    // The API order is historical; surface the families people actually
+    // filter by first, then keep the rest alphabetical.
+    let popular = [
+        "SDXL 1.0",
+        "SD 1.5",
+        "Flux.1 D",
+        "Flux.1 S",
+        "Pony",
+        "Illustrious",
+        "NoobAI",
+        "SD 2.1",
+    ];
+    base_models.sort_by_key(|m| {
+        let at = popular.iter().position(|p| p == m);
+        (
+            at.is_none() as u8,
+            at.unwrap_or(usize::MAX),
+            m.to_lowercase(),
+        )
+    });
+    let model_types = list("ModelType");
+    Ok(BrowseEnums {
+        model_types,
+        base_models,
+        image_sorts: vec![
+            "Most Reactions".into(),
+            "Most Comments".into(),
+            "Most Collected".into(),
+            "Newest".into(),
+            "Oldest".into(),
+            "Random".into(),
+        ],
+        model_sorts: vec![
+            "Highest Rated".into(),
+            "Most Downloaded".into(),
+            "Most Liked".into(),
+            "Most Discussed".into(),
+            "Most Collected".into(),
+            "Most Images".into(),
+            "Newest".into(),
+            "Oldest".into(),
+        ],
+        periods: vec![
+            "AllTime".into(),
+            "Year".into(),
+            "Month".into(),
+            "Week".into(),
+            "Day".into(),
+        ],
+        // The public API rejects "Standard"; these are the two it accepts.
+        checkpoint_types: vec!["Trained".into(), "Merge".into()],
+        nsfw_levels: vec!["None".into(), "Soft".into(), "Mature".into(), "X".into()],
+    })
+}
+
+/// Tag autocomplete for the model filter. The endpoint returns names only
+/// (`{ name, link }`), which is exactly what `/models?tag=` wants.
+fn tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<String>, String> {
+    let mut params = vec!["limit=40".to_string()];
+    param(&mut params, "query", query);
+    let path = format!("/api/v1/tags?{}", params.join("&"));
+    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    let mut out: Vec<String> = Vec::new();
+    if let Some(list) = v.get("items").and_then(|x| x.as_array()) {
+        for t in list {
+            if let Some(name) = t.get("name").and_then(scalar) {
+                // The catalogue has a few zero-width-space variants; keep the
+                // list clean and de-duplicated.
+                let name: String = name
+                    .chars()
+                    .filter(|c| *c != '\u{200b}' && *c != '\u{200c}' && *c != '\u{200d}')
+                    .collect();
+                let name = name.trim().to_string();
+                if !name.is_empty() && !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Image tags use a different vocabulary from model tags. The public API only
+/// exposes them on image rows (`withTags=true`), so build a name→id cache from
+/// a couple of popular feeds and reuse it for both the picker and the filter.
+fn image_tag_names(dir: &Path, domain: Option<&str>) -> Result<Vec<String>, String> {
+    static CACHE: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    let store = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(names) = store.lock() {
+        if !names.is_empty() {
+            return Ok(names.clone());
+        }
+    }
+
+    let key = api_key(dir);
+    let mut counts: HashMap<String, (i64, i64)> = HashMap::new();
+    for sort in ["Most Reactions", "Most Collected"] {
+        let path = format!(
+            "/api/v1/images?limit=200&sort={}&withTags=true&nsfw=X",
+            enc(sort)
+        );
+        let Ok(v) = get_json(&agent(domain), domain, &path, &key) else {
+            continue;
+        };
+        let Some(items) = v.get("items").and_then(|x| x.as_array()) else {
+            continue;
+        };
+        for item in items {
+            let Some(tags) = item.get("tags").and_then(|x| x.as_array()) else {
+                continue;
+            };
+            for t in tags {
+                let Some(id) = t.get("id").and_then(|n| n.as_i64()) else {
+                    continue;
+                };
+                let name = text(t, "name").trim().to_lowercase();
+                if name.is_empty() {
+                    continue;
+                }
+                counts.entry(name).or_insert((id, 0)).1 += 1;
+            }
+        }
+    }
+
+    if let Ok(mut cache) = tag_cache().lock() {
+        for (name, (id, _)) in counts.iter() {
+            cache.insert(name.clone(), *id);
+        }
+    }
+    let mut ranked: Vec<(String, i64)> = counts
+        .into_iter()
+        .map(|(name, (_, count))| (name, count))
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let names: Vec<String> = ranked.into_iter().map(|(name, _)| name).collect();
+    if let Ok(mut cache) = store.lock() {
+        *cache = names.clone();
+    }
+    Ok(names)
+}
+
+fn image_tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<String>, String> {
+    let names = image_tag_names(dir, domain)?;
+    let q = query.unwrap_or("").trim().to_lowercase();
+    Ok(names
+        .into_iter()
+        .filter(|name| q.is_empty() || name.contains(&q))
+        .take(40)
+        .collect())
+}
+
+// ---------------------------------------------------------------- tauri
+
+#[tauri::command]
+pub async fn civitai_browse_images(
+    state: tauri::State<'_, crate::AppState>,
+    query: ImageQuery,
+) -> Result<BrowseImagePage, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || images_page(&dir, &query));
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_image(
+    state: tauri::State<'_, crate::AppState>,
+    id: i64,
+    domain: Option<String>,
+) -> Result<BrowseImageDetail, String> {
+    let dir = state.dir.clone();
+    let handle =
+        tauri::async_runtime::spawn_blocking(move || image_detail(&dir, id, domain.as_deref()));
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_models(
+    state: tauri::State<'_, crate::AppState>,
+    query: ModelQuery,
+) -> Result<BrowseModelPage, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || models_page(&dir, &query));
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_model(
+    state: tauri::State<'_, crate::AppState>,
+    id: i64,
+    domain: Option<String>,
+) -> Result<BrowseModelDetail, String> {
+    let dir = state.dir.clone();
+    let handle =
+        tauri::async_runtime::spawn_blocking(move || model_detail(&dir, id, domain.as_deref()));
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_enums(
+    state: tauri::State<'_, crate::AppState>,
+    domain: Option<String>,
+) -> Result<BrowseEnums, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || enums(&dir, domain.as_deref()));
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_tags(
+    state: tauri::State<'_, crate::AppState>,
+    query: Option<String>,
+    domain: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        tags(&dir, query.as_deref(), domain.as_deref())
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_browse_image_tags(
+    state: tauri::State<'_, crate::AppState>,
+    query: Option<String>,
+    domain: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        image_tags(&dir, query.as_deref(), domain.as_deref())
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn asks_the_resizer_for_a_smaller_render() {
+        assert_eq!(
+            sized("https://image.civitai.com/x/a/original=true/1.jpeg", 450),
+            "https://image.civitai.com/x/a/width=450,optimized=true/1.jpeg"
+        );
+        // already-sized URLs are left alone
+        assert_eq!(
+            sized("https://image.civitai.com/x/a/width=450/1.jpeg", 450),
+            "https://image.civitai.com/x/a/width=450/1.jpeg"
+        );
+    }
+
+    #[test]
+    fn reads_both_meta_shapes() {
+        let direct = json!({
+            "id": 5,
+            "url": "https://image.civitai.com/x/a/original=true/1.jpeg",
+            "width": 100,
+            "height": 200,
+            "nsfwLevel": "None",
+            "username": "u",
+            "createdAt": "2024-01-01T00:00:00Z",
+            "baseModel": "SDXL 1.0",
+            "stats": { "heartCount": 3, "commentCount": 1 },
+            "meta": { "prompt": "a prompt", "seed": 42 }
+        });
+        let img = image_from_value(&direct).unwrap();
+        assert_eq!(img.id, 5);
+        assert_eq!(img.prompt, "a prompt");
+        assert_eq!(img.stats.hearts, 3);
+        assert_eq!(img.nsfw, "None");
+        assert_eq!(img.nsfw_level, 1);
+
+        // the imageId endpoint wraps the payload one level deeper
+        let envelope = json!({
+            "id": 5,
+            "url": "https://image.civitai.com/x/a/original=true/1.jpeg",
+            "meta": { "id": 5, "meta": { "prompt": "wrapped" } }
+        });
+        assert_eq!(meta_view(&envelope).unwrap()["prompt"], "wrapped");
+        assert_eq!(image_from_value(&envelope).unwrap().prompt, "wrapped");
+    }
+
+    #[test]
+    fn normalises_both_nsfw_shapes() {
+        // model-version previews use a numeric level
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": 1 })), 1);
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": 4 })), 4);
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": 8 })), 8);
+        // the image feed omits nsfwLevel and uses browsingLevel
+        assert_eq!(nsfw_level_of(&json!({ "browsingLevel": 2 })), 2);
+        // the image feed uses string labels
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": "Mature" })), 4);
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": "X" })), 8);
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": "Soft" })), 2);
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": "None" })), 1);
+        // X bit flags can arrive as 8 or 16; both canonicalise
+        assert_eq!(nsfw_level_of(&json!({ "nsfwLevel": 16 })), 8);
+        // safe feed images carry nsfwLevel: null + a browsingLevel bit
+        assert_eq!(
+            nsfw_level_of(&json!({ "nsfwLevel": null, "browsingLevel": 16 })),
+            8
+        );
+        assert_eq!(
+            nsfw_level_of(&json!({ "nsfwLevel": null, "browsingLevel": 4 })),
+            4
+        );
+        assert_eq!(nsfw_label(1), "None");
+        assert_eq!(nsfw_label(2), "Soft");
+        assert_eq!(nsfw_label(4), "Mature");
+        assert_eq!(nsfw_label(15), "X");
+    }
+
+    #[test]
+    fn merges_generation_resources() {
+        let meta = json!({
+            "civitaiResources": [
+                { "type": "lora", "modelVersionName": "Detail", "weight": 0.7, "modelVersionId": 8 }
+            ],
+            "resources": [
+                { "type": "lora", "name": "Detail", "weight": 0.7 },
+                { "type": "checkpoint", "name": "Base", "weight": 1.0 }
+            ]
+        });
+        let res = resources_of(&meta);
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].name, "Detail");
+        assert_eq!(res[0].weight, Some(0.7));
+        assert_eq!(res[1].kind, "checkpoint");
+    }
+
+    #[test]
+    fn version_name_prefers_title_and_falls_back_to_model() {
+        let v = json!({ "name": "V7 FP8", "model": { "name": "FinePorn v7" } });
+        assert_eq!(version_name(&v), "V7 FP8");
+        let v = json!({ "name": "", "model": { "name": "Parent model" } });
+        assert_eq!(version_name(&v), "Parent model");
+    }
+
+    #[test]
+    fn builds_model_cards_with_a_sized_cover() {
+        let model = json!({
+            "id": 1,
+            "name": "Model",
+            "type": "LORA",
+            "creator": { "username": "author" },
+            "stats": { "thumbsUpCount": 12, "downloadCount": 300, "commentCount": 4 },
+            "tags": ["a", "b"],
+            "baseModels": ["SDXL 1.0"],
+            "modelVersions": [{
+                "id": 9,
+                "name": "v1",
+                "publishedAt": "2024-01-01T00:00:00Z",
+                "images": [{
+                    "id": 2,
+                    "url": "https://image.civitai.com/x/a/original=true/1.jpeg",
+                    "nsfwLevel": 1,
+                    "width": 100,
+                    "height": 200
+                }]
+            }]
+        });
+        let b = model_from_value(&model, "https://civitai.com").unwrap();
+        assert_eq!(b.version_id, Some(9));
+        assert_eq!(b.username, "author");
+        assert_eq!(b.stats.likes, 12);
+        assert_eq!(
+            b.cover_url,
+            "https://image.civitai.com/x/a/width=450,optimized=true/1.jpeg"
+        );
+        assert_eq!(b.page_url, "https://civitai.com/models/1?modelVersionId=9");
+    }
+}

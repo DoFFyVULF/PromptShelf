@@ -936,9 +936,19 @@ pub fn list_tags_inner(dir: &Path) -> Result<Vec<TagCount>, String> {
 
 // ---------------------------------------------------------------- commands (thin wrappers)
 
+// Reads and image writes are dispatched to the blocking pool: the plain
+// (non-async) command body runs on the main thread, and a full-size photo
+// decode + resize + webp encode there is exactly the hitch users feel when a
+// card is saved from Explore.
 #[tauri::command]
-pub fn list_cards(state: tauri::State<'_, crate::AppState>, filter: ListFilter) -> Result<Vec<CardSummary>, String> {
-    list_cards_inner(&state.dir, &filter)
+pub async fn list_cards(
+    state: tauri::State<'_, crate::AppState>,
+    filter: ListFilter,
+) -> Result<Vec<CardSummary>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_cards_inner(&dir, &filter))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -947,8 +957,14 @@ pub fn get_card(state: tauri::State<'_, crate::AppState>, id: String) -> Result<
 }
 
 #[tauri::command]
-pub fn create_card(state: tauri::State<'_, crate::AppState>, input: NewCardInput) -> Result<CardDetail, String> {
-    create_card_inner(&state.dir, input)
+pub async fn create_card(
+    state: tauri::State<'_, crate::AppState>,
+    input: NewCardInput,
+) -> Result<CardDetail, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || create_card_inner(&dir, input))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -962,8 +978,15 @@ pub fn delete_card(state: tauri::State<'_, crate::AppState>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn add_card_image(state: tauri::State<'_, crate::AppState>, card: String, path: String) -> Result<ImageInfo, String> {
-    add_card_image_inner(&state.dir, &card, &path)
+pub async fn add_card_image(
+    state: tauri::State<'_, crate::AppState>,
+    card: String,
+    path: String,
+) -> Result<ImageInfo, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || add_card_image_inner(&dir, &card, &path))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]
@@ -986,8 +1009,11 @@ pub fn set_card_pinned(
 }
 
 #[tauri::command]
-pub fn list_tags(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
-    list_tags_inner(&state.dir)
+pub async fn list_tags(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_tags_inner(&dir))
+        .await
+        .map_err(es)?
 }
 
 #[tauri::command]

@@ -6,9 +6,11 @@ import { api, setLibraryDir } from "./lib/api";
 import type {
   AppSettings,
   CardDetail as CardDetailData,
+  CardStyle,
   CardSummary,
   CivitaiImport,
   CivitaiLoraImport,
+  DarkVariant,
   DuplicateHit,
   GroupInfo,
   Lang,
@@ -26,6 +28,7 @@ import { TopBar } from "./components/TopBar";
 import { FilterBar } from "./components/FilterBar";
 import { CardGrid, CARD_DRAG_TYPE } from "./components/Grid";
 import { LoraGrid } from "./components/LoraGrid";
+import { ExploreCardGrid, ExploreLoraGrid } from "./components/ExploreGrid";
 import { LoraFamilyDialog } from "./components/LoraFamilyDialog";
 import {
   detectFamilies,
@@ -58,8 +61,19 @@ import { ToastProvider, useToast } from "./components/Toasts";
 import { ScrollTopButton } from "./components/ScrollTopButton";
 import { DuplicateDialog } from "./components/DuplicateDialog";
 import { MissingPromptDialog } from "./components/MissingPromptDialog";
+import { CivitaiBrowser } from "./components/CivitaiBrowser";
+import type {
+  BrowseDomain,
+  BrowseImportOutcome,
+} from "./lib/civitaiBrowse";
 import { CornerDownRight, ListChecks, X } from "lucide-react";
-import { applyTheme, onSystemThemeChange, themeFromStorage } from "./lib/theme";
+import {
+  applyTheme,
+  cardStyleFromStorage,
+  darkVariantFromStorage,
+  onSystemThemeChange,
+  themeFromStorage,
+} from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 
@@ -191,16 +205,25 @@ function Shell() {
   const [loraSort, setLoraSort] = useState<Sort>("newest");
 
   const [theme, setTheme] = useState<Theme>(themeFromStorage);
+  const [darkVariant, setDarkVariant] = useState<DarkVariant>(darkVariantFromStorage);
+  // Card language is a shelf preference, not a theme: it rides the same
+  // localStorage mirror so the wall paints its final shape before settings land.
+  const [cardStyle, setCardStyle] = useState<CardStyle>(cardStyleFromStorage);
 
   useEffect(() => {
-    applyTheme(theme);
+    applyTheme(theme, darkVariant);
     window.localStorage.setItem("ps-theme", theme);
-  }, [theme]);
+    window.localStorage.setItem("ps-dark-variant", darkVariant);
+  }, [theme, darkVariant]);
+
+  useEffect(() => {
+    window.localStorage.setItem("ps-card-style", cardStyle);
+  }, [cardStyle]);
 
   useEffect(() => {
     if (theme !== "system") return;
-    return onSystemThemeChange(() => applyTheme("system"));
-  }, [theme]);
+    return onSystemThemeChange(() => applyTheme("system", darkVariant));
+  }, [theme, darkVariant]);
 
   // ---------------------------------------------------------------- groups
 
@@ -231,6 +254,15 @@ function Shell() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorCard, setEditorCard] = useState<CardDetailData | null>(null);
   const [staged, setStaged] = useState<StagedImage[]>([]);
+
+  // The Explore view is a separate room, not an overlay: it replaces the whole
+  // shelf while it is open and keeps its own header, filters and scroll.
+  const [view, setView] = useState<"shelf" | "browse">(() =>
+    window.localStorage.getItem("ps-view") === "browse" ? "browse" : "shelf",
+  );
+  // Settings can be opened from Explore; closing it returns to the room the
+  // user came from instead of dropping them on the shelf.
+  const browseAfterSettings = useRef(false);
 
   const [importOpen, setImportOpen] = useState(false);
   // duplicate warning state for the CivitAI import flow; pendingDup keeps the
@@ -470,7 +502,11 @@ function Shell() {
       setLang(s.lang);
       window.localStorage.setItem("ps-lang", s.lang);
       setTheme(s.theme);
+      setDarkVariant(s.dark_variant ?? "classic");
+      setCardStyle(s.card_style === "explore" ? "explore" : "classic");
       window.localStorage.setItem("ps-theme", s.theme);
+      window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
+      window.localStorage.setItem("ps-card-style", s.card_style === "explore" ? "explore" : "classic");
     } catch {
       setLoadError(true);
     }
@@ -1472,6 +1508,88 @@ function Shell() {
     [removeLoraJob, startLoraImport],
   );
 
+  // ---------------------------------------------------------- browse imports
+
+  /** "Add to shelf" from the Explore wall. Deliberately bypasses the job tiles
+   * and the duplicate/missing-prompt dialogs: the wall already shows a state on
+   * the hover control, so the outcome is reported as a value instead of
+   * interrupting the browse session. Duplicate checks still run before and
+   * after the fetch, and any staged temp file is discarded when the result is
+   * not saved. */
+  const addImageFromBrowse = useCallback(
+    async (id: number, domain: BrowseDomain): Promise<BrowseImportOutcome> => {
+      const url = `https://civitai.${domain}/images/${id}`;
+      let staged: string | null = null;
+      try {
+        const sk = await api.civitaiSourceKey(url).catch(() => null);
+        if (sk) {
+          const hits = await api.checkDuplicates({ source_key: sk });
+          if (hits.length > 0) return "duplicate";
+        }
+        const res = await api.civitaiImport(url);
+        staged = res.image?.temp_path ?? null;
+        if (res.no_prompt || !res.prompt.trim()) {
+          return "noprompt";
+        }
+        const hits = await api.checkDuplicates({
+          prompt: res.prompt,
+          source_key: res.source_key ?? null,
+        });
+        if (hits.length > 0) return "duplicate";
+        await createFromImport(res);
+        staged = null;
+        return "added";
+      } catch {
+        return "error";
+      } finally {
+        if (staged) void api.discardTemp(staged).catch(() => undefined);
+      }
+    },
+    [createFromImport],
+  );
+
+  const addModelFromBrowse = useCallback(
+    async (
+      id: number,
+      versionId: number | null,
+      domain: BrowseDomain,
+    ): Promise<BrowseImportOutcome> => {
+      const url = versionId
+        ? `https://civitai.${domain}/models/${id}?modelVersionId=${versionId}`
+        : `https://civitai.${domain}/models/${id}`;
+      let staged: string[] = [];
+      try {
+        const sk = await api.civitaiLoraSourceKey(url).catch(() => null);
+        if (sk) {
+          const hits = await api.checkLoraDuplicates({ source_key: sk });
+          if (hits.length > 0) return "duplicate";
+        }
+        const res = await api.civitaiLoraImport(url);
+        staged = res.images.map((img) => img.temp_path);
+        const hits = await api.checkLoraDuplicates({
+          prompt: res.name,
+          source_key: res.source_key ?? null,
+        });
+        if (hits.length > 0) return "duplicate";
+        await createLoraFromImport(res);
+        staged = [];
+        return "added";
+      } catch {
+        return "error";
+      } finally {
+        for (const path of staged) {
+          void api.discardTemp(path).catch(() => undefined);
+        }
+      }
+    },
+    [createLoraFromImport],
+  );
+
+  // Persist the room across launches; the shelf is still the default.
+  useEffect(() => {
+    window.localStorage.setItem("ps-view", view);
+  }, [view]);
+
   const dismissLoraJob = useCallback(
     (id: string) => removeLoraJob(id),
     [removeLoraJob],
@@ -1518,6 +1636,7 @@ function Shell() {
    * any dialog is up — field pastes inside the import dialog and the
    * editors stay native, nothing intercepts them. */
   const pasteFromClipboard = useCallback(async () => {
+    if (view === "browse") return;
     const modalOpen =
       importOpen ||
       settingsOpen ||
@@ -1565,6 +1684,7 @@ function Shell() {
     startLoraImport,
     tagsOpen,
     updateOpen,
+    view,
   ]);
 
   const handleDeleteCard = useCallback(async () => {
@@ -1595,6 +1715,7 @@ function Shell() {
   // ---------------------------------------------------------------- keyboard
 
   useEffect(() => {
+    if (view === "browse") return;
     const onKey = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       const key = shortcutKey(e);
@@ -1720,6 +1841,7 @@ function Shell() {
     pasteFromClipboard,
     promptOverride,
     settingsOpen,
+    view,
   ]);
 
   // ---------------------------------------------------------------- drag & drop
@@ -1743,6 +1865,7 @@ function Shell() {
   // (dragDropEnabled: false) because it hijacks internal card drags on macOS.
   // Card drags carry no "Files" type, so they never trigger the import overlay.
   useEffect(() => {
+    if (view === "browse") return;
     let depth = 0;
     const hasFiles = (e: DragEvent) =>
       Array.from(e.dataTransfer?.types ?? []).includes("Files");
@@ -1826,7 +1949,7 @@ function Shell() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, []);
+  }, [view]);
 
   // ---------------------------------------------------------------- lang
 
@@ -1852,6 +1975,32 @@ function Shell() {
         .catch(() => undefined);
     },
     [setTheme],
+  );
+
+  const switchDarkVariant = useCallback(
+    (v: DarkVariant) => {
+      setDarkVariant(v);
+      window.localStorage.setItem("ps-dark-variant", v);
+      void api
+        .setSettings({ dark_variant: v })
+        .then((s) => setSettings(s))
+        .catch(() => undefined);
+    },
+    [setDarkVariant],
+  );
+
+  // The card language is applied the moment it is picked: the shelf behind the
+  // settings dialog re-lays itself out, so the choice is seen, not imagined.
+  const switchCardStyle = useCallback(
+    (v: CardStyle) => {
+      setCardStyle(v);
+      window.localStorage.setItem("ps-card-style", v);
+      void api
+        .setSettings({ card_style: v })
+        .then((s) => setSettings(s))
+        .catch(() => undefined);
+    },
+    [setCardStyle],
   );
 
   // ---------------------------------------------------------------- render
@@ -1880,6 +2029,21 @@ function Shell() {
   const detailPinned = cards.find((c) => c.id === detailId)?.pinned ?? false;
   const loraDetailPinned = loras.find((l) => l.id === loraDetailId)?.pinned ?? false;
 
+  if (view === "browse") {
+    return (
+      <CivitaiBrowser
+        onExit={() => setView("shelf")}
+        onOpenSettings={() => {
+          browseAfterSettings.current = true;
+          setSettingsOpen(true);
+          setView("shelf");
+        }}
+        onAddImage={addImageFromBrowse}
+        onAddModel={addModelFromBrowse}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
       <TopBar
@@ -1891,6 +2055,7 @@ function Shell() {
         onSort={setSort}
         onNew={mode === "prompt" ? openEditorNew : openLoraEditorNew}
         onImportCivitai={() => setImportOpen(true)}
+        onBrowse={() => setView("browse")}
         onSettings={() => setSettingsOpen(true)}
         updateAvailable={update.available !== null}
         onUpdateOpen={() => setUpdateOpen(true)}
@@ -1961,46 +2126,81 @@ function Shell() {
           <AnimatePresence mode="wait" initial={false}>
             {mode === "prompt" ? (
               <motion.div
-                key="prompt"
+                key={`prompt-${cardStyle}`}
                 exit={{ opacity: 0, y: -12, scale: 0.985 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
               >
-                <CardGrid
-                  cards={cards}
-                  jobs={jobs}
-                  onJobRetry={(job) => retryJob(job)}
-                  onJobDismiss={dismissJob}
-                  onOpen={openDetail}
-                  selectMode={selectMode}
-                  selection={selection}
-                  onToggleSelect={toggleSelect}
-                  onTogglePin={toggleCardPin}
-                  groups={groups}
-                  scrollRef={scrollRef}
-                />
+                {cardStyle === "explore" ? (
+                  <ExploreCardGrid
+                    cards={cards}
+                    jobs={jobs}
+                    onJobRetry={(job) => retryJob(job)}
+                    onJobDismiss={dismissJob}
+                    onOpen={openDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleCardPin}
+                    groups={groups}
+                    scrollRef={scrollRef}
+                  />
+                ) : (
+                  <CardGrid
+                    cards={cards}
+                    jobs={jobs}
+                    onJobRetry={(job) => retryJob(job)}
+                    onJobDismiss={dismissJob}
+                    onOpen={openDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleCardPin}
+                    groups={groups}
+                    scrollRef={scrollRef}
+                  />
+                )}
               </motion.div>
             ) : (
               <motion.div
-                key="lora"
+                key={`lora-${cardStyle}`}
                 exit={{ opacity: 0, y: -12, scale: 0.985 }}
                 transition={{ duration: 0.18, ease: "easeOut" }}
               >
-                <LoraGrid
-                  loras={loras}
-                  jobs={loraJobs}
-                  onJobRetry={(job) => retryLoraJob(job)}
-                  onJobDismiss={dismissLoraJob}
-                  onOpen={openLoraDetail}
-                  selectMode={selectMode}
-                  selection={selection}
-                  onToggleSelect={toggleSelect}
-                  onTogglePin={toggleLoraPin}
-                  groups={loraGroups}
-                  families={groupedFamilies}
-                  onOpenFamily={setFamilyOpenId}
-                  onToggleFamilyPin={toggleFamilyPin}
-                  scrollRef={scrollRef}
-                />
+                {cardStyle === "explore" ? (
+                  <ExploreLoraGrid
+                    loras={loras}
+                    jobs={loraJobs}
+                    onJobRetry={(job) => retryLoraJob(job)}
+                    onJobDismiss={dismissLoraJob}
+                    onOpen={openLoraDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleLoraPin}
+                    groups={loraGroups}
+                    families={groupedFamilies}
+                    onOpenFamily={setFamilyOpenId}
+                    onToggleFamilyPin={toggleFamilyPin}
+                    scrollRef={scrollRef}
+                  />
+                ) : (
+                  <LoraGrid
+                    loras={loras}
+                    jobs={loraJobs}
+                    onJobRetry={(job) => retryLoraJob(job)}
+                    onJobDismiss={dismissLoraJob}
+                    onOpen={openLoraDetail}
+                    selectMode={selectMode}
+                    selection={selection}
+                    onToggleSelect={toggleSelect}
+                    onTogglePin={toggleLoraPin}
+                    groups={loraGroups}
+                    families={groupedFamilies}
+                    onOpenFamily={setFamilyOpenId}
+                    onToggleFamilyPin={toggleFamilyPin}
+                    scrollRef={scrollRef}
+                  />
+                )}
               </motion.div>
             )}
           </AnimatePresence>
@@ -2186,9 +2386,17 @@ function Shell() {
           onLang={switchLang}
           theme={theme}
           onTheme={switchTheme}
+          darkVariant={darkVariant}
+          onDarkVariant={switchDarkVariant}
+          cardStyle={cardStyle}
+          onCardStyle={switchCardStyle}
           onClose={() => {
             setSettingsOpen(false);
             setSettingsFocus(null);
+            if (browseAfterSettings.current) {
+              browseAfterSettings.current = false;
+              setView("browse");
+            }
           }}
           onSaved={setSettings}
           onImported={onImported}

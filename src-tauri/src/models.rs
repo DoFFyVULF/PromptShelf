@@ -396,6 +396,10 @@ pub struct AppSettings {
     pub lang: String,
     /// UI appearance: "system" (follow macOS), "light" or "dark".
     pub theme: String,
+    /// Night palette: "classic" shelf slate or "gallery" near-black.
+    pub dark_variant: String,
+    /// Card language for both shelves: "classic" paper cards or "explore" wall.
+    pub card_style: String,
     /// CivitAI API key for gated/region-filtered image fetches ("" → none).
     pub civitai_api_key: String,
     /// Preview images imported per lora model page (0 = all; 1 by default).
@@ -416,6 +420,8 @@ pub struct SettingsPatch {
     pub thumbs: Option<bool>,
     pub lang: Option<String>,
     pub theme: Option<String>,
+    pub dark_variant: Option<String>,
+    pub card_style: Option<String>,
     pub civitai_api_key: Option<String>,
     pub lora_previews: Option<u32>,
     pub update_auto_check: Option<bool>,
@@ -425,6 +431,16 @@ pub struct SettingsPatch {
 /// Valid values for the persisted `theme` setting.
 pub fn is_valid_theme(v: &str) -> bool {
     v == "system" || v == "light" || v == "dark"
+}
+
+/// Valid values for the persisted dark palette choice.
+pub fn is_valid_dark_variant(v: &str) -> bool {
+    v == "classic" || v == "gallery"
+}
+
+/// Valid values for the persisted card layout.
+pub fn is_valid_card_style(v: &str) -> bool {
+    v == "classic" || v == "explore"
 }
 
 #[derive(Serialize)]
@@ -519,6 +535,8 @@ pub fn app_settings_default() -> AppSettings {
         thumbs: true,
         lang: "en".to_string(),
         theme: "system".to_string(),
+        dark_variant: "classic".to_string(),
+        card_style: "classic".to_string(),
         civitai_api_key: String::new(),
         lora_previews: 1,
         update_auto_check: true,

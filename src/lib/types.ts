@@ -1,5 +1,9 @@
 export type Lang = "en" | "ru";
 export type Theme = "system" | "light" | "dark";
+/** Night palette: the shelf's slate grey or Explore's near-black gallery. */
+export type DarkVariant = "classic" | "gallery";
+/** Shelf card language: the classic paper card or Explore's image-first wall. */
+export type CardStyle = "classic" | "explore";
 /** Shelf order. `variants` counts prompt variants and belongs to the prompt
  * shelf; `versions` counts a lora's distinct shelf variants and belongs to the
  * lora shelf — each menu only offers its own. `workflow` is a prompt-only view
@@ -185,6 +189,9 @@ export interface AppSettings {
   thumbs: boolean;
   lang: Lang;
   theme: Theme;
+  dark_variant: DarkVariant;
+  /** Card language for both shelves: paper cards or the Explore wall. */
+  card_style: CardStyle;
   civitai_api_key: string | null;
   /** Preview images imported per lora model page (0 = all available). */
   lora_previews: number;
@@ -202,6 +209,8 @@ export interface SettingsPatch {
   thumbs?: boolean;
   lang?: Lang;
   theme?: Theme;
+  dark_variant?: DarkVariant;
+  card_style?: CardStyle;
   civitai_api_key?: string | null;
   lora_previews?: number;
   update_auto_check?: boolean;

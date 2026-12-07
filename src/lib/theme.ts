@@ -1,9 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Theme } from "./types";
+import type { CardStyle, DarkVariant, Theme } from "./types";
 
 /**
- * Theme plumbing: the `.dark` class on <html> flips the whole token set in
- * styles.css; "system" follows the macOS appearance. The native window chrome
+ * Theme plumbing: `.dark` on <html> flips the token set, and `.dark-gallery`
+ * swaps in Explore's near-black night palette. "system" follows the OS. The native window chrome
  * (title bar, vibrancy) is kept in step via Window.setTheme, null = follow OS.
  */
 
@@ -22,10 +22,25 @@ export function themeFromStorage(): Theme {
   return s === "light" || s === "dark" ? s : "system";
 }
 
-export function applyTheme(theme: Theme): void {
+export function darkVariantFromStorage(): DarkVariant {
+  return window.localStorage.getItem("ps-dark-variant") === "gallery"
+    ? "gallery"
+    : "classic";
+}
+
+/** The card language is read straight from storage so the shelf paints its
+ * final shape before the settings round-trip lands. */
+export function cardStyleFromStorage(): CardStyle {
+  return window.localStorage.getItem("ps-card-style") === "explore"
+    ? "explore"
+    : "classic";
+}
+
+export function applyTheme(theme: Theme, variant: DarkVariant): void {
   const dark = resolveDark(theme);
   const root = document.documentElement;
   root.classList.toggle("dark", dark);
+  root.classList.toggle("dark-gallery", dark && variant === "gallery");
   root.style.colorScheme = dark ? "dark" : "light";
   try {
     void getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => undefined);

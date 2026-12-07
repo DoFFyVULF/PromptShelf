@@ -6,8 +6,8 @@
   <img src="docs/banner.png" alt="PromptShelf — a shelf for your prompts" width="100%">
 
   **A local prompt & LoRA library for macOS and Windows.**<br>
-  Every card is a prompt plus its result images. Everything lives on your disk:
-  no clouds, no accounts, no external services.
+  Every card is a prompt plus its result images. Browse CivitAI without leaving the app,
+  save what you like, and keep everything on your disk: no clouds, no accounts.
 
   <p>
     <img src="https://img.shields.io/badge/macOS_%C2%B7_Windows-3f3f46?style=flat-square&labelColor=18181b" alt="macOS · Windows">
@@ -47,6 +47,9 @@ nothing deletes it.
 - **Cards** — a multiline prompt, one or more images, a note, tags, a star rating, dates.
 - **Negative prompt** — a separate field in the editor; shown under the prompt in the
   detail view and copied with one click.
+- **Prompt translation** — translate the open prompt into the language chosen in settings
+  (Google Translate, no key needed). The translation is only rendered: the stored text is
+  never modified, and ⌘C copies exactly what is on screen.
 - **CivitAI card import** — paste a link to a CivitAI image and the app downloads it and fills
   the card in: prompt, negative prompt, author, checkpoint, LoRAs, generation parameters
   (seed, sampler, steps, CFG) and post tags. The popular community tags come through a
@@ -59,6 +62,12 @@ nothing deletes it.
   publish date, trigger words, usage tips (Strength, Clip skip and other version settings),
   the primary tag, tags and preview images (how many previews to fetch is configurable
   in settings).
+- **Explore CivitAI** — a browsing room of its own (the compass in the header): **Images**
+  and **Models** tabs, a masonry wall of covers, a filter sheet and a detail panel with one
+  button to save. See [Explore](#explore) below.
+- **Background imports** — every pasted link parks a placeholder tile in the grid while it
+  downloads; failures can be retried or dismissed, and an auto-imported card arrives with a
+  receipt and an *Undo*.
 - **Trigger words** — shown in the LoRA card as violet chips: click a chip to copy the word,
   the button at the bottom (or ⌘C) copies all of them comma-separated.
 - **Rich LoRA descriptions** — the CivitAI description is kept as markup (a sanitizer with a
@@ -74,8 +83,23 @@ nothing deletes it.
 - **Browsing** — a thumbnail grid plus a detail view (large photo, full prompt, one-click
   copy), arrow-key navigation, click-to-zoom fullscreen. Each card has a LoRA list with quick
   editing and delete-on-hover.
-- **Search & filters** — full-text search across prompts, notes and tags; tag filter;
-  sorting by date, rating, prompt-variant count or lora-version count.
+- **Two card languages** — settings → *Card layout* switches both shelves between the classic
+  paper card (cover, prompt, tags, footer) and *Explore*, the image-first wall the browser is
+  built on: every tile is cropped to its cover's aspect ratio, and the prompt, tags and meta
+  arrive on hover. Both are windowed the same way — only the rows (or wall tiles) in view
+  exist in the DOM.
+- **Appearance** — light, dark or follow the system, plus two night tones: *Classic* slate and
+  *Gallery*, the near-black palette Explore itself uses. Switches apply instantly, no restart.
+- **Pinned cards** — pin any card or LoRA to the top of its shelf; a pinned tile gets a gilded
+  rim, a gold seal and a bloom when it lands. A LoRA deck pins all of its variants at once.
+- **LoRA families** — a model kept in several variants (another CivitAI version, another base
+  model) folds into one deck tile instead of scattering across the shelf: open the deck to
+  pick a variant, or split it back into separate cards.
+- **ComfyUI workflows** — an imported card that carries a graph shows a node-count seal; the
+  full JSON can be archived into the library's `Workflows` folder and opened from there.
+- **Search & filters** — full-text search across prompts, notes and tags; a tag filter that can
+  match any or all selected tags; sorting by date, rating, prompt-variant count or
+  lora-version count.
 - **Groups** — every card lives in exactly one group (each shelf has its own groups). The
   default group ("Home"/"Домашняя") cannot be deleted. The groups panel opens from a chip in
   the filter bar: create, rename, delete (cards of a deleted group return to the default one),
@@ -102,7 +126,7 @@ nothing deletes it.
   current library.
 - **Library location** — copy the library to any folder and switch to it from settings
   (applies after a restart; the old copy stays untouched).
--  **Update check** — a button in settings tells you about a new version and installs it:
+- **Update check** — a button in settings tells you about a new version and installs it:
   download and restart, two clicks.
 - **Interface languages** — English and Russian, with a switcher in the header.
 
@@ -115,6 +139,33 @@ nothing deletes it.
   <img src="docs/PromptShelf_LoraCard_preview.png" alt="LoRA card detail view: trigger words, rich description and preview images" width="100%">
   <sub>Inside a LoRA card: violet trigger-word chips, the author's description with original markup, previews and one-click copy</sub>
 </div>
+
+## Explore
+
+<div align="center">
+  <img src="docs/Explore_CivitAi_preview.png" alt="Explore CivitAI: a masonry wall of images with the filter pill, the Images/Models tabs and an Add to PromptShelf button on the hovered tile" width="100%">
+  <sub>Explore CivitAI inside the app: a masonry wall, a filter pill with the active count, and one click to save a prompt or a model</sub>
+</div>
+
+The compass in the header opens **Explore** — a room of its own rather than a dialog, so it
+keeps its own header, filters and scroll position. Two tabs, **Images** and **Models**, over a
+masonry wall: every tile is cropped to its own aspect ratio (portrait renders stay portrait),
+images load lazily, and the prompt, author and stats appear on hover.
+
+The filter sheet collects media type (images and videos), sort, period, content rating, base
+models and tags — both searchable and multi-select — plus model type, technique and modifiers.
+Filters survive leaving the room, so coming back does not mean starting over.
+
+Clicking a tile opens the photo with its prompt, negative prompt, resources (names resolved
+through the model API instead of raw ids), generation parameters and tags, with ← / → to walk
+the wall and a copy button for the prompt. One click turns it into a card — **Add to
+PromptShelf** for an image, **Add to LoraShelf** for a model — and the normal import pipeline
+(compression, duplicate check) takes it from there. Videos play in place.
+
+A CivitAI API key is optional: browsing works without one, and the key only unlocks gated or
+region-locked content (on import it also brings the popular community tags). Everything
+Explore shows lives in the panel until you save it — nothing is written to your library
+without that click.
 
 ## Installation
 
@@ -183,6 +234,7 @@ library.db            # SQLite (cards, LoRAs, images, tags, groups, settings)
 images/<uuid>.jpg     # compressed images (prompts and LoRAs)
 images/<uuid>.t.webp  # thumbnails
 images/originals/     # optional originals
+Workflows/            # ComfyUI graphs saved from imported cards
 ```
 
 Export: `.promptshelf` = ZIP with a snapshot of `library.db` + the `images` folder.
@@ -201,8 +253,9 @@ npm run icons          # regenerate the icon set from app-icon.png
 
 Frontend only (no native window): `npm run dev` → http://localhost:5173
 
-Tests (compression pipeline, cards & LoRAs, migrations, the description sanitizer; 24 of
-them, one networked test is marked `#[ignore]` and runs manually):
+Tests (compression pipeline, cards & LoRAs, groups, migrations, the description sanitizer,
+CivitAI link parsing and dedup; 59 of them, 4 networked ones marked `#[ignore]` and run
+manually):
 
 ```bash
 cd src-tauri && cargo test --lib
@@ -213,7 +266,7 @@ cd src-tauri && cargo test --lib
 | Layer    | Technologies                                                                                                                                       |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Shell    | **Tauri 2** — native window, IPC, dialogs. File drag & drop runs via HTML5 inside the webview (Tauri's native handler is off via `dragDropEnabled: false`) |
-| Backend  | **Rust**: `rusqlite` (bundled SQLite), `image` + `webp` (compression, EXIF rotation), `arboard` (clipboard), `zip` (export), `kamadak-exif`, `ammonia` (LoRA description HTML sanitizer) |
+| Backend  | **Rust**: `rusqlite` (bundled SQLite), `image` + `webp` (compression, EXIF rotation), `ureq` (CivitAI API), `translators` (prompt translation), `arboard` (clipboard), `zip` (export), `kamadak-exif`, `sha2` + `unicode-normalization` (duplicate fingerprints), `ammonia` (LoRA description HTML sanitizer) |
 | Frontend | **React 18 + TypeScript + Vite + Tailwind CSS 4**, icons by Lucide, fonts Inter (UI) and Manrope (header wordmark), served locally, Cyrillic + Latin |
 
 ---

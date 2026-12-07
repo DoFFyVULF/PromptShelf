@@ -1,0 +1,967 @@
+import { memo, useMemo, useState } from "react";
+import type { RefObject } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
+import { pluralCategory, useI18n } from "../i18n";
+import { assetUrl } from "../lib/api";
+import { groupColorStyle } from "../lib/groupStyle";
+import { useTintFlash } from "../lib/tintFlash";
+import { coverRatio, useMasonryWall, WALL_GAP } from "../lib/masonryWall";
+import type { WallEntry } from "../lib/masonryWall";
+import { useEntranceWindow } from "../lib/virtualGrid";
+import { attachCardGhost } from "../lib/dragGhost";
+import { GridImage } from "./GridImage";
+import { ImportJobTile, type ImportJob } from "./ImportJobs";
+import { CARD_DRAG_TYPE } from "./Grid";
+import { TileShell } from "./PinShell";
+import type { LoraFamily } from "../lib/loraFamilies";
+import type { CardSummary, GroupInfo, LoraSummary } from "../lib/types";
+
+/**
+ * The Explore wall — a second card language for both shelves.
+ *
+ * A paper card is a page: cover, prompt, chips, footer. An Explore card is a
+ * photo: the cover *is* the card, cropped to its own aspect ratio and dropped
+ * into a masonry column, and everything else waits for the pointer. The two
+ * modes therefore share behaviour (drag, pin, select, tint, virtualisation)
+ * but not markup — faking one with the other would compromise both.
+ *
+ * Optimisation is the same idea as the paper grid, taken further: because a
+ * cover knows its own ratio, tile heights are pure arithmetic, so the wall
+ * needs no measuring pass at all. Only the tiles inside the viewport (plus a
+ * screen of overscan) exist in the DOM; the rest is one tall spacer.
+ */
+
+// ------------------------------------------------------------------ pieces
+
+interface WallPinProps {
+  pinned: boolean;
+  onToggle: () => void;
+  labelOn: string;
+  labelOff: string;
+  reduced: boolean | null;
+}
+
+/** The pin chip every wall tile shares: glass on hover, a struck gold seal
+ * once pinned. Same grammar as the paper cards, tuned for a photo surface. */
+function WallPin({ pinned, onToggle, labelOn, labelOff, reduced }: WallPinProps) {
+  return (
+    <motion.button
+      type="button"
+      draggable={false}
+      className={`pin-chip ${pinned ? "is-on" : ""}`}
+      aria-label={pinned ? labelOn : labelOff}
+      aria-pressed={pinned}
+      title={pinned ? labelOn : labelOff}
+      onClick={(e) => {
+        e.stopPropagation();
+        // Drop the focus before the tile moves, or WebKit scrolls the button
+        // back into view and yanks the wall with it.
+        if (e.detail > 0) e.currentTarget.blur();
+        onToggle();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      whileHover={reduced ? undefined : { scale: 1.08 }}
+      whileTap={reduced ? undefined : { scale: 0.88 }}
+      transition={{ type: "spring", stiffness: 520, damping: 26 }}
+    >
+      <motion.span
+        key={pinned ? "on" : "off"}
+        initial={{ scale: 0.55, rotate: -35, opacity: 0 }}
+        animate={{ scale: 1, rotate: 0, opacity: 1 }}
+        transition={
+          reduced ? { duration: 0 } : { type: "spring", stiffness: 560, damping: 20 }
+        }
+      >
+        <Pin size={14} strokeWidth={2.2} className={pinned ? "fill-current" : undefined} />
+      </motion.span>
+    </motion.button>
+  );
+}
+
+/** Shared hover overlay: the scrim, the top badge row and the bottom caption
+ * are one gesture, so they share one transition and one reduced-motion path. */
+const REVEAL_CLASS = "xpl-reveal";
+
+// ------------------------------------------------------------------ prompt card
+
+interface ExploreCardProps {
+  card: CardSummary;
+  height: number;
+  delay: number;
+  enter: boolean;
+  selectMode: boolean;
+  selected: boolean;
+  onOpen: (id: string) => void;
+  onToggleSelect: (id: string) => void;
+  onTogglePin: (id: string, pinned: boolean) => void;
+  selection: string[];
+  tint: string;
+  groupName: string;
+}
+
+function ExploreCardBase({
+  card,
+  height,
+  delay,
+  enter,
+  selectMode,
+  selected,
+  onOpen,
+  onToggleSelect,
+  onTogglePin,
+  selection,
+  tint,
+  groupName,
+}: ExploreCardProps) {
+  const { formatDate, t, lang } = useI18n();
+  const reduced = useReducedMotion();
+  const tintStyle = tint ? groupColorStyle(tint) : undefined;
+  const tinted = Boolean(tintStyle);
+  const tintFlash = useTintFlash(tint);
+  const [dragging, setDragging] = useState(false);
+  const [stagger] = useState(() => Math.min(delay, 320));
+  const [entrance] = useState(enter);
+
+  const plural = pluralCategory(lang, card.variant_count);
+  const variantKey =
+    plural === "one" || plural === "few" || plural === "many" ? plural : "other";
+  const variantLabel = t(`variant.more.${variantKey}`, { n: card.variant_count });
+  // A short tile can only afford two lines of prompt before the caption
+  // starts crowding the photo.
+  const lines = height < 196 ? 2 : 3;
+
+  const activate = () => {
+    if (selectMode) onToggleSelect(card.id);
+    else onOpen(card.id);
+  };
+
+  const onDragStart = (e: React.DragEvent) => {
+    const ids = selected ? selection : [card.id];
+    try {
+      e.dataTransfer.setData(CARD_DRAG_TYPE, JSON.stringify(ids));
+      e.dataTransfer.setData("text/plain", `promptshelf:${ids.length}`);
+    } catch {
+      /* some engines restrict custom types */
+    }
+    e.dataTransfer.effectAllowed = "move";
+    attachCardGhost(e, {
+      title: card.prompt.trim() || t("card.noPrompt"),
+      count: ids.length,
+    });
+    window.setTimeout(() => setDragging(true), 0);
+  };
+
+  return (
+    <motion.article
+      className={`xpl-card group ${entrance ? "anim-tile " : ""}${
+        tinted ? "is-tinted " : ""
+      }${card.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}`}
+      style={{
+        ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
+        ...tintStyle,
+      }}
+      onClick={activate}
+      role="button"
+      tabIndex={0}
+      draggable={!selectMode}
+      onDragStartCapture={onDragStart}
+      onDragEndCapture={() => setDragging(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activate();
+        }
+      }}
+    >
+      {tinted && tintFlash > 0 && !reduced && (
+        <motion.span
+          key={`tint-${tintFlash}`}
+          inherit={false}
+          aria-hidden
+          className="tile-tint-flash"
+          initial={{ opacity: 0.8, scale: 0.96 }}
+          animate={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        />
+      )}
+
+      {selectMode && (
+        <span
+          aria-hidden
+          className={`xpl-check ${selected ? "is-on" : ""}`}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </span>
+      )}
+
+      {card.cover ? (
+        <GridImage
+          src={assetUrl(card.cover.thumb)}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          className="xpl-media no-drag"
+        />
+      ) : (
+        <div className="xpl-empty">
+          <ImageOff size={26} strokeWidth={1.3} />
+          <span className="line-clamp-2 px-3 text-center text-[11.5px]">
+            {card.prompt.trim() || t("card.noPrompt")}
+          </span>
+        </div>
+      )}
+
+      <span aria-hidden className="xpl-scrim" />
+
+      {/* top badges: what the photo cannot say about itself */}
+      <div className={`${REVEAL_CLASS} xpl-top`}>
+        <span className="flex flex-wrap items-center gap-1.5">
+          {card.image_count > 1 && (
+            <span className="xpl-glass">
+              <Images size={10.5} strokeWidth={2.2} />
+              {card.image_count}
+            </span>
+          )}
+          {card.workflow && (
+            <span className="xpl-glass" title={t("card.workflow")}>
+              <Network size={10.5} strokeWidth={2.2} />
+              {card.workflow.node_count}
+            </span>
+          )}
+        </span>
+      </div>
+
+      {!selectMode && !dragging && (
+        <div
+          className={`xpl-pin-wrap ${
+            card.pinned
+              ? "is-on"
+              : "pointer-events-none -translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
+          }`}
+        >
+          <WallPin
+            pinned={card.pinned}
+            onToggle={() => onTogglePin(card.id, !card.pinned)}
+            labelOn={t("card.unpin")}
+            labelOff={t("card.pin")}
+            reduced={reduced}
+          />
+        </div>
+      )}
+
+      <div className={`${REVEAL_CLASS} xpl-bottom`}>
+        <p
+          className="xpl-prompt"
+          style={{ WebkitLineClamp: lines }}
+        >
+          {card.prompt.trim() ? card.prompt : <span className="text-white/55">{t("card.noPrompt")}</span>}
+        </p>
+
+        {card.tags.length > 0 && (
+          <div className="xpl-tags">
+            {card.tags.slice(0, 3).map((tag) => (
+              <span key={tag} className="xpl-tag">
+                {tag}
+              </span>
+            ))}
+            {card.tags.length > 3 && (
+              <span className="xpl-tag" title={card.tags.slice(3).join(", ")}>
+                +{card.tags.length - 3}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="xpl-foot">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {tinted && (
+              <span
+                role="img"
+                aria-label={groupName || t("groups.default")}
+                title={groupName || t("groups.default")}
+                className="tile-group-dot"
+              />
+            )}
+            <span className="truncate">{formatDate(card.created_at)}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2.5">
+            {card.variant_count > 0 && (
+              <span className="flex items-center gap-1" title={variantLabel}>
+                <Layers2 size={11} strokeWidth={2.1} />
+                {card.variant_count}
+              </span>
+            )}
+            {card.rating > 0 && (
+              <span className="flex items-center gap-1 text-white/85">
+                <Star size={10.5} className="fill-current" />
+                {card.rating}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+    </motion.article>
+  );
+}
+
+const ExploreCard = memo(ExploreCardBase, (a: ExploreCardProps, b: ExploreCardProps) => (
+  a.card === b.card &&
+  a.height === b.height &&
+  a.selected === b.selected &&
+  a.selectMode === b.selectMode &&
+  a.selection === b.selection &&
+  a.onOpen === b.onOpen &&
+  a.onToggleSelect === b.onToggleSelect &&
+  a.onTogglePin === b.onTogglePin &&
+  a.tint === b.tint &&
+  a.groupName === b.groupName
+));
+
+// ------------------------------------------------------------------ lora card
+
+interface ExploreLoraCardProps {
+  lora: LoraSummary;
+  height: number;
+  delay: number;
+  enter: boolean;
+  selectMode: boolean;
+  selected: boolean;
+  onOpen: (id: string) => void;
+  onToggleSelect: (id: string) => void;
+  onTogglePin: (id: string, pinned: boolean) => void;
+  tint: string;
+  groupName: string;
+}
+
+function ExploreLoraCardBase({
+  lora,
+  height,
+  delay,
+  enter,
+  selectMode,
+  selected,
+  onOpen,
+  onToggleSelect,
+  onTogglePin,
+  tint,
+  groupName,
+}: ExploreLoraCardProps) {
+  const { formatDate, t } = useI18n();
+  const reduced = useReducedMotion();
+  const tintStyle = tint ? groupColorStyle(tint) : undefined;
+  const tinted = Boolean(tintStyle);
+  const tintFlash = useTintFlash(tint);
+  const [dragging, setDragging] = useState(false);
+  const [stagger] = useState(() => Math.min(delay, 320));
+  const [entrance] = useState(enter);
+  const lines = height < 196 ? 2 : 3;
+
+  const activate = () => {
+    if (selectMode) onToggleSelect(lora.id);
+    else onOpen(lora.id);
+  };
+
+  const onDragStart = (e: React.DragEvent) => {
+    try {
+      e.dataTransfer.setData(CARD_DRAG_TYPE, JSON.stringify([lora.id]));
+      e.dataTransfer.setData("text/plain", `promptshelf:${lora.name}`);
+    } catch {
+      /* some engines restrict custom types */
+    }
+    e.dataTransfer.effectAllowed = "move";
+    attachCardGhost(e, {
+      title: lora.name,
+      strong: true,
+      badge: lora.primary_tag ?? undefined,
+      meta: lora.base_model ?? undefined,
+    });
+    window.setTimeout(() => setDragging(true), 0);
+  };
+
+  return (
+    <motion.article
+      className={`xpl-card group ${entrance ? "anim-tile " : ""}${
+        tinted ? "is-tinted " : ""
+      }${lora.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}`}
+      style={{
+        ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
+        ...tintStyle,
+      }}
+      onClick={activate}
+      role="button"
+      tabIndex={0}
+      draggable={!selectMode}
+      onDragStartCapture={onDragStart}
+      onDragEndCapture={() => setDragging(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activate();
+        }
+      }}
+    >
+      {tinted && tintFlash > 0 && !reduced && (
+        <motion.span
+          key={`tint-${tintFlash}`}
+          inherit={false}
+          aria-hidden
+          className="tile-tint-flash"
+          initial={{ opacity: 0.8, scale: 0.96 }}
+          animate={{ opacity: 0, scale: 1.04 }}
+          transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        />
+      )}
+
+      {selectMode && <span aria-hidden className={`xpl-check ${selected ? "is-on" : ""}`}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+      </span>}
+
+      {lora.cover ? (
+        <GridImage
+          src={assetUrl(lora.cover.thumb)}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          className="xpl-media no-drag"
+        />
+      ) : (
+        <div className="xpl-empty">
+          <Layers size={26} strokeWidth={1.3} />
+          <span className="line-clamp-2 px-3 text-center text-[11.5px]">{lora.name}</span>
+        </div>
+      )}
+
+      <span aria-hidden className="xpl-scrim" />
+
+      {/* The model type is identity, not hover detail — it stays on the photo
+          like CivitAI's own model label. */}
+      {lora.primary_tag && !selectMode && (
+        <div className="xpl-static-top">
+          <span className="xpl-kind">{lora.primary_tag}</span>
+        </div>
+      )}
+
+      {!selectMode && !dragging && (
+        <div
+          className={`xpl-pin-wrap ${
+            lora.pinned
+              ? "is-on"
+              : "pointer-events-none -translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
+          }`}
+        >
+          <WallPin
+            pinned={lora.pinned}
+            onToggle={() => onTogglePin(lora.id, !lora.pinned)}
+            labelOn={t("card.unpin")}
+            labelOff={t("card.pin")}
+            reduced={reduced}
+          />
+        </div>
+      )}
+
+      <div className={`${REVEAL_CLASS} xpl-bottom`}>
+        <p className="xpl-prompt is-strong" style={{ WebkitLineClamp: lines }}>
+          {lora.name}
+        </p>
+
+        {(lora.trigger_words.length > 0 || lora.tags.length > 0) && (
+          <div className="xpl-tags">
+            {lora.trigger_words.length > 0
+              ? lora.trigger_words.slice(0, 2).map((tw) => (
+                  <span key={tw} className="xpl-tag is-trigger">
+                    {tw}
+                  </span>
+                ))
+              : lora.tags.slice(0, 2).map((tag) => (
+                  <span key={tag} className="xpl-tag">
+                    {tag}
+                  </span>
+                ))}
+            {lora.trigger_words.length > 2 && (
+              <span
+                className="xpl-tag"
+                title={lora.trigger_words.slice(2).join(", ")}
+              >
+                +{lora.trigger_words.length - 2}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="xpl-foot">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {tinted && (
+              <span
+                role="img"
+                aria-label={groupName || t("groups.default")}
+                title={groupName || t("groups.default")}
+                className="tile-group-dot"
+              />
+            )}
+            <span className="truncate">{formatDate(lora.created_at)}</span>
+          </span>
+          <span className="flex shrink-0 items-center gap-2.5">
+            {lora.base_model && (
+              <span className="max-w-[110px] truncate rounded-full bg-white/12 px-1.5 py-[1px] text-[9.5px] font-medium text-white/75">
+                {lora.base_model}
+              </span>
+            )}
+            {lora.rating > 0 && (
+              <span className="flex items-center gap-1 text-white/85">
+                <Star size={10.5} className="fill-current" />
+                {lora.rating}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+    </motion.article>
+  );
+}
+
+const ExploreLoraCard = memo(ExploreLoraCardBase, (a: ExploreLoraCardProps, b: ExploreLoraCardProps) => (
+  a.lora === b.lora &&
+  a.height === b.height &&
+  a.selected === b.selected &&
+  a.selectMode === b.selectMode &&
+  a.onOpen === b.onOpen &&
+  a.onToggleSelect === b.onToggleSelect &&
+  a.onTogglePin === b.onTogglePin &&
+  a.tint === b.tint &&
+  a.groupName === b.groupName
+));
+
+// ------------------------------------------------------------------ family card
+
+interface ExploreFamilyCardProps {
+  family: LoraFamily;
+  height: number;
+  delay: number;
+  enter: boolean;
+  onOpen: (id: string) => void;
+  onTogglePin: (memberIds: string[], pinned: boolean) => void;
+}
+
+function ExploreFamilyCardBase({
+  family,
+  height,
+  delay,
+  enter,
+  onOpen,
+  onTogglePin,
+}: ExploreFamilyCardProps) {
+  const { t, lang, formatDate } = useI18n();
+  const reduced = useReducedMotion();
+  const [stagger] = useState(() => Math.min(delay, 320));
+  const [entrance] = useState(enter);
+  const pinned = family.members.every((lora) => lora.pinned);
+  const memberIds = family.members.map((lora) => lora.id);
+  const cover = family.members[0].cover;
+  const lines = height < 196 ? 2 : 3;
+
+  const n = family.members.length;
+  const variantKey: "one" | "few" | "many" | "other" =
+    lang === "ru"
+      ? n % 10 === 1 && n % 100 !== 11
+        ? "one"
+        : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)
+          ? "few"
+          : "many"
+      : n === 1
+        ? "one"
+        : "other";
+  const variantLabel = t(`family.variants.${variantKey}`, { n });
+
+  return (
+    <motion.article
+      className={`xpl-card group ${entrance ? "anim-tile " : ""}${pinned ? "is-pinned " : ""}`}
+      style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
+      onClick={() => onOpen(family.id)}
+      role="button"
+      tabIndex={0}
+      aria-label={`${family.name} — ${variantLabel}`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(family.id);
+        }
+      }}
+    >
+      {cover ? (
+        <GridImage
+          src={assetUrl(cover.thumb)}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          className="xpl-media no-drag"
+        />
+      ) : (
+        <div className="xpl-empty">
+          <Layers2 size={26} strokeWidth={1.3} />
+          <span className="line-clamp-2 px-3 text-center text-[11.5px]">{family.name}</span>
+        </div>
+      )}
+
+      <span aria-hidden className="xpl-scrim" />
+
+      {/* The deck reads as a deck even before the hover: a blue reason badge
+          and the variant count, both borrowed from the paper family tile. */}
+      <div className="xpl-static-top">
+        <span className="xpl-kind is-deck">
+          {t(family.reason === "version" ? "family.badge.version" : "family.badge.model")}
+        </span>
+        <span className="xpl-glass">
+          <Layers2 size={10.5} strokeWidth={2.2} />
+          {n}
+        </span>
+      </div>
+
+      <div
+        className={`xpl-pin-wrap ${
+          pinned
+            ? "is-on"
+            : "pointer-events-none -translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
+        }`}
+      >
+        <WallPin
+          pinned={pinned}
+          onToggle={() => onTogglePin(memberIds, !pinned)}
+          labelOn={t("family.unpin")}
+          labelOff={t("family.pin")}
+          reduced={reduced}
+        />
+      </div>
+
+      <div className={`${REVEAL_CLASS} xpl-bottom`}>
+        <p className="xpl-prompt is-strong" style={{ WebkitLineClamp: lines }}>
+          {family.name}
+        </p>
+
+        <div className="xpl-tags">
+          {family.members.slice(0, 2).map((lora) => (
+            <span key={lora.id} className="xpl-tag" title={lora.name}>
+              {lora.base_model || lora.name}
+            </span>
+          ))}
+        </div>
+
+        <div className="xpl-foot">
+          <span className="truncate">{formatDate(family.members[0].created_at)}</span>
+          <span className="flex shrink-0 items-center gap-1 text-white/85">
+            <Layers2 size={11} strokeWidth={2.1} />
+            {variantLabel}
+          </span>
+        </div>
+      </div>
+    </motion.article>
+  );
+}
+
+const ExploreFamilyCard = memo(ExploreFamilyCardBase);
+
+// ------------------------------------------------------------------ wall
+
+interface WallFrameProps {
+  containerRef: RefObject<HTMLDivElement>;
+  totalHeight: number;
+  children: React.ReactNode;
+}
+
+/** The single tall spacer the windowed tiles are positioned against. */
+function WallFrame({ containerRef, totalHeight, children }: WallFrameProps) {
+  return (
+    <div ref={containerRef} className="relative" style={{ height: totalHeight }}>
+      {children}
+    </div>
+  );
+}
+
+interface WallCellProps {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  children: React.ReactNode;
+}
+
+/** One absolutely placed cell. `top`/`left` are written once per layout, so
+ * the browser can keep the tile on its own composited layer while scrolling.
+ * It is a grid (like a shelf row) so the tile stretches to the cell on both
+ * axes — a block child would collapse to zero height. */
+function WallCell({ left, top, width, height, children }: WallCellProps) {
+  return (
+    <div
+      className="absolute grid"
+      style={{ left, top, width, height }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function JobsStrip({
+  jobs,
+  onJobRetry,
+  onJobDismiss,
+  lora,
+}: {
+  jobs: ImportJob[];
+  onJobRetry: (job: ImportJob) => void;
+  onJobDismiss: (id: string) => void;
+  lora?: boolean;
+}) {
+  return (
+    <div className="jobs-strip relative grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-4">
+      <AnimatePresence mode="popLayout">
+        {jobs.map((job) => (
+          <ImportJobTile
+            key={job.id}
+            job={job}
+            onRetry={onJobRetry}
+            onDismiss={onJobDismiss}
+            lora={lora}
+          />
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ grids
+
+interface ExploreCardGridProps {
+  cards: CardSummary[];
+  jobs: ImportJob[];
+  onJobRetry: (job: ImportJob) => void;
+  onJobDismiss: (id: string) => void;
+  onOpen: (id: string) => void;
+  selectMode: boolean;
+  selection: string[];
+  onToggleSelect: (id: string) => void;
+  onTogglePin: (id: string, pinned: boolean) => void;
+  groups: GroupInfo[];
+  scrollRef: RefObject<HTMLElement | null>;
+}
+
+export function ExploreCardGrid({
+  cards,
+  jobs,
+  onJobRetry,
+  onJobDismiss,
+  onOpen,
+  selectMode,
+  selection,
+  onToggleSelect,
+  onTogglePin,
+  groups,
+  scrollRef,
+}: ExploreCardGridProps) {
+  const entering = useEntranceWindow();
+  const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+  const entries = useMemo<WallEntry[]>(
+    () => cards.map((card) => ({ key: card.id, ratio: coverRatio(card.cover) })),
+    [cards],
+  );
+  const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
+    entries,
+    scrollRef,
+    gap: WALL_GAP,
+    revision: jobs.length,
+  });
+
+  return (
+    <div className="px-5 pt-5 pb-10">
+      <JobsStrip jobs={jobs} onJobRetry={onJobRetry} onJobDismiss={onJobDismiss} />
+
+      <WallFrame containerRef={containerRef} totalHeight={totalHeight}>
+        {ready &&
+          tiles.map((tile) => {
+            const card = cards[tile.index];
+            if (!card) return null;
+            const group = groupsById.get(card.group_id);
+            const enter = entering && tile.index < 14;
+            return (
+              <WallCell
+                key={card.id}
+                left={tile.left}
+                top={tile.top}
+                width={tile.width}
+                height={tile.height}
+              >
+                <TileShell pinned={card.pinned}>
+                  <ExploreCard
+                    card={card}
+                    height={tile.height}
+                    delay={enter ? tile.index * 26 : 0}
+                    enter={enter}
+                    selectMode={selectMode}
+                    selected={selection.includes(card.id)}
+                    onOpen={onOpen}
+                    onToggleSelect={onToggleSelect}
+                    onTogglePin={onTogglePin}
+                    selection={selection}
+                    tint={group?.color ?? ""}
+                    groupName={group?.name ?? ""}
+                  />
+                </TileShell>
+              </WallCell>
+            );
+          })}
+      </WallFrame>
+    </div>
+  );
+}
+
+type LoraEntry =
+  | { kind: "lora"; key: string; lora: LoraSummary }
+  | { kind: "family"; key: string; family: LoraFamily };
+
+interface ExploreLoraGridProps {
+  loras: LoraSummary[];
+  jobs: ImportJob[];
+  onJobRetry: (job: ImportJob) => void;
+  onJobDismiss: (id: string) => void;
+  onOpen: (id: string) => void;
+  selectMode: boolean;
+  selection: string[];
+  onToggleSelect: (id: string) => void;
+  onTogglePin: (id: string, pinned: boolean) => void;
+  families: LoraFamily[];
+  onOpenFamily: (id: string) => void;
+  onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  groups: GroupInfo[];
+  scrollRef: RefObject<HTMLElement | null>;
+}
+
+export function ExploreLoraGrid({
+  loras,
+  jobs,
+  onJobRetry,
+  onJobDismiss,
+  onOpen,
+  selectMode,
+  selection,
+  onToggleSelect,
+  onTogglePin,
+  families,
+  onOpenFamily,
+  onToggleFamilyPin,
+  groups,
+  scrollRef,
+}: ExploreLoraGridProps) {
+  const entering = useEntranceWindow();
+  const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+
+  // A family folds its members into one deck tile, exactly like the paper
+  // grid: the wall counts shelf entries, not loras.
+  const entries = useMemo(() => {
+    const familyByMember = new Map<string, LoraFamily>();
+    for (const family of families) {
+      for (const member of family.members) familyByMember.set(member.id, family);
+    }
+    const shown = new Set<string>();
+    const out: LoraEntry[] = [];
+    for (const lora of loras) {
+      const family = familyByMember.get(lora.id);
+      if (family) {
+        if (shown.has(family.id)) continue;
+        shown.add(family.id);
+        out.push({ kind: "family", key: `family-${family.id}`, family });
+      } else {
+        out.push({ kind: "lora", key: lora.id, lora });
+      }
+    }
+    return out;
+  }, [families, loras]);
+
+  const wallEntries = useMemo<WallEntry[]>(
+    () =>
+      entries.map((entry) => ({
+        key: entry.key,
+        ratio:
+          entry.kind === "family"
+            ? coverRatio(entry.family.members[0]?.cover)
+            : coverRatio(entry.lora.cover),
+      })),
+    [entries],
+  );
+
+  const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
+    entries: wallEntries,
+    scrollRef,
+    gap: WALL_GAP,
+    revision: jobs.length,
+  });
+
+  return (
+    <div className="px-5 pt-5 pb-10">
+      <JobsStrip jobs={jobs} onJobRetry={onJobRetry} onJobDismiss={onJobDismiss} lora />
+
+      <WallFrame containerRef={containerRef} totalHeight={totalHeight}>
+        {ready &&
+          tiles.map((tile) => {
+            const entry = entries[tile.index];
+            if (!entry) return null;
+            const enter = entering && tile.index < 14;
+            if (entry.kind === "family") {
+              const pinned = entry.family.members.every((member) => member.pinned);
+              return (
+                <WallCell
+                  key={entry.key}
+                  left={tile.left}
+                  top={tile.top}
+                  width={tile.width}
+                  height={tile.height}
+                >
+                  <TileShell pinned={pinned}>
+                    <ExploreFamilyCard
+                      family={entry.family}
+                      height={tile.height}
+                      delay={enter ? tile.index * 26 : 0}
+                      enter={enter}
+                      onOpen={onOpenFamily}
+                      onTogglePin={onToggleFamilyPin}
+                    />
+                  </TileShell>
+                </WallCell>
+              );
+            }
+            const group = groupsById.get(entry.lora.group_id);
+            return (
+              <WallCell
+                key={entry.key}
+                left={tile.left}
+                top={tile.top}
+                width={tile.width}
+                height={tile.height}
+              >
+                <TileShell pinned={entry.lora.pinned}>
+                  <ExploreLoraCard
+                    lora={entry.lora}
+                    height={tile.height}
+                    delay={enter ? tile.index * 26 : 0}
+                    enter={enter}
+                    selectMode={selectMode}
+                    selected={selection.includes(entry.lora.id)}
+                    onOpen={onOpen}
+                    onToggleSelect={onToggleSelect}
+                    onTogglePin={onTogglePin}
+                    tint={group?.color ?? ""}
+                    groupName={group?.name ?? ""}
+                  />
+                </TileShell>
+              </WallCell>
+            );
+          })}
+      </WallFrame>
+    </div>
+  );
+}
