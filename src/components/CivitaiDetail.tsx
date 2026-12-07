@@ -243,15 +243,16 @@ function ImageDetail({
 
   return (
     <>
-      {/* photography first: a blurred copy of the render lights the black
-          stage, the sharp image stays contained and untouched */}
-      <div className="relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden bg-[#050506] md:min-h-0">
+      {/* photography first: a blurred copy of the render lights the stage, the
+          sharp image stays contained and untouched. The stage is a parchment
+          mat in the light theme and the near-black lightbox at night. */}
+      <div className="browse-stage relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden md:min-h-0">
         <img
           src={stageSrc}
           alt=""
           aria-hidden
           draggable={false}
-          className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-3xl"
+          className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
         />
         {isVideo ? (
           <video
@@ -264,7 +265,7 @@ function ImageDetail({
             loop
             playsInline
             aria-label={prompt || `Civitai video ${image.id}`}
-            className="relative max-h-full max-w-full object-contain"
+            className="browse-stage-photo relative max-h-full max-w-full object-contain"
           />
         ) : (
           <motion.img
@@ -275,7 +276,7 @@ function ImageDetail({
             initial={reduce ? false : { opacity: 0, scale: 0.985 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.35, ease: EASE }}
-            className="relative max-h-full max-w-full object-contain"
+            className="browse-stage-photo relative max-h-full max-w-full object-contain"
           />
         )}
 
@@ -284,7 +285,7 @@ function ImageDetail({
           onClick={onPrev}
           disabled={!hasPrev}
           aria-label={t("browse.detail.prev")}
-          className="absolute top-1/2 left-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/35 text-white/85 backdrop-blur-md transition-[background-color,opacity,transform] duration-200 hover:bg-black/55 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+          className="browse-stage-pill absolute top-1/2 left-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
         >
           <ChevronLeft size={19} />
         </button>
@@ -293,24 +294,24 @@ function ImageDetail({
           onClick={onNext}
           disabled={!hasNext}
           aria-label={t("browse.detail.next")}
-          className="absolute top-1/2 right-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/35 text-white/85 backdrop-blur-md transition-[background-color,opacity,transform] duration-200 hover:bg-black/55 hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+          className="browse-stage-pill absolute top-1/2 right-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
         >
           <ChevronRight size={19} />
         </button>
 
         <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
-          <span className="rounded-full border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/75 backdrop-blur-md">
+          <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium">
             {image.width} × {image.height}
           </span>
           {image.nsfw && image.nsfw !== "None" && (
-            <span className="rounded-full border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-white/80 backdrop-blur-md">
+            <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide">
               {image.nsfw}
             </span>
           )}
         </div>
       </div>
 
-      <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-white/10 bg-card md:w-[38%] md:min-w-[348px] md:max-w-[430px] md:border-t-0 md:border-l">
+      <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-hairline bg-card md:w-[38%] md:min-w-[348px] md:max-w-[430px] md:border-t-0 md:border-l">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-[11px] font-bold text-action">
@@ -536,7 +537,7 @@ function ModelDetail({
 
   return (
     <>
-      <div className="relative flex min-h-[34vh] min-w-0 flex-1 flex-col overflow-hidden bg-[#050506] md:min-h-0">
+      <div className="browse-stage relative flex min-h-[34vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
         <div className="relative flex min-h-0 flex-1 items-center justify-center">
           {imageSrc ? (
             <>
@@ -545,7 +546,7 @@ function ModelDetail({
                 alt=""
                 aria-hidden
                 draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-20 blur-3xl"
+                className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
               />
               <motion.img
                 key={imageSrc}
@@ -555,7 +556,7 @@ function ModelDetail({
                 initial={reduce ? false : { opacity: 0, scale: 0.985 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.32, ease: EASE }}
-                className="relative max-h-full max-w-full object-contain"
+                className="browse-stage-photo relative max-h-full max-w-full object-contain"
               />
             </>
           ) : (
@@ -578,7 +579,7 @@ function ModelDetail({
                 className={`relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-[9px] border transition-[border-color,opacity] duration-200 ${
                   i === galleryIdx
                     ? "border-action opacity-100"
-                    : "border-white/10 opacity-60 hover:opacity-100"
+                    : "border-hairline opacity-60 hover:opacity-100"
                 }`}
               >
                 <img
@@ -593,7 +594,7 @@ function ModelDetail({
         )}
       </div>
 
-      <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-white/10 bg-card md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
+      <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-hairline bg-card md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
           <div className="min-w-0">
             <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -784,7 +785,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
             ? { duration: 0.16, ease: EASE }
             : { type: "spring", stiffness: 320, damping: 32, mass: 0.9 }
         }
-        className="relative flex h-[min(88vh,900px)] w-full max-w-[1180px] flex-col overflow-hidden rounded-[24px] border border-white/10 bg-[#101012] shadow-[0_40px_120px_-24px_rgb(0_0_0/0.9)] md:flex-row"
+        className="browse-detail-panel relative flex h-[min(88vh,900px)] w-full max-w-[1180px] flex-col overflow-hidden rounded-[24px] border md:flex-row"
       >
         {body}
       </motion.div>

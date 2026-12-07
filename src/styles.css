@@ -339,6 +339,9 @@ html.dark-gallery {
 .browse-skeleton {
   position: relative;
   overflow: hidden;
+  background: var(--color-parchment);
+}
+.dark .browse-skeleton {
   background: rgb(255 255 255 / 0.035);
 }
 .browse-skeleton::after {
@@ -349,10 +352,18 @@ html.dark-gallery {
   background: linear-gradient(
     90deg,
     transparent,
-    rgb(255 255 255 / 0.055),
+    rgb(255 255 255 / 0.62),
     transparent
   );
   animation: browse-shimmer 1.5s ease-in-out infinite;
+}
+.dark .browse-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.055),
+    transparent
+  );
 }
 
 /* A quiet scrim under the hover controls: the photo stays the subject, the
@@ -364,6 +375,91 @@ html.dark-gallery {
     rgb(0 0 0 / 0.32) 38%,
     rgb(0 0 0 / 0) 66%
   );
+}
+
+/* ---------------------------------------------------------- Explore lightbox
+
+   Explore used to be a dark room by definition. Now that it follows the app
+   theme, the photo panel has to be a mat rather than a black hole: parchment
+   by day, the near-black stage at night. Only the surfaces and the chrome
+   swap — the photo itself is never tinted, and the panel keeps its exact
+   geometry in both themes. */
+
+.browse-detail-panel {
+  background: var(--color-card);
+  border-color: var(--color-hairline);
+  box-shadow: 0 40px 120px -28px rgb(0 0 0 / 0.32);
+  transition:
+    background-color 0.42s var(--ease-apple),
+    border-color 0.42s var(--ease-apple);
+}
+.dark .browse-detail-panel {
+  background: #101012;
+  border-color: rgb(255 255 255 / 0.1);
+  box-shadow: 0 40px 120px -24px rgb(0 0 0 / 0.9);
+}
+
+.browse-stage {
+  background: var(--color-parchment);
+  transition: background-color 0.42s var(--ease-apple);
+}
+.dark .browse-stage {
+  background: #050506;
+}
+
+/* The blurred copy of the photo lights the stage. On a pale mat it has to be
+   barely there, or the parchment turns into a coloured wash. */
+.browse-stage-glow {
+  opacity: 0.09;
+  transition: opacity 0.42s var(--ease-apple);
+}
+.dark .browse-stage-glow {
+  opacity: 0.25;
+}
+
+/* A contained photo casts a soft shadow on the mat; on the night stage it
+   floats by contrast alone. */
+.browse-stage-photo {
+  box-shadow: 0 26px 60px -30px rgb(0 0 0 / 0.45);
+}
+.dark .browse-stage-photo {
+  box-shadow: none;
+}
+
+/* Floating chrome over the photo: a frosted white pill by day, the same pill
+   inverted at night. */
+.browse-stage-pill {
+  border: 1px solid var(--color-hairline);
+  background: color-mix(in oklab, var(--color-card) 88%, transparent);
+  color: var(--color-muted);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.browse-stage-pill:hover:not(:disabled) {
+  background: var(--color-card);
+  color: var(--color-ink);
+}
+.dark .browse-stage-pill {
+  border-color: rgb(255 255 255 / 0.15);
+  background: rgb(0 0 0 / 0.35);
+  color: rgb(255 255 255 / 0.85);
+}
+.dark .browse-stage-pill:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+
+.browse-stage-tag {
+  border: 1px solid var(--color-hairline);
+  background: color-mix(in oklab, var(--color-card) 82%, transparent);
+  color: var(--color-body);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.dark .browse-stage-tag {
+  border-color: rgb(255 255 255 / 0.1);
+  background: rgb(0 0 0 / 0.4);
+  color: rgb(255 255 255 / 0.75);
 }
 
 @media (prefers-reduced-motion: reduce) {
