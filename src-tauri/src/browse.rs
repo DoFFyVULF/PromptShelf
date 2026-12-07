@@ -707,9 +707,63 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     })
 }
 
+/// A model-version response carries both a version title and the parent
+/// model's title. Prefer the version title, as Civitai's own resource list does.
+fn version_name(v: &Value) -> String {
+    let name = text(v, "name");
+    if !name.is_empty() {
+        return name;
+    }
+    let model = v.get("model").unwrap_or(&Value::Null);
+    text(model, "name")
+}
+
+/// New Civitai metadata stores only `modelVersionId` for each resource, so the
+/// detail panel would otherwise show a bare `#123` instead of a model name.
+/// Resolve those ids through the public API; a failed lookup just keeps the id.
+fn resolve_resource_names(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    api_key: &str,
+    resources: &mut [BrowseResource],
+) {
+    let mut ids: Vec<i64> = Vec::new();
+    for r in resources.iter() {
+        if r.name.is_empty() {
+            if let Some(id) = r.model_version_id {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    // One image can carry a long tail of resources; keep a detail open quick.
+    for id in ids.into_iter().take(12) {
+        let Ok(v) = get_json(
+            agent,
+            domain,
+            &format!("/api/v1/model-versions/{id}"),
+            api_key,
+        ) else {
+            continue;
+        };
+        let name = version_name(&v);
+        if name.is_empty() {
+            continue;
+        }
+        for r in resources.iter_mut() {
+            if r.name.is_empty() && r.model_version_id == Some(id) {
+                r.name = name.clone();
+            }
+        }
+    }
+}
+
 fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImageDetail, String> {
     let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
-    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    let agent = agent(domain);
+    let key = api_key(dir);
+    let v = get_json(&agent, domain, &path, &key)?;
     let item = v
         .get("items")
         .and_then(|x| x.as_array())
@@ -735,12 +789,7 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
     // public API exposes for an image without an authenticated tRPC call.
     let mut tags: Vec<String> = Vec::new();
     if let Some(pid) = image.post_id {
-        if let Ok(post) = get_json(
-            &agent(domain),
-            domain,
-            &format!("/api/v1/posts/{pid}"),
-            &api_key(dir),
-        ) {
+        if let Ok(post) = get_json(&agent, domain, &format!("/api/v1/posts/{pid}"), &key) {
             if let Some(list) = post.get("tags").and_then(|x| x.as_array()) {
                 for t in list.iter().take(24) {
                     if let Some(name) = t.get("name").and_then(scalar) {
@@ -751,6 +800,9 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
         }
     }
 
+    let mut resources = resources_of(meta);
+    resolve_resource_names(&agent, domain, &key, &mut resources);
+
     Ok(BrowseImageDetail {
         page_url: format!("{}/images/{id}", host(domain)),
         post_url: image
@@ -759,7 +811,7 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
         image,
         prompt,
         negative_prompt,
-        resources: resources_of(meta),
+        resources,
         tags,
         params: params_of(meta),
     })
@@ -1137,6 +1189,14 @@ mod tests {
         assert_eq!(res[0].name, "Detail");
         assert_eq!(res[0].weight, Some(0.7));
         assert_eq!(res[1].kind, "checkpoint");
+    }
+
+    #[test]
+    fn version_name_prefers_title_and_falls_back_to_model() {
+        let v = json!({ "name": "V7 FP8", "model": { "name": "FinePorn v7" } });
+        assert_eq!(version_name(&v), "V7 FP8");
+        let v = json!({ "name": "", "model": { "name": "Parent model" } });
+        assert_eq!(version_name(&v), "Parent model");
     }
 
     #[test]
