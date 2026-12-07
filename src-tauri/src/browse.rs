@@ -721,22 +721,25 @@ fn version_name(v: &Value) -> String {
 /// New Civitai metadata stores only `modelVersionId` for each resource, so the
 /// detail panel would otherwise show a bare `#123` instead of a model name.
 /// Resolve those ids through the public API; a failed lookup just keeps the id.
-fn resolve_resource_names(
+/// When the post itself has no tags, also collect the tags of the models used.
+fn enrich_resources(
     agent: &ureq::Agent,
     domain: Option<&str>,
     api_key: &str,
     resources: &mut [BrowseResource],
-) {
+    with_tags: bool,
+) -> Vec<String> {
     let mut ids: Vec<i64> = Vec::new();
     for r in resources.iter() {
-        if r.name.is_empty() {
-            if let Some(id) = r.model_version_id {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
+        if let Some(id) = r.model_version_id {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
     }
+
+    let mut model_ids: Vec<i64> = Vec::new();
+    let mut tags: Vec<String> = Vec::new();
     // One image can carry a long tail of resources; keep a detail open quick.
     for id in ids.into_iter().take(12) {
         let Ok(v) = get_json(
@@ -748,15 +751,45 @@ fn resolve_resource_names(
             continue;
         };
         let name = version_name(&v);
-        if name.is_empty() {
-            continue;
+        if !name.is_empty() {
+            for r in resources.iter_mut() {
+                if r.name.is_empty() && r.model_version_id == Some(id) {
+                    r.name = name.clone();
+                }
+            }
         }
-        for r in resources.iter_mut() {
-            if r.name.is_empty() && r.model_version_id == Some(id) {
-                r.name = name.clone();
+        if with_tags {
+            if let Some(mid) = v.get("modelId").and_then(|n| n.as_i64()) {
+                if !model_ids.contains(&mid) {
+                    model_ids.push(mid);
+                }
             }
         }
     }
+
+    if with_tags {
+        for mid in model_ids.into_iter().take(8) {
+            let Ok(m) = get_json(agent, domain, &format!("/api/v1/models/{mid}"), api_key) else {
+                continue;
+            };
+            let Some(list) = m.get("tags").and_then(|x| x.as_array()) else {
+                continue;
+            };
+            for t in list.iter().take(12) {
+                let name = t
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| t.get("name").and_then(scalar));
+                if let Some(name) = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    if !tags.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+                        tags.push(name);
+                    }
+                }
+            }
+        }
+    }
+    tags.truncate(16);
+    tags
 }
 
 fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImageDetail, String> {
@@ -801,7 +834,8 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
     }
 
     let mut resources = resources_of(meta);
-    resolve_resource_names(&agent, domain, &key, &mut resources);
+    let model_tags = enrich_resources(&agent, domain, &key, &mut resources, tags.is_empty());
+    tags.extend(model_tags);
 
     Ok(BrowseImageDetail {
         page_url: format!("{}/images/{id}", host(domain)),
