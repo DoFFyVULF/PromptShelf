@@ -54,6 +54,9 @@ import {
 interface CivitaiBrowserProps {
   onExit: () => void;
   onOpenSettings: () => void;
+  /** Opens settings already scrolled to the Civitai API-key row — the
+   *  account dialog's "add key" CTA uses this. */
+  onOpenKeySettings: () => void;
   /** Saves a browsed image through the existing CivitAI import chain. */
   onAddImage: (id: number, domain: BrowseDomain) => Promise<BrowseImportOutcome>;
   /** Saves a browsed model through the existing lora import chain. */
@@ -650,6 +653,7 @@ function useWallColumns() {
 export function CivitaiBrowser({
   onExit,
   onOpenSettings,
+  onOpenKeySettings,
   onAddImage,
   onAddModel,
 }: CivitaiBrowserProps) {
@@ -1738,7 +1742,7 @@ export function CivitaiBrowser({
         domain={domain}
         onClose={() => setAccountOpen(false)}
         onRefresh={refreshAccount}
-        onOpenSettings={onOpenSettings}
+        onOpenSettings={onOpenKeySettings}
       />
     </div>
   );

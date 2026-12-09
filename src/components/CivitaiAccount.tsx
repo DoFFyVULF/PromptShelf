@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Gift,
   Heart,
+  KeyRound,
   Loader2,
   RefreshCw,
   UserRound,
@@ -264,6 +265,9 @@ export function CivitaiAccountDialog({
   const buzzScopeBlocked = Boolean(buzzError?.includes("CIVITAI_SCOPE"));
   const profileError = snapshot?.profile_error ?? null;
   const profileAuthBlocked = Boolean(profileError?.includes("CIVITAI_AUTH"));
+  // No key at all, or a key Civitai rejects — either way there is no account
+  // to show, so the dialog drops to a quiet "unavailable" state.
+  const keyBroken = !hasToken || profileAuthBlocked;
   const buzzToday = snapshot?.buzz_today;
   const autoProgress =
     auto.total > 0 ? Math.min(1, auto.done / auto.total) : 0;
@@ -324,17 +328,17 @@ export function CivitaiAccountDialog({
                 <Loader2 size={20} className="spin" />
                 <span className="text-[12px]">{t("account.loading")}</span>
               </div>
-            ) : !hasToken ? (
+            ) : keyBroken ? (
               <div className="px-6 pt-8 pb-6">
                 <div className="flex flex-col items-center text-center">
                   <span className="flex h-14 w-14 items-center justify-center rounded-full bg-action/10 text-action">
-                    <UserRound size={24} strokeWidth={1.9} />
+                    <KeyRound size={24} strokeWidth={1.9} />
                   </span>
                   <p className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-ink">
-                    {t("account.noToken.title")}
+                    {t("account.locked.title")}
                   </p>
                   <p className="mt-1.5 max-w-[280px] text-[12.5px] leading-relaxed text-muted">
-                    {t("account.noToken.body")}
+                    {hasToken ? t("account.auth.body") : t("account.locked.body")}
                   </p>
                 </div>
                 <button
@@ -346,7 +350,7 @@ export function CivitaiAccountDialog({
                   className="mt-5 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-action text-[13px] font-medium text-white transition-[background-color,transform] duration-200 hover:bg-action/90 active:scale-[0.98]"
                 >
                   <ExternalLink size={14} />
-                  {t("account.noToken.cta")}
+                  {hasToken ? t("account.manage") : t("account.noToken.cta")}
                 </button>
                 <p className="mt-2.5 text-center text-[10.5px] text-faint">
                   {t("settings.civitaiKey.hint")}

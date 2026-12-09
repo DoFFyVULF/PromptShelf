@@ -37,8 +37,8 @@ interface SettingsDialogProps {
   onUpdateOpen: () => void;
   onUpdateDismissed: () => void;
   onUpdateFound: (a: UpdateAvailability) => void;
-  /** Section to reveal on open (the card's translation setup bubble). */
-  focusSection?: "translation" | null;
+  /** Section to reveal on open (translation setup bubble, Civitai API key). */
+  focusSection?: "translation" | "civitai" | null;
 }
 
 /** A soft checkbox: the box fills with ink and the checkmark draws itself,
@@ -97,6 +97,8 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   const [version, setVersion] = useState("");
   const translationRef = useRef<HTMLElement>(null);
   const [translationFlash, setTranslationFlash] = useState(false);
+  const civitaiRef = useRef<HTMLElement>(null);
+  const [civitaiFlash, setCivitaiFlash] = useState(false);
   const [darkHover, setDarkHover] = useState(false);
   const darkHoverRef = useRef<HTMLDivElement>(null);
   const darkCloseTimer = useRef<number | null>(null);
@@ -134,19 +136,26 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
     setDraft((d) => ({ ...d, theme, dark_variant: darkVariant, card_style: cardStyle }));
   }, [theme, darkVariant, cardStyle]);
 
-  // The card's "translation isn't set up" bubble opens the dialog here:
-  // scroll the row into view once the panel has its final height, then let a
-  // single soft ring fade out — a pointer, not a permanent highlight.
+  // Deep links into one section (the card's translation setup bubble, the
+  // Civitai account dialog's "add key" CTA): scroll the row into view once
+  // the panel has its final height, then let a single soft ring fade out —
+  // a pointer, not a permanent highlight.
   useEffect(() => {
-    if (!open || focusSection !== "translation") {
+    const targets = {
+      translation: { ref: translationRef, flash: setTranslationFlash },
+      civitai: { ref: civitaiRef, flash: setCivitaiFlash },
+    } as const;
+    if (!open || focusSection == null) {
       setTranslationFlash(false);
+      setCivitaiFlash(false);
       return;
     }
+    const { ref, flash } = targets[focusSection];
     const scroll = window.setTimeout(() => {
-      translationRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-      setTranslationFlash(true);
+      ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      flash(true);
     }, 70);
-    const clear = window.setTimeout(() => setTranslationFlash(false), 1900);
+    const clear = window.setTimeout(() => flash(false), 1900);
     return () => {
       window.clearTimeout(scroll);
       window.clearTimeout(clear);
@@ -685,7 +694,12 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           </div>
         </section>
 
-        <section>
+        <section
+          ref={civitaiRef}
+          className={`-mx-2 rounded-xl px-2 py-2 ring-1 transition-all duration-500 ${
+            civitaiFlash ? "bg-action/[0.05] ring-action/25" : "bg-transparent ring-transparent"
+          }`}
+        >
           <h3 className="t-section">{t("settings.civitai")}</h3>
           <div className="mt-3 space-y-2">
             <label className="block text-[13.5px] font-medium text-ink" htmlFor="settings-civitai-key">
