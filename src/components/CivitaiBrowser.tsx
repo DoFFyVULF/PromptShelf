@@ -734,6 +734,7 @@ export function CivitaiBrowser({
         profile_error: String(e),
         buzz_error: null,
         daily_claimed_today: false,
+        buzz_today: { blue: 0, green: 0, yellow: 0 },
       });
     } finally {
       setAccountLoading(false);

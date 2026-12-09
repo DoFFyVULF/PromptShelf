@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertCircle,
@@ -6,17 +6,22 @@ import {
   CheckCircle2,
   ExternalLink,
   Gift,
+  Heart,
   Loader2,
   RefreshCw,
   UserRound,
   X,
 } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
 import {
+  AUTO_REACT_EVENT,
+  EMPTY_AUTO_REACT,
   accountApi,
   accountErrorKind,
   type AccountSnapshot,
+  type AutoReactStatus,
   type BuzzBalance,
   type BuzzReaction,
 } from "../lib/civitaiAccount";
@@ -136,12 +141,70 @@ export function CivitaiAccountDialog({
   const [claiming, setClaiming] = useState(false);
   const [claimed, setClaimed] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [auto, setAuto] = useState<AutoReactStatus>(EMPTY_AUTO_REACT);
+  const [autoStarting, setAutoStarting] = useState(false);
+  const autoWasRunning = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setClaimed(snapshot?.daily_claimed_today ?? false);
     setClaimError(null);
   }, [open, snapshot?.daily_claimed_today]);
+
+  // Progress comes from the backend thread, so the dialog stays in sync even
+  // when it is reopened mid-run or the app was restarted.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    void accountApi
+      .autoReactStatus()
+      .then((status) => {
+        if (alive) setAuto(status);
+      })
+      .catch(() => {});
+    const unlisten = listen<AutoReactStatus>(AUTO_REACT_EVENT, (event) => {
+      setAuto(event.payload);
+    });
+    return () => {
+      alive = false;
+      void unlisten.then((stop) => stop());
+    };
+  }, [open]);
+
+  // Once a run finishes, pull a fresh snapshot so Buzz, today's earnings and
+  // the disabled state all reflect what just happened.
+  useEffect(() => {
+    if (auto.running) {
+      autoWasRunning.current = true;
+      return;
+    }
+    if (!autoWasRunning.current) return;
+    autoWasRunning.current = false;
+    if (auto.reacted > 0) void onRefresh();
+  }, [auto.running, auto.reacted, onRefresh]);
+
+  const startAuto = useCallback(async () => {
+    if (autoStarting || auto.running || auto.used_today) return;
+    setAutoStarting(true);
+    try {
+      setAuto(await accountApi.autoReact(domain));
+    } catch (e) {
+      const kind = accountErrorKind(e);
+      const text =
+        kind === "autoUsed"
+          ? t("account.auto.used")
+          : kind === "noToken"
+            ? t("account.reaction.noToken")
+            : kind === "scope"
+              ? t("account.reaction.scope")
+              : kind === "rate"
+                ? t("account.reaction.rate")
+                : t("account.auto.error");
+      toast(text, "error");
+    } finally {
+      setAutoStarting(false);
+    }
+  }, [autoStarting, auto.running, auto.used_today, domain, t, toast]);
 
   useEffect(() => {
     if (!open) return;
@@ -197,6 +260,20 @@ export function CivitaiAccountDialog({
   const buzzScopeBlocked = Boolean(buzzError?.includes("CIVITAI_SCOPE"));
   const profileError = snapshot?.profile_error ?? null;
   const profileAuthBlocked = Boolean(profileError?.includes("CIVITAI_AUTH"));
+  const buzzToday = snapshot?.buzz_today;
+  const autoProgress =
+    auto.total > 0 ? Math.min(1, auto.done / auto.total) : 0;
+  const autoErrorKind = auto.error ? accountErrorKind(auto.error) : null;
+  const autoErrorText =
+    autoErrorKind === null
+      ? null
+      : autoErrorKind === "noToken"
+        ? t("account.reaction.noToken")
+        : autoErrorKind === "scope"
+          ? t("account.reaction.scope")
+          : autoErrorKind === "rate"
+            ? t("account.reaction.rate")
+            : t("account.auto.error");
 
   return (
     <AnimatePresence>
@@ -322,24 +399,38 @@ export function CivitaiAccountDialog({
                     </div>
                   ) : (
                     <div className="mt-3 grid grid-cols-3 gap-2">
-                      {POOLS.map((pool) => (
-                        <div
-                          key={pool.key}
-                          className="rounded-[14px] border border-line-soft bg-parchment/55 px-2.5 py-2.5"
-                        >
-                          <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.04em] text-faint uppercase">
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: pool.dot }}
-                              aria-hidden
-                            />
-                            {t(`account.buzz.${pool.label}`)}
-                          </span>
-                          <span className="mt-1.5 block truncate text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-ink">
-                            {numberText(balance?.[pool.key] ?? 0, lang)}
-                          </span>
-                        </div>
-                      ))}
+                      {POOLS.map((pool) => {
+                        const today = buzzToday?.[pool.key] ?? 0;
+                        return (
+                          <div
+                            key={pool.key}
+                            title={t("account.buzz.todayTitle", {
+                              pool: t(`account.buzz.${pool.label}`),
+                              n: numberText(today, lang),
+                            })}
+                            className="group rounded-[14px] border border-line-soft bg-parchment/55 px-2.5 py-2.5 transition-colors hover:border-line-hover"
+                          >
+                            <span className="flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.04em] text-faint uppercase">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: pool.dot }}
+                                aria-hidden
+                              />
+                              {t(`account.buzz.${pool.label}`)}
+                            </span>
+                            <span className="mt-1.5 flex items-baseline gap-1">
+                              <span className="truncate text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-ink">
+                                {numberText(balance?.[pool.key] ?? 0, lang)}
+                              </span>
+                              {today > 0 && (
+                                <span className="text-[10.5px] font-medium tabular-nums text-leaf-icon opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                                  (+{numberText(today, lang)})
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -384,6 +475,76 @@ export function CivitaiAccountDialog({
                   {claimError && (
                     <p className="mt-2 text-center text-[11px] leading-relaxed text-destructive">
                       {claimError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="border-t border-line-soft px-6 py-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+                      <Heart size={13} className="text-action" />
+                      {t("account.auto.title")}
+                    </h3>
+                    <span className="text-[10px] font-medium tracking-[0.04em] text-faint uppercase">
+                      {t("account.auto.limit")}
+                    </span>
+                  </div>
+
+                  {auto.total > 0 && (
+                    <div className="mt-3">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-line-soft">
+                        <motion.div
+                          className="h-full rounded-full bg-action"
+                          initial={false}
+                          animate={{ width: `${Math.round(autoProgress * 100)}%` }}
+                          transition={{ duration: reduce ? 0 : 0.35, ease: EASE }}
+                        />
+                      </div>
+                      <p className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted">
+                        <span>
+                          {t("account.auto.progress", {
+                            done: auto.done,
+                            total: auto.total,
+                          })}
+                        </span>
+                        {auto.failed > 0 && (
+                          <span className="text-faint">
+                            {t("account.auto.failed", { n: auto.failed })}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void startAuto()}
+                    disabled={
+                      autoStarting || auto.running || auto.used_today || buzzScopeBlocked
+                    }
+                    className="mt-3 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-hairline bg-card text-[13px] font-medium text-ink transition-[background-color,transform,border-color] duration-200 hover:border-line-hover hover:bg-parchment/70 active:scale-[0.98] disabled:cursor-default disabled:opacity-55"
+                  >
+                    {autoStarting || auto.running ? (
+                      <Loader2 size={15} className="spin" />
+                    ) : auto.used_today ? (
+                      <CheckCircle2 size={15} strokeWidth={2.6} />
+                    ) : (
+                      <Heart size={15} />
+                    )}
+                    {auto.running || autoStarting
+                      ? t("account.auto.working")
+                      : auto.used_today
+                        ? t("account.auto.usedLabel")
+                        : t("account.auto.start")}
+                  </button>
+                  <p className="mt-2 text-center text-[10.5px] leading-relaxed text-faint">
+                    {auto.used_today && !auto.running
+                      ? t("account.auto.again")
+                      : t("account.auto.hint")}
+                  </p>
+                  {autoErrorText && (
+                    <p className="mt-2 text-center text-[11px] leading-relaxed text-destructive">
+                      {autoErrorText}
                     </p>
                   )}
                 </div>

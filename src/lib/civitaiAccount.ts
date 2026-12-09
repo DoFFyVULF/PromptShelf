@@ -26,7 +26,33 @@ export interface AccountSnapshot {
   buzz_error: string | null;
   /** True when the daily boost was already collected today (UTC). */
   daily_claimed_today: boolean;
+  /** Buzz added today (UTC) per pool. */
+  buzz_today: BuzzBalance;
 }
+
+/** Live state of the daily auto-reaction run. */
+export interface AutoReactStatus {
+  running: boolean;
+  done: number;
+  total: number;
+  reacted: number;
+  failed: number;
+  error: string | null;
+  used_today: boolean;
+}
+
+export const EMPTY_AUTO_REACT: AutoReactStatus = {
+  running: false,
+  done: 0,
+  total: 0,
+  reacted: 0,
+  failed: 0,
+  error: null,
+  used_today: false,
+};
+
+/** Backend event carrying the progress of the auto-reaction run. */
+export const AUTO_REACT_EVENT = "civitai-auto-react";
 
 export interface ReactionResult {
   active: boolean | null;
@@ -44,6 +70,10 @@ export const accountApi = {
     invoke<AccountSnapshot>("civitai_account", { domain }),
   claimDailyBoost: (domain: BrowseDomain) =>
     invoke<ClaimResult>("civitai_claim_daily_boost", { domain }),
+  autoReact: (domain: BrowseDomain) =>
+    invoke<AutoReactStatus>("civitai_auto_react", { domain }),
+  autoReactStatus: () =>
+    invoke<AutoReactStatus>("civitai_auto_react_status"),
   toggleReaction: (
     domain: BrowseDomain,
     entityId: number,
@@ -64,6 +94,8 @@ export type AccountErrorKind =
   | "scope"
   | "rate"
   | "already"
+  | "autoUsed"
+  | "autoBusy"
   | "generic";
 
 /** The Rust commands prefix errors with a stable code, so the UI can pick the
@@ -75,5 +107,7 @@ export function accountErrorKind(error: unknown): AccountErrorKind {
   if (s.includes("CIVITAI_SCOPE")) return "scope";
   if (s.includes("CIVITAI_RATE_LIMIT")) return "rate";
   if (s.includes("CIVITAI_ALREADY_CLAIMED")) return "already";
+  if (s.includes("CIVITAI_AUTO_USED")) return "autoUsed";
+  if (s.includes("CIVITAI_AUTO_BUSY")) return "autoBusy";
   return "generic";
 }
