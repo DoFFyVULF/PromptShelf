@@ -38,6 +38,12 @@ const AUTO_DELAY: Duration = Duration::from_secs(2);
 /// balance used to compute the next delta.
 const BUZZ_TODAY_KEY: &str = "civitai_buzz_today";
 const BUZZ_LAST_KEY: &str = "civitai_buzz_last";
+/// Settings row holding the library-relative path of the picture the user
+/// picked locally. Civitai's CDN refuses some requests, so a local avatar is
+/// the dependable fallback — and it wins over the remote one when present.
+const AVATAR_KEY: &str = "civitai_avatar_local";
+/// Folder inside the library dir that holds local avatars.
+const AVATAR_DIR: &str = "avatars";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const AVATAR_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
 
@@ -94,6 +100,9 @@ pub struct AccountSnapshot {
     /// Buzz added today (UTC) per pool, inferred from positive balance deltas
     /// observed while the app is running.
     pub buzz_today: BuzzBalance,
+    /// Library-relative path of a locally uploaded avatar; empty when the user
+    /// still uses the Civitai picture. The UI prefers this one when set.
+    pub local_avatar: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -623,6 +632,33 @@ fn fetch_profile(dir: &Path, domain: Option<&str>) -> Result<CivitaiProfile, Str
     Ok(profile)
 }
 
+// ---------------------------------------------------------------- local avatar
+
+fn stored_avatar(dir: &Path) -> Option<String> {
+    crate::store::open(dir)
+        .and_then(|c| crate::store::read_setting(&c, AVATAR_KEY))
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// A stored path only counts while the file is still on disk — a library moved
+/// or tidied by hand must not leave the UI pointing at a missing picture.
+fn local_avatar(dir: &Path) -> String {
+    stored_avatar(dir)
+        .filter(|rel| dir.join(rel).is_file())
+        .unwrap_or_default()
+}
+
+fn drop_avatar_file(dir: &Path, rel: &str) {
+    let path = dir.join(rel);
+    // Only ever delete inside the avatars folder, never a path from elsewhere.
+    if path.starts_with(dir.join(AVATAR_DIR)) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 // ---------------------------------------------------------------- buzz
 
 fn parse_balance(value: &Value) -> Option<BuzzBalance> {
@@ -674,6 +710,7 @@ pub async fn civitai_account(
                 buzz_error: None,
                 daily_claimed_today: false,
                 buzz_today: BuzzBalance::default(),
+                local_avatar: local_avatar(&dir),
             });
         }
         let (profile, profile_error) = match fetch_profile(&dir, d) {
@@ -702,12 +739,56 @@ pub async fn civitai_account(
             buzz_error,
             daily_claimed_today: daily_claimed_today(&dir),
             buzz_today: read_buzz_today(&dir),
+            local_avatar: local_avatar(&dir),
         })
     });
     match handle.await {
         Ok(res) => res,
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
     }
+}
+
+/// Copies a picture the user picked into `<library>/avatars`, squares it off
+/// and remembers it. Returns the new library-relative path so the UI can swap
+/// the image without refetching the whole account.
+#[tauri::command]
+pub fn civitai_set_local_avatar(
+    state: tauri::State<'_, crate::AppState>,
+    path: String,
+) -> Result<String, String> {
+    let dir = state.dir.clone();
+    let src = Path::new(&path);
+    if !src.is_file() {
+        return Err("AVATAR_FILE: the picture could not be read".to_string());
+    }
+    let folder = dir.join(AVATAR_DIR);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("AVATAR_IO: {e}"))?;
+    // A fresh name each time: the webview caches by URL, and the old file is
+    // removed below, so the folder still holds exactly one avatar.
+    let rel = format!("{AVATAR_DIR}/{}.webp", uuid::Uuid::new_v4());
+    crate::images::write_avatar(src, &dir.join(&rel))?;
+    let previous = stored_avatar(&dir);
+    let conn = crate::store::open(&dir)?;
+    crate::store::put_setting(&conn, AVATAR_KEY, &rel)?;
+    if let Some(old) = previous {
+        if old != rel {
+            drop_avatar_file(&dir, &old);
+        }
+    }
+    Ok(rel)
+}
+
+/// Forgets the local picture and deletes it, so the Civitai avatar shows again.
+#[tauri::command]
+pub fn civitai_clear_local_avatar(state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
+    let dir = state.dir.clone();
+    if let Some(old) = stored_avatar(&dir) {
+        drop_avatar_file(&dir, &old);
+    }
+    if let Ok(conn) = crate::store::open(&dir) {
+        let _ = crate::store::put_setting(&conn, AVATAR_KEY, "");
+    }
+    Ok(())
 }
 
 #[tauri::command]

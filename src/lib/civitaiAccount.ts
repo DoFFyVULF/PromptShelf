@@ -28,6 +28,8 @@ export interface AccountSnapshot {
   daily_claimed_today: boolean;
   /** Buzz added today (UTC) per pool. */
   buzz_today: BuzzBalance;
+  /** Library-relative path of a locally uploaded avatar ("" when unset). */
+  local_avatar: string;
 }
 
 /** Live state of the daily auto-reaction run. */
@@ -68,6 +70,10 @@ export interface ClaimResult {
 export const accountApi = {
   snapshot: (domain: BrowseDomain) =>
     invoke<AccountSnapshot>("civitai_account", { domain }),
+  /** Copies a picked picture into the library and returns its new path. */
+  setLocalAvatar: (path: string) =>
+    invoke<string>("civitai_set_local_avatar", { path }),
+  clearLocalAvatar: () => invoke<void>("civitai_clear_local_avatar"),
   claimDailyBoost: (domain: BrowseDomain) =>
     invoke<ClaimResult>("civitai_claim_daily_boost", { domain }),
   autoReact: (domain: BrowseDomain) =>

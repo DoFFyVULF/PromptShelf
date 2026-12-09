@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Gift,
   Heart,
+  ImagePlus,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -14,8 +15,9 @@ import {
   X,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
-import { api } from "../lib/api";
+import { api, assetUrl } from "../lib/api";
 import {
   AUTO_REACT_EVENT,
   EMPTY_AUTO_REACT,
@@ -30,6 +32,9 @@ import type { BrowseDomain } from "../lib/civitaiBrowse";
 import { useToast } from "./Toasts";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
+
+/** Same set the shelf accepts — a picture is a picture. */
+const AVATAR_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
 function initials(name: string): string {
   const clean = name.replace(/[^\p{L}\p{N}]/gu, "");
@@ -65,7 +70,10 @@ export function CivitaiAccountButton({
   const [failed, setFailed] = useState(false);
   const profile = snapshot?.profile;
   const title = snapshot?.has_token ? t("account.open") : t("account.connect");
-  const avatar = profile?.avatar_url ?? "";
+  // A picture picked locally beats the CDN one: Civitai sometimes refuses the
+  // request, and then the header would otherwise sit on a generic glyph.
+  const local = snapshot?.local_avatar ?? "";
+  const avatar = local ? assetUrl(local) : profile?.avatar_url ?? "";
   const name = profile?.username?.trim() ?? "";
   const dotClass =
     snapshot?.profile_error != null ? "bg-gold" : "bg-leaf-icon";
@@ -127,6 +135,7 @@ export function CivitaiAccountDialog({
   onClose,
   onRefresh,
   onOpenSettings,
+  onLocalAvatar,
 }: {
   open: boolean;
   snapshot: AccountSnapshot | null;
@@ -135,6 +144,8 @@ export function CivitaiAccountDialog({
   onClose: () => void;
   onRefresh: () => Promise<void>;
   onOpenSettings: () => void;
+  /** Lifts the new avatar path up so the header swaps without a refetch. */
+  onLocalAvatar: (path: string) => void;
 }) {
   const { t, lang } = useI18n();
   const { toast } = useToast();
@@ -145,6 +156,17 @@ export function CivitaiAccountDialog({
   const [auto, setAuto] = useState<AutoReactStatus>(EMPTY_AUTO_REACT);
   const [autoStarting, setAutoStarting] = useState(false);
   const autoWasRunning = useRef(false);
+
+  // The locally picked picture, if any, plus the upload's own state.
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const localAvatar = snapshot?.local_avatar ?? "";
+
+  // A different picture means the earlier load failure no longer applies.
+  useEffect(
+    () => setAvatarFailed(false),
+    [localAvatar, snapshot?.profile?.avatar_url],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -258,7 +280,49 @@ export function CivitaiAccountDialog({
     }
   }, [claiming, claimed, domain, onRefresh, t, toast]);
 
+  // Civitai's CDN does not always hand out the avatar, so the picture can be
+  // picked from disk instead: the backend squares it, stores it in the library
+  // and remembers the path.
+  const pickAvatar = useCallback(async () => {
+    if (avatarBusy) return;
+    let picked: string | string[] | null = null;
+    try {
+      picked = await openFileDialog({
+        multiple: false,
+        title: t("account.avatar.choose"),
+        filters: [{ name: "Images", extensions: AVATAR_EXTS }],
+      });
+    } catch {
+      return;
+    }
+    if (!picked || Array.isArray(picked)) return;
+    setAvatarBusy(true);
+    try {
+      onLocalAvatar(await accountApi.setLocalAvatar(picked));
+      toast(t("account.avatar.saved"));
+    } catch {
+      toast(t("account.avatar.error"), "error");
+    } finally {
+      setAvatarBusy(false);
+    }
+  }, [avatarBusy, onLocalAvatar, t, toast]);
+
+  const resetAvatar = useCallback(async () => {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      await accountApi.clearLocalAvatar();
+      onLocalAvatar("");
+      toast(t("account.avatar.removed"), "info");
+    } catch {
+      toast(t("account.avatar.error"), "error");
+    } finally {
+      setAvatarBusy(false);
+    }
+  }, [avatarBusy, onLocalAvatar, t, toast]);
+
   const profile = snapshot?.profile;
+  const avatarSrc = localAvatar ? assetUrl(localAvatar) : profile?.avatar_url ?? "";
   const balance = snapshot?.buzz;
   const hasToken = snapshot?.has_token ?? false;
   const buzzError = snapshot?.buzz_error ?? null;
@@ -360,26 +424,88 @@ export function CivitaiAccountDialog({
               <>
                 <div className="px-6 pt-7 pb-5">
                   <div className="flex flex-col items-center text-center">
-                    <span className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border border-hairline bg-parchment text-[16px] font-semibold text-action">
-                      {profile?.avatar_url ? (
-                        <img
-                          src={profile.avatar_url}
-                          alt={t("account.avatar", {
-                            name: profile.username || "Civitai",
-                          })}
-                          draggable={false}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        initials(profile?.username ?? "Civitai")
-                      )}
-                    </span>
+                    <div className="relative">
+                      <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border border-hairline bg-parchment text-[17px] font-semibold text-action">
+                        {avatarSrc && !avatarFailed ? (
+                          <img
+                            src={avatarSrc}
+                            alt={t("account.avatar", {
+                              name: profile?.username || "Civitai",
+                            })}
+                            draggable={false}
+                            onError={() => setAvatarFailed(true)}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          initials(profile?.username ?? "Civitai")
+                        )}
+                      </span>
+                      {/* The badge is the only affordance until a picture is
+                          chosen — after that the row below carries both
+                          actions, so the photo stays unobstructed. */}
+                      <AnimatePresence initial={false}>
+                        {!localAvatar && (
+                          <motion.button
+                            key="avatar-badge"
+                            type="button"
+                            onClick={() => void pickAvatar()}
+                            disabled={avatarBusy}
+                            aria-label={t("account.avatar.change")}
+                            title={t("account.avatar.change")}
+                            initial={reduce ? false : { opacity: 0, scale: 0.6 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+                            transition={
+                              reduce
+                                ? { duration: 0.12 }
+                                : { type: "spring", stiffness: 520, damping: 34 }
+                            }
+                            className="press absolute -right-0.5 -bottom-0.5 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card text-action ring-2 ring-card transition-colors hover:border-line-hover hover:bg-parchment disabled:cursor-default"
+                          >
+                            {avatarBusy ? (
+                              <Loader2 size={12} className="spin" />
+                            ) : (
+                              <ImagePlus size={12} strokeWidth={2.2} />
+                            )}
+                          </motion.button>
+                        )}
+                      </AnimatePresence>
+                    </div>
                     <p className="mt-3 max-w-full truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
                       {profile?.username ?? t("account.connected")}
                     </p>
                     <p className="mt-0.5 text-[11.5px] text-faint">
                       {t("account.connected")}
                     </p>
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void pickAvatar()}
+                        disabled={avatarBusy}
+                        className="cursor-pointer text-[11.5px] font-medium text-action transition-opacity hover:opacity-75 disabled:cursor-default disabled:opacity-50"
+                      >
+                        {localAvatar
+                          ? t("account.avatar.replace")
+                          : t("account.avatar.add")}
+                      </button>
+                      <AnimatePresence initial={false}>
+                        {localAvatar && (
+                          <motion.button
+                            key="avatar-reset"
+                            type="button"
+                            onClick={() => void resetAvatar()}
+                            disabled={avatarBusy}
+                            initial={reduce ? false : { opacity: 0, x: -5 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={reduce ? { opacity: 0 } : { opacity: 0, x: -5 }}
+                            transition={{ duration: reduce ? 0 : 0.18, ease: EASE }}
+                            className="cursor-pointer text-[11.5px] text-faint transition-colors hover:text-ink disabled:cursor-default disabled:opacity-50"
+                          >
+                            {t("account.avatar.reset")}
+                          </motion.button>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   </div>
                 </div>
 

@@ -102,6 +102,8 @@ pub fn run() {
             browse::civitai_browse_tags,
             browse::civitai_browse_image_tags,
             account::civitai_account,
+            account::civitai_set_local_avatar,
+            account::civitai_clear_local_avatar,
             account::civitai_claim_daily_boost,
             account::civitai_toggle_reaction,
             account::civitai_auto_react,

@@ -172,6 +172,22 @@ pub fn process_into(src: &Path, data_dir: &Path, s: &ImportSettings) -> Result<P
     })
 }
 
+/// Center-crops a picked picture into a square and stores it as a small webp.
+/// The avatar never renders larger than ~96 px, so keeping the original would
+/// only add weight to the library folder.
+pub(crate) fn write_avatar(src: &Path, dest: &Path) -> Result<(), String> {
+    let img = decode_with_orientation(src)?;
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    if side == 0 {
+        return Err("decode: empty image".to_string());
+    }
+    let square = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let small = square.resize(512, 512, image::imageops::FilterType::Lanczos3);
+    let bytes = encode_webp(&small, 90)?;
+    std::fs::write(dest, bytes).map_err(es)
+}
+
 fn path_ext(p: &Path) -> String {
     p.extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))

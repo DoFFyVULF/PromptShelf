@@ -739,11 +739,18 @@ export function CivitaiBrowser({
         buzz_error: null,
         daily_claimed_today: false,
         buzz_today: { blue: 0, green: 0, yellow: 0 },
+        local_avatar: "",
       });
     } finally {
       setAccountLoading(false);
     }
   }, [domain]);
+
+  /** The avatar dialog hands back a fresh path, so the header updates at once
+   *  instead of waiting for another network round-trip. */
+  const setLocalAvatar = useCallback((path: string) => {
+    setAccount((prev) => (prev ? { ...prev, local_avatar: path } : prev));
+  }, []);
 
   useEffect(() => {
     void refreshAccount();
@@ -1743,6 +1750,7 @@ export function CivitaiBrowser({
         onClose={() => setAccountOpen(false)}
         onRefresh={refreshAccount}
         onOpenSettings={onOpenKeySettings}
+        onLocalAvatar={setLocalAvatar}
       />
     </div>
   );
