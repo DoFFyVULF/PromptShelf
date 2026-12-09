@@ -16,6 +16,7 @@ import {
   MessageCircle,
   Plus,
   ThumbsUp,
+  Workflow,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -31,6 +32,7 @@ import {
   type BrowseImageDetail,
   type BrowseModel,
   type BrowseModelDetail,
+  type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { useToast } from "./Toasts";
 
@@ -183,17 +185,23 @@ function Lines({ n = 3 }: { n?: number }) {
   );
 }
 
+/** The webview's clipboard can be locked down; the Rust side is the fallback
+ *  the rest of the app already trusts. */
+async function copyToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    await api.copyText(text).catch(() => undefined);
+  }
+}
+
 function CopyButton({ text }: { text: string }) {
   const { t } = useI18n();
   const { toast } = useToast();
   const [done, setDone] = useState(false);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      await api.copyText(text).catch(() => undefined);
-    }
+    await copyToClipboard(text);
     setDone(true);
     toast(t("browse.detail.copied"));
     window.setTimeout(() => setDone(false), 1600);
@@ -213,6 +221,89 @@ function CopyButton({ text }: { text: string }) {
         <Copy size={13} />
       )}
     </button>
+  );
+}
+
+/** The workflow block PromptShelf cards already have, minus the download: the
+ *  graph lives on CivitAI, so Explore copies the JSON instead of archiving it.
+ *  The summary (engine, node count, node classes) is the same shape an imported
+ *  card shows, so a graph reads the same in both rooms. */
+function WorkflowBlock({ workflow }: { workflow: BrowseWorkflow }) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const [done, setDone] = useState(false);
+
+  const copy = async () => {
+    await copyToClipboard(workflow.json);
+    setDone(true);
+    toast(t("browse.detail.workflowCopied"));
+    window.setTimeout(() => setDone(false), 1600);
+  };
+
+  return (
+    <Section title={t("browse.detail.workflow")}>
+      <div className="overflow-hidden rounded-xl border border-hairline bg-parchment">
+        <div className="flex items-center gap-3 px-3.5 pt-3.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-card text-action">
+            <Workflow size={16} strokeWidth={1.7} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-1.5 text-[12.5px]">
+              <span className="font-medium text-ink">{workflow.engine}</span>
+              <span className="text-faint">·</span>
+              <span className="text-muted">
+                {t("detail.workflow.nodes", { n: workflow.node_count })}
+              </span>
+              {workflow.group_count > 0 && (
+                <>
+                  <span className="text-faint">·</span>
+                  <span className="text-muted">
+                    {t("detail.workflow.groups", { n: workflow.group_count })}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px] text-faint">
+              {t("browse.detail.workflowHint")}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void copy()}
+            title={t("browse.detail.workflowCopy")}
+            aria-label={t("browse.detail.workflowCopy")}
+            className="press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-card pr-2.5 pl-2 text-[11.5px] font-medium whitespace-nowrap text-ink transition-colors hover:border-line-hover"
+          >
+            {done ? (
+              <Check size={12.5} strokeWidth={2.6} className="text-leaf-icon" />
+            ) : (
+              <Copy size={12.5} className="text-muted" />
+            )}
+            <span>
+              {done
+                ? t("browse.detail.workflowCopiedShort")
+                : t("browse.detail.workflowCopy")}
+            </span>
+          </button>
+        </div>
+        {workflow.node_types.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-3.5 pt-3 pb-3.5">
+            {workflow.node_types.map((node) => (
+              <span
+                key={node.name}
+                title={`${node.name}: ${node.count}`}
+                className="flex items-center gap-1.5 rounded-full border border-hairline bg-card py-0.5 pr-1 pl-2 text-[11px] text-body"
+              >
+                <span className="max-w-[160px] truncate">{node.name}</span>
+                <span className="rounded-full bg-parchment px-1.5 text-[10px] leading-[15px] tabular-nums text-faint">
+                  {node.count}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -307,6 +398,7 @@ function ImageDetail({
   const resources = detail?.resources ?? [];
   const params = detail?.params ?? [];
   const tags = detail?.tags ?? [];
+  const workflow = detail?.workflow ?? null;
   const pageUrl = detail?.page_url ?? `https://civitai.${domain}/images/${item.id}`;
 
   return (
@@ -505,6 +597,8 @@ function ImageDetail({
             </Section>
           )}
 
+          {workflow && <WorkflowBlock workflow={workflow} />}
+
           {params.length > 0 && (
             <Section title={t("browse.detail.params")}>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -529,8 +623,12 @@ function ImageDetail({
           )}
 
           <Section title={t("browse.detail.tags")}>
-            {tags.length === 0 ? (
-              <p className="text-[12px] text-faint">{t("browse.detail.noTags")}</p>
+            {!detail && !failed ? (
+              <Lines n={2} />
+            ) : tags.length === 0 ? (
+              <p className="text-[12px] text-faint">
+                {failed ? t("browse.detail.failed") : t("browse.detail.noTags")}
+              </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {tags.map((tag) => (

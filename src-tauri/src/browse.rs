@@ -10,7 +10,7 @@
 //! User-Agent/Referer to pass its bot gate. Both go through the Rust HTTP
 //! client, which sidesteps the webview's CORS restrictions entirely.
 
-use crate::models::MetaItem;
+use crate::models::{MetaItem, WorkflowNode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -86,8 +86,26 @@ pub struct BrowseImageDetail {
     pub resources: Vec<BrowseResource>,
     pub tags: Vec<String>,
     pub params: Vec<MetaItem>,
+    /// The author's ComfyUI graph when the page embeds one; `None` for plain
+    /// renders. Explore has no download action, so the JSON rides along and
+    /// the detail card copies it straight to the clipboard.
+    pub workflow: Option<BrowseWorkflow>,
     pub page_url: String,
     pub post_url: Option<String>,
+}
+
+/// Compact ComfyUI graph summary for the Explore card: the counts and node
+/// classes PromptShelf shows on an imported card, plus the graph itself as
+/// pretty JSON for the copy button.
+#[derive(Serialize, Clone)]
+pub struct BrowseWorkflow {
+    pub engine: String,
+    pub node_count: usize,
+    pub link_count: usize,
+    pub group_count: usize,
+    pub node_types: Vec<WorkflowNode>,
+    /// Ready-to-copy graph JSON (UI format when available, else API prompt).
+    pub json: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -726,6 +744,74 @@ fn params_of(meta: &Value) -> Vec<MetaItem> {
 
 // ---------------------------------------------------------------- commands
 
+/// The author's ComfyUI graph, summarised for the card and serialised for the
+/// clipboard. Mirrors the importer's choice: the UI `workflow` wins over the
+/// API `prompt`, so the copied JSON reopens in ComfyUI exactly as it was built.
+fn workflow_of(meta: &Value) -> Option<BrowseWorkflow> {
+    let comfy = crate::civitai::comfy_graph(meta)?;
+    let graph = comfy
+        .get("workflow")
+        .filter(|w| w.is_object())
+        .or_else(|| comfy.get("prompt").filter(|p| p.is_object()))?;
+    let node_count = graph
+        .get("nodes")
+        .and_then(|n| n.as_array())
+        .map(|n| n.len())
+        .or_else(|| graph.as_object().map(|o| o.len()))
+        .unwrap_or(0);
+    if node_count == 0 {
+        return None;
+    }
+    Some(BrowseWorkflow {
+        engine: "ComfyUI".to_string(),
+        node_count,
+        link_count: graph
+            .get("links")
+            .and_then(|l| l.as_array())
+            .map(|l| l.len())
+            .unwrap_or(0),
+        group_count: graph
+            .get("groups")
+            .and_then(|g| g.as_array())
+            .map(|g| g.len())
+            .unwrap_or(0),
+        node_types: crate::civitai::node_type_counts(graph),
+        json: serde_json::to_string_pretty(graph).ok()?,
+    })
+}
+
+/// `withTags=true` returns the image's own tag list as `{id, name}` rows;
+/// legacy payloads use plain strings. These are the auto-tags the site shows,
+/// and unlike post tags they exist on almost every image.
+fn image_tags_of(item: &Value) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    if let Some(list) = item.get("tags").and_then(|x| x.as_array()) {
+        for t in list {
+            let name = t
+                .get("name")
+                .and_then(scalar)
+                .or_else(|| t.as_str().map(str::to_string));
+            merge_tag(&mut tags, name.as_deref(), 24);
+        }
+    }
+    tags
+}
+
+/// Case-insensitive, blank-safe append with a hard cap. Image, post and model
+/// tags overlap heavily, and the panel should read as one list.
+fn merge_tag(tags: &mut Vec<String>, name: Option<&str>, cap: usize) {
+    if tags.len() >= cap {
+        return;
+    }
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+        return;
+    };
+    if tags.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+        return;
+    }
+    tags.push(name.to_string());
+}
+
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let domain = q.domain.as_deref();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
@@ -888,7 +974,9 @@ fn enrich_resources(
 }
 
 fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImageDetail, String> {
-    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
+    // `withTags=true` is what makes the card's tag list real: the image feed
+    // omits tags otherwise, and post tags are empty on most uploads.
+    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X&withTags=true");
     let agent = agent(domain);
     let key = api_key(dir);
     let v = get_json(&agent, domain, &path, &key)?;
@@ -913,16 +1001,14 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
     )
     .unwrap_or_default();
 
-    // The post carries the uploader's own tags; they are the only tag list the
-    // public API exposes for an image without an authenticated tRPC call.
-    let mut tags: Vec<String> = Vec::new();
+    // The image's own auto-tags lead; the uploader's post tags and the tags of
+    // the models used fill in when the auto-tagger had little to say.
+    let mut tags = image_tags_of(item);
     if let Some(pid) = image.post_id {
         if let Ok(post) = get_json(&agent, domain, &format!("/api/v1/posts/{pid}"), &key) {
             if let Some(list) = post.get("tags").and_then(|x| x.as_array()) {
-                for t in list.iter().take(24) {
-                    if let Some(name) = t.get("name").and_then(scalar) {
-                        tags.push(name);
-                    }
+                for t in list {
+                    merge_tag(&mut tags, t.get("name").and_then(scalar).as_deref(), 24);
                 }
             }
         }
@@ -930,13 +1016,16 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
 
     let mut resources = resources_of(meta);
     let model_tags = enrich_resources(&agent, domain, &key, &mut resources, tags.is_empty());
-    tags.extend(model_tags);
+    for name in model_tags {
+        merge_tag(&mut tags, Some(&name), 24);
+    }
 
     Ok(BrowseImageDetail {
         page_url: format!("{}/images/{id}", host(domain)),
         post_url: image
             .post_id
             .map(|pid| format!("{}/posts/{pid}", host(domain))),
+        workflow: workflow_of(meta),
         image,
         prompt,
         negative_prompt,
@@ -1481,5 +1570,82 @@ mod tests {
             "https://image.civitai.com/x/a/width=450,optimized=true/1.jpeg"
         );
         assert_eq!(b.page_url, "https://civitai.com/models/1?modelVersionId=9");
+    }
+
+    #[test]
+    fn reads_image_tags_and_dedupes_them() {
+        let item = json!({
+            "tags": [
+                { "id": 1, "name": "woman" },
+                { "id": 2, "name": "  " },
+                { "id": 3, "name": "Woman" },
+                "solo"
+            ]
+        });
+        assert_eq!(image_tags_of(&item), vec!["woman", "solo"]);
+        assert!(image_tags_of(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn summarises_the_embedded_comfy_graph_for_the_card() {
+        let comfy = json!({
+            "workflow": {
+                "nodes": [
+                    { "type": "KSampler" },
+                    { "type": "KSampler" },
+                    { "type": "CLIPTextEncode" },
+                    { "type": "MarkdownNote" }
+                ],
+                "links": [1, 2, 3],
+                "groups": [{ "title": "Prompt" }]
+            }
+        });
+        let meta = json!({ "comfy": comfy.to_string() });
+        let wf = workflow_of(&meta).expect("workflow");
+        assert_eq!(wf.engine, "ComfyUI");
+        assert_eq!(wf.node_count, 4);
+        assert_eq!(wf.link_count, 3);
+        assert_eq!(wf.group_count, 1);
+        // notes are counted but never listed as a node class
+        assert_eq!(wf.node_types[0].name, "KSampler");
+        assert_eq!(wf.node_types[0].count, 2);
+        assert!(!wf.node_types.iter().any(|n| n.name == "MarkdownNote"));
+        // the clipboard payload is the graph itself, not the envelope
+        let parsed: Value = serde_json::from_str(&wf.json).unwrap();
+        assert!(parsed.get("nodes").is_some());
+        assert!(parsed.get("prompt").is_none());
+    }
+
+    #[test]
+    fn api_format_workflows_still_copy_as_json() {
+        let comfy = json!({
+            "prompt": {
+                "3": { "class_type": "KSampler", "inputs": {} },
+                "6": { "class_type": "CLIPTextEncode", "inputs": {} }
+            }
+        });
+        let meta = json!({ "comfy": comfy.to_string() });
+        let wf = workflow_of(&meta).expect("workflow");
+        assert_eq!(wf.node_count, 2);
+        assert!(wf.json.contains("KSampler"));
+        // no graph, no card
+        assert!(workflow_of(&json!({})).is_none());
+        assert!(workflow_of(&json!({ "comfy": "not json" })).is_none());
+    }
+
+    /// Live check: the detail call must bring back the image's own tags (the
+    /// feed omits them, and post tags are empty on most uploads) and the
+    /// embedded graph for the copy button.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_image_detail_carries_tags_and_workflow() {
+        let dir = std::env::temp_dir().join("promptshelf-browse-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let detail = image_detail(&dir, 151001321, Some("com")).expect("detail");
+        assert!(!detail.tags.is_empty(), "tags: {:?}", detail.tags);
+        let wf = detail.workflow.expect("workflow");
+        assert!(wf.node_count > 0);
+        // UI-format graphs carry `nodes`; API-format ones `class_type`.
+        assert!(wf.json.contains("\"nodes\"") || wf.json.contains("class_type"));
     }
 }

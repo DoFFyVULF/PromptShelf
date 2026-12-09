@@ -456,7 +456,7 @@ fn other_meta(meta: &Value, item: &Value) -> Vec<MetaItem> {
 /// CivitAI embeds the ComfyUI graph as a JSON **string** under `meta.comfy`
 /// (newer payloads may hand the object over directly). Returns the parsed
 /// `{ prompt, workflow }` envelope.
-fn comfy_graph(meta: &Value) -> Option<Value> {
+pub(crate) fn comfy_graph(meta: &Value) -> Option<Value> {
     match meta.get("comfy")? {
         Value::String(s) => serde_json::from_str(s).ok(),
         v @ Value::Object(_) => Some(v.clone()),
@@ -471,7 +471,7 @@ fn is_note_node(kind: &str) -> bool {
 }
 
 /// Node class → occurrences, biggest first, notes/reroutes filtered out.
-fn node_type_counts(graph: &Value) -> Vec<WorkflowNode> {
+pub(crate) fn node_type_counts(graph: &Value) -> Vec<WorkflowNode> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     if let Some(nodes) = graph.get("nodes").and_then(|n| n.as_array()) {
         for node in nodes {
