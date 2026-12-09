@@ -109,9 +109,7 @@ fn to_i64(value: &Value) -> Option<i64> {
     if let Some(n) = value.as_f64() {
         return Some(n.round() as i64);
     }
-    value
-        .as_str()
-        .and_then(|s| s.trim().parse::<i64>().ok())
+    value.as_str().and_then(|s| s.trim().parse::<i64>().ok())
 }
 
 fn number_in(value: &Value) -> Option<i64> {
@@ -198,7 +196,10 @@ fn trpc_error_message(value: &Value) -> Option<String> {
 fn wrapped_error(value: &Value) -> Option<String> {
     let err = value.get("error")?;
     let json = err.get("json").unwrap_or(err);
-    let message = json.get("message").and_then(Value::as_str).unwrap_or_default();
+    let message = json
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let code = json
         .get("data")
         .and_then(|d| d.get("code"))
@@ -222,7 +223,9 @@ fn wrapped_error(value: &Value) -> Option<String> {
         "CIVITAI_NETWORK"
     };
     Some(if mapped == "CIVITAI_NETWORK" {
-        format!("CIVITAI_NETWORK: {code} {message}").trim().to_string()
+        format!("CIVITAI_NETWORK: {code} {message}")
+            .trim()
+            .to_string()
     } else {
         mapped.to_string()
     })
@@ -253,7 +256,10 @@ fn request_error(code: u16, body: &str) -> String {
         _ if lower.contains("already") && lower.contains("claim") => {
             "CIVITAI_ALREADY_CLAIMED".to_string()
         }
-        _ => format!("CIVITAI_NETWORK: HTTP {code}: {}", body.chars().take(180).collect::<String>()),
+        _ => format!(
+            "CIVITAI_NETWORK: HTTP {code}: {}",
+            body.chars().take(180).collect::<String>()
+        ),
     }
 }
 
@@ -266,10 +272,7 @@ fn read_body(resp: ureq::Response) -> Result<String, String> {
     Ok(body)
 }
 
-fn finish(
-    result: Result<ureq::Response, ureq::Error>,
-    url: &str,
-) -> Result<Value, String> {
+fn finish(result: Result<ureq::Response, ureq::Error>, url: &str) -> Result<Value, String> {
     match result {
         Ok(resp) => {
             let body = read_body(resp)?;
@@ -309,7 +312,10 @@ fn get(host: &str, path: &str, key: &str, domain: Option<&str>) -> Result<Value,
             .set("x-client", "web")
             .set("Origin", host)
             .set("Referer", &format!("{host}/"))
-            .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+            .set(
+                "x-client-date",
+                &chrono::Utc::now().timestamp_millis().to_string(),
+            );
         if !key.is_empty() {
             req = req.set("Authorization", &format!("Bearer {key}"));
         }
@@ -333,7 +339,10 @@ fn post(
             .set("x-client", "web")
             .set("Origin", host)
             .set("Referer", &format!("{host}/"))
-            .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+            .set(
+                "x-client-date",
+                &chrono::Utc::now().timestamp_millis().to_string(),
+            );
         if !key.is_empty() {
             req = req.set("Authorization", &format!("Bearer {key}"));
         }
@@ -398,8 +407,7 @@ fn fetch_profile(dir: &Path, domain: Option<&str>) -> Result<CivitaiProfile, Str
     }
     let host = host(domain);
     let me = get(host, "/api/v1/me", &key, domain)?;
-    let mut profile =
-        profile_from_me(&me).ok_or_else(|| "CIVITAI_AUTH".to_string())?;
+    let mut profile = profile_from_me(&me).ok_or_else(|| "CIVITAI_AUTH".to_string())?;
     if profile.avatar_url.is_empty() {
         let path = format!("/api/v1/users?ids={}", profile.id);
         if let Ok(users) = get(host, &path, &key, domain) {
@@ -436,12 +444,7 @@ fn fetch_buzz(dir: &Path, domain: Option<&str>) -> Result<BuzzBalance, String> {
     if key.is_empty() {
         return Err("CIVITAI_NO_TOKEN".to_string());
     }
-    let value = get(
-        host(domain),
-        "/api/trpc/buzz.getBuzzAccount",
-        &key,
-        domain,
-    )?;
+    let value = get(host(domain), "/api/trpc/buzz.getBuzzAccount", &key, domain)?;
     parse_balance(&value).ok_or_else(|| "CIVITAI_NETWORK: unexpected Buzz payload".to_string())
 }
 
@@ -513,8 +516,7 @@ pub async fn civitai_claim_daily_boost(
         let claimed = post(host, "/api/trpc/buzz.claimDailyBoostReward", &key, &body, d);
         let (buzz, already_claimed) = match claimed {
             Ok(value) => {
-                let buzz =
-                    find_number(&value, &["buzz", "points", "amount", "reward", "awarded"]);
+                let buzz = find_number(&value, &["buzz", "points", "amount", "reward", "awarded"]);
                 let already = find_bool(&value, &["alreadyClaimed", "already_claimed"])
                     .unwrap_or(false)
                     || !find_bool(&value, &["claimed"]).unwrap_or(true);
@@ -675,7 +677,9 @@ mod tests {
         .unwrap();
         assert_eq!(profile.id, 42);
         assert_eq!(profile.username, "artist");
-        assert!(profile.avatar_url.ends_with("/abc/width=96,optimized=true/avatar.jpeg"));
+        assert!(profile
+            .avatar_url
+            .ends_with("/abc/width=96,optimized=true/avatar.jpeg"));
     }
 
     #[test]
@@ -708,7 +712,10 @@ mod tests {
         let unauthorized = json!({
             "error": { "json": { "message": "Please use the public API instead", "data": { "code": "UNAUTHORIZED", "httpStatus": 401 } } }
         });
-        assert_eq!(wrapped_error(&unauthorized).as_deref(), Some("CIVITAI_AUTH"));
+        assert_eq!(
+            wrapped_error(&unauthorized).as_deref(),
+            Some("CIVITAI_AUTH")
+        );
 
         let scope = json!({
             "error": { "json": { "message": "Missing scope BuzzRead", "data": { "code": "FORBIDDEN", "httpStatus": 403 } } }
