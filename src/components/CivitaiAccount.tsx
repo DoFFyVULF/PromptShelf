@@ -300,7 +300,7 @@ export function CivitaiAccountDialog({
                 ? { duration: 0.16, ease: EASE }
                 : { type: "spring", stiffness: 340, damping: 30, mass: 0.9 }
             }
-            className="relative w-full max-w-[376px] overflow-hidden rounded-[26px] border border-hairline bg-card text-ink"
+            className="relative max-h-[calc(100vh-2rem)] w-full max-w-[376px] overflow-x-hidden overflow-y-auto rounded-[26px] border border-hairline bg-card text-ink"
           >
             <button
               type="button"
