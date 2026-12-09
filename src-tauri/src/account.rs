@@ -517,9 +517,8 @@ pub async fn civitai_claim_daily_boost(
         let (buzz, already_claimed) = match claimed {
             Ok(value) => {
                 let buzz = find_number(&value, &["buzz", "points", "amount", "reward", "awarded"]);
-                let already = find_bool(&value, &["alreadyClaimed", "already_claimed"])
-                    .unwrap_or(false)
-                    || !find_bool(&value, &["claimed"]).unwrap_or(true);
+                let already =
+                    find_bool(&value, &["alreadyClaimed", "already_claimed"]).unwrap_or(false);
                 (buzz, already)
             }
             Err(e) if e.contains("ALREADY_CLAIMED") => (None, true),
