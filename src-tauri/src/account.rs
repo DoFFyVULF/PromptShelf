@@ -14,7 +14,7 @@
 //! batched call), so responses are parsed through [`trpc_payload`] instead of
 //! binding straight to a struct.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
@@ -34,6 +34,10 @@ const AUTO_KEY: &str = "civitai_auto_react_date";
 /// them. Civitai throttles reactions aggressively, so this stays deliberate.
 const AUTO_LIMIT: u32 = 50;
 const AUTO_DELAY: Duration = Duration::from_secs(2);
+/// Daily ledger of positive Buzz-balance changes per pool, plus the last seen
+/// balance used to compute the next delta.
+const BUZZ_TODAY_KEY: &str = "civitai_buzz_today";
+const BUZZ_LAST_KEY: &str = "civitai_buzz_last";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const AVATAR_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
 
@@ -49,6 +53,20 @@ pub struct BuzzBalance {
     pub blue: i64,
     pub green: i64,
     pub yellow: i64,
+}
+
+/// Persisted shape of the daily Buzz ledger. Kept separate from
+/// [`BuzzBalance`] so the stored date can travel with the pools.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct DailyBuzz {
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    blue: i64,
+    #[serde(default)]
+    green: i64,
+    #[serde(default)]
+    yellow: i64,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -73,6 +91,9 @@ pub struct AccountSnapshot {
     pub buzz_error: Option<String>,
     /// True when the daily boost was already collected today (UTC date).
     pub daily_claimed_today: bool,
+    /// Buzz added today (UTC) per pool, inferred from positive balance deltas
+    /// observed while the app is running.
+    pub buzz_today: BuzzBalance,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -207,6 +228,79 @@ fn auto_status(dir: &Path) -> AutoReactStatus {
 fn emit_auto(app: &tauri::AppHandle, dir: &Path) {
     let status = auto_status(dir);
     let _ = app.emit("civitai-auto-react", status);
+}
+
+/// Positive difference between two balance snapshots. Negative moves mean Buzz
+/// was spent and are not counted as "added today".
+fn buzz_gain(last: Option<&BuzzBalance>, next: &BuzzBalance) -> BuzzBalance {
+    match last {
+        Some(last) => BuzzBalance {
+            blue: (next.blue - last.blue).max(0),
+            green: (next.green - last.green).max(0),
+            yellow: (next.yellow - last.yellow).max(0),
+        },
+        None => BuzzBalance::default(),
+    }
+}
+
+fn record_buzz(dir: &Path, next: &BuzzBalance) {
+    let Ok(conn) = crate::store::open(dir) else {
+        return;
+    };
+    let today = utc_today();
+    let read = |key: &str| {
+        crate::store::read_setting(&conn, key)
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<DailyBuzz>(&s).ok())
+    };
+    let mut ledger = read(BUZZ_TODAY_KEY).unwrap_or_default();
+    if ledger.date != today {
+        ledger = DailyBuzz {
+            date: today.clone(),
+            ..DailyBuzz::default()
+        };
+    }
+    let last = read(BUZZ_LAST_KEY).filter(|last| last.date == today);
+    let last_balance = last.as_ref().map(|last| BuzzBalance {
+        blue: last.blue,
+        green: last.green,
+        yellow: last.yellow,
+    });
+    let gain = buzz_gain(last_balance.as_ref(), next);
+    ledger.blue += gain.blue;
+    ledger.green += gain.green;
+    ledger.yellow += gain.yellow;
+    let snapshot = DailyBuzz {
+        date: today,
+        blue: next.blue,
+        green: next.green,
+        yellow: next.yellow,
+    };
+    if let Ok(text) = serde_json::to_string(&ledger) {
+        let _ = crate::store::put_setting(&conn, BUZZ_TODAY_KEY, &text);
+    }
+    if let Ok(text) = serde_json::to_string(&snapshot) {
+        let _ = crate::store::put_setting(&conn, BUZZ_LAST_KEY, &text);
+    }
+}
+
+fn read_buzz_today(dir: &Path) -> BuzzBalance {
+    let Ok(conn) = crate::store::open(dir) else {
+        return BuzzBalance::default();
+    };
+    let ledger = crate::store::read_setting(&conn, BUZZ_TODAY_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<DailyBuzz>(&s).ok());
+    match ledger {
+        Some(ledger) if ledger.date == utc_today() => BuzzBalance {
+            blue: ledger.blue,
+            green: ledger.green,
+            yellow: ledger.yellow,
+        },
+        _ => BuzzBalance::default(),
+    }
 }
 
 fn to_i64(value: &Value) -> Option<i64> {
@@ -555,7 +649,10 @@ fn fetch_buzz(dir: &Path, domain: Option<&str>) -> Result<BuzzBalance, String> {
         return Err("CIVITAI_NO_TOKEN".to_string());
     }
     let value = get(host(domain), "/api/trpc/buzz.getBuzzAccount", &key, domain)?;
-    parse_balance(&value).ok_or_else(|| "CIVITAI_NETWORK: unexpected Buzz payload".to_string())
+    let balance = parse_balance(&value)
+        .ok_or_else(|| "CIVITAI_NETWORK: unexpected Buzz payload".to_string())?;
+    record_buzz(dir, &balance);
+    Ok(balance)
 }
 
 // ---------------------------------------------------------------- commands
@@ -576,6 +673,7 @@ pub async fn civitai_account(
                 profile_error: None,
                 buzz_error: None,
                 daily_claimed_today: false,
+                buzz_today: BuzzBalance::default(),
             });
         }
         let (profile, profile_error) = match fetch_profile(&dir, d) {
@@ -603,6 +701,7 @@ pub async fn civitai_account(
             profile_error,
             buzz_error,
             daily_claimed_today: daily_claimed_today(&dir),
+            buzz_today: read_buzz_today(&dir),
         })
     });
     match handle.await {
@@ -935,6 +1034,29 @@ mod tests {
             request_error(400, "You already claimed today's reward"),
             "CIVITAI_ALREADY_CLAIMED"
         );
+    }
+
+    #[test]
+    fn counts_only_positive_buzz_deltas() {
+        let last = BuzzBalance {
+            blue: 10,
+            green: 5,
+            yellow: 20,
+        };
+        let next = BuzzBalance {
+            blue: 18,
+            green: 3,
+            yellow: 45,
+        };
+        assert_eq!(
+            buzz_gain(Some(&last), &next),
+            BuzzBalance {
+                blue: 8,
+                green: 0,
+                yellow: 25
+            }
+        );
+        assert_eq!(buzz_gain(None, &next), BuzzBalance::default());
     }
 
     #[test]
