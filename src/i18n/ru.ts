@@ -563,6 +563,7 @@ export const ru: Record<DictKey, string> = {
   "account.auto.hint": "Ставит сердечки 50 самым популярным картинкам дня с паузой 2 секунды.",
   "account.auto.again": "Возвращайтесь завтра — сброс в 00:00 GMT",
   "account.auto.error": "Запуск прервался",
+  "account.auto.busy": "Прогон сердечек уже идёт",
   "account.auto.used": "Сердечки за сегодня уже использованы",
   "account.buzz.todayTitle": "{pool} · +{n} Buzz за сегодня",
 

@@ -563,6 +563,7 @@ export const en = {
   "account.auto.hint": "Hearts today's 50 most collected images, 2 seconds apart.",
   "account.auto.again": "Come back tomorrow - resets at 00:00 GMT",
   "account.auto.error": "The run stopped early",
+  "account.auto.busy": "A heart run is already in progress",
   "account.auto.used": "Daily hearts are already used today",
   "account.buzz.todayTitle": "{pool} · +{n} Buzz today",
 

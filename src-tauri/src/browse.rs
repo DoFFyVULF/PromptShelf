@@ -361,10 +361,7 @@ fn nsfw_level_of(v: &Value) -> i64 {
         _ => {}
     }
     // Null / missing `nsfwLevel`: the feed's `browsingLevel` has the number.
-    let level = v
-        .get("browsingLevel")
-        .and_then(|n| n.as_i64())
-        .unwrap_or(1);
+    let level = v.get("browsingLevel").and_then(|n| n.as_i64()).unwrap_or(1);
     canonical_nsfw(level)
 }
 
@@ -783,19 +780,26 @@ pub fn auto_react_image_ids(
     domain: Option<&str>,
     limit: u32,
 ) -> Result<Vec<i64>, String> {
-    let query = ImageQuery {
-        limit: Some(limit.clamp(1, 100)),
-        sort: Some("Most Collected".to_string()),
-        period: Some("Today".to_string()),
-        nsfw: Some("X".to_string()),
-        domain: domain.map(str::to_string),
-        ..ImageQuery::default()
-    };
+    let query = auto_react_query(domain, limit);
     Ok(images_page(dir, &query)?
         .items
         .into_iter()
         .map(|image| image.id)
         .collect())
+}
+
+/// The feed the daily run reacts to. Kept separate so the exact enum values
+/// (`Day`, not the "Today" label) can be checked without a network call.
+fn auto_react_query(domain: Option<&str>, limit: u32) -> ImageQuery {
+    ImageQuery {
+        limit: Some(limit.clamp(1, 100)),
+        sort: Some("Most Collected".to_string()),
+        // The API enum is `Day`; Explore's period dropdown labels it "Today".
+        period: Some("Day".to_string()),
+        nsfw: Some("X".to_string()),
+        domain: domain.map(str::to_string),
+        ..ImageQuery::default()
+    }
 }
 
 /// A model-version response carries both a version title and the parent
@@ -1210,7 +1214,11 @@ fn image_tag_names(dir: &Path, domain: Option<&str>) -> Result<Vec<String>, Stri
     Ok(names)
 }
 
-fn image_tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<String>, String> {
+fn image_tags(
+    dir: &Path,
+    query: Option<&str>,
+    domain: Option<&str>,
+) -> Result<Vec<String>, String> {
     let names = image_tag_names(dir, domain)?;
     let q = query.unwrap_or("").trim().to_lowercase();
     Ok(names
@@ -1323,11 +1331,23 @@ pub async fn civitai_browse_image_tags(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn auto_react_uses_the_daily_most_collected_feed() {
+        let q = auto_react_query(Some("red"), 50);
+        assert_eq!(q.limit, Some(50));
+        assert_eq!(q.sort.as_deref(), Some("Most Collected"));
+        // The API enum is `Day`; "Today" is only the label in Explore.
+        assert_eq!(q.period.as_deref(), Some("Day"));
+        assert_eq!(q.nsfw.as_deref(), Some("X"));
+        assert_eq!(q.domain.as_deref(), Some("red"));
+        // The API caps a page at 100.
+        assert_eq!(auto_react_query(None, 500).limit, Some(100));
+    }
 
     #[test]
     fn asks_the_resizer_for_a_smaller_render() {

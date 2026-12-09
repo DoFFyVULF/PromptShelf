@@ -193,13 +193,17 @@ export function CivitaiAccountDialog({
       const text =
         kind === "autoUsed"
           ? t("account.auto.used")
-          : kind === "noToken"
-            ? t("account.reaction.noToken")
-            : kind === "scope"
-              ? t("account.reaction.scope")
-              : kind === "rate"
-                ? t("account.reaction.rate")
-                : t("account.auto.error");
+          : kind === "autoBusy"
+            ? t("account.auto.busy")
+            : kind === "noToken"
+              ? t("account.reaction.noToken")
+              : kind === "auth"
+                ? t("account.auth.body")
+                : kind === "scope"
+                  ? t("account.reaction.scope")
+                  : kind === "rate"
+                    ? t("account.reaction.rate")
+                    : t("account.auto.error");
       toast(text, "error");
     } finally {
       setAutoStarting(false);
@@ -269,11 +273,15 @@ export function CivitaiAccountDialog({
       ? null
       : autoErrorKind === "noToken"
         ? t("account.reaction.noToken")
-        : autoErrorKind === "scope"
-          ? t("account.reaction.scope")
-          : autoErrorKind === "rate"
-            ? t("account.reaction.rate")
-            : t("account.auto.error");
+        : autoErrorKind === "auth"
+          ? t("account.auth.body")
+          : autoErrorKind === "scope"
+            ? t("account.reaction.scope")
+            : autoErrorKind === "rate"
+              ? t("account.reaction.rate")
+              : autoErrorKind === "autoBusy"
+                ? t("account.auto.busy")
+                : t("account.auto.error");
 
   return (
     <AnimatePresence>
