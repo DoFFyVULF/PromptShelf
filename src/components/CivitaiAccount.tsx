@@ -139,9 +139,9 @@ export function CivitaiAccountDialog({
 
   useEffect(() => {
     if (!open) return;
-    setClaimed(false);
+    setClaimed(snapshot?.daily_claimed_today ?? false);
     setClaimError(null);
-  }, [open]);
+  }, [open, snapshot?.daily_claimed_today]);
 
   useEffect(() => {
     if (!open) return;

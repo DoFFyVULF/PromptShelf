@@ -403,21 +403,28 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
     Ok(s)
 }
 
+/// Reads one row from the settings table. Used for backend-only values such as
+/// the CivitAI key and the daily-claim marker.
+pub fn read_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT value FROM settings WHERE key = ?1",
+        rusqlite::params![key],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(es)
+}
+
 /// Reads the CivitAI API key for backend HTTP clients. The key itself is never
 /// part of [`AppSettings`], so it cannot leak into the webview.
 pub fn read_civitai_key(conn: &Connection) -> Result<String, String> {
-    let value: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = 'civitai_api_key'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(es)?;
-    Ok(value.unwrap_or_default().trim().to_string())
+    Ok(read_setting(conn, "civitai_api_key")?
+        .unwrap_or_default()
+        .trim()
+        .to_string())
 }
 
-fn put_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+pub(crate) fn put_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
     conn.execute(
         "INSERT INTO settings(key, value) VALUES(?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",

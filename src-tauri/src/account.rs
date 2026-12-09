@@ -21,6 +21,10 @@ use std::path::Path;
 use std::time::Duration;
 
 const MAX_BODY: u64 = 4 * 1024 * 1024;
+/// Settings row holding the UTC date (`YYYY-MM-DD`) of the last daily claim.
+/// Civitai has no read endpoint for the claim status, so the app remembers the
+/// successful claim itself; the reset follows the site's 00:00 UTC boundary.
+const CLAIM_KEY: &str = "civitai_daily_claim_date";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const AVATAR_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
 
@@ -58,6 +62,8 @@ pub struct AccountSnapshot {
     /// Missing `BuzzRead` is common (older keys), so the profile still loads
     /// and only the balance card explains what to fix.
     pub buzz_error: Option<String>,
+    /// True when the daily boost was already collected today (UTC date).
+    pub daily_claimed_today: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -97,6 +103,28 @@ fn api_key(dir: &Path) -> String {
     crate::store::open(dir)
         .and_then(|c| crate::store::read_civitai_key(&c))
         .unwrap_or_default()
+}
+
+fn utc_today() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+fn claimed_on(stored: Option<&str>, today: &str) -> bool {
+    stored.map(|s| s.trim() == today.trim()).unwrap_or(false)
+}
+
+fn daily_claimed_today(dir: &Path) -> bool {
+    let stored = crate::store::open(dir)
+        .and_then(|c| crate::store::read_setting(&c, CLAIM_KEY))
+        .ok()
+        .flatten();
+    claimed_on(stored.as_deref(), &utc_today())
+}
+
+fn mark_daily_claim(dir: &Path) {
+    if let Ok(conn) = crate::store::open(dir) {
+        let _ = crate::store::put_setting(&conn, CLAIM_KEY, &utc_today());
+    }
 }
 
 fn to_i64(value: &Value) -> Option<i64> {
@@ -465,6 +493,7 @@ pub async fn civitai_account(
                 buzz: None,
                 profile_error: None,
                 buzz_error: None,
+                daily_claimed_today: false,
             });
         }
         let (profile, profile_error) = match fetch_profile(&dir, d) {
@@ -491,6 +520,7 @@ pub async fn civitai_account(
             buzz,
             profile_error,
             buzz_error,
+            daily_claimed_today: daily_claimed_today(&dir),
         })
     });
     match handle.await {
@@ -524,6 +554,9 @@ pub async fn civitai_claim_daily_boost(
             Err(e) if e.contains("ALREADY_CLAIMED") => (None, true),
             Err(e) => return Err(e),
         };
+        // Persist the claim so the button stays "Claimed today" after the
+        // modal is reopened or the app restarts.
+        mark_daily_claim(&dir);
         let balance = fetch_buzz(&dir, d).ok();
         Ok(ClaimResult {
             buzz,
@@ -690,6 +723,15 @@ mod tests {
             request_error(400, "You already claimed today's reward"),
             "CIVITAI_ALREADY_CLAIMED"
         );
+    }
+
+    #[test]
+    fn compares_claim_dates_by_utc_day() {
+        assert!(claimed_on(Some("2026-12-09"), "2026-12-09"));
+        assert!(claimed_on(Some(" 2026-12-09 "), "2026-12-09"));
+        assert!(!claimed_on(Some("2026-12-08"), "2026-12-09"));
+        assert!(!claimed_on(Some(""), "2026-12-09"));
+        assert!(!claimed_on(None, "2026-12-09"));
     }
 
     #[test]

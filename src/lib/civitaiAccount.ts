@@ -24,6 +24,8 @@ export interface AccountSnapshot {
   buzz: BuzzBalance | null;
   profile_error: string | null;
   buzz_error: string | null;
+  /** True when the daily boost was already collected today (UTC). */
+  daily_claimed_today: boolean;
 }
 
 export interface ReactionResult {
