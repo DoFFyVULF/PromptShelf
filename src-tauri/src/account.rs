@@ -18,13 +18,22 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
+use tauri::Emitter;
 
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 /// Settings row holding the UTC date (`YYYY-MM-DD`) of the last daily claim.
 /// Civitai has no read endpoint for the claim status, so the app remembers the
 /// successful claim itself; the reset follows the site's 00:00 UTC boundary.
 const CLAIM_KEY: &str = "civitai_daily_claim_date";
+/// Settings row holding the UTC date of the last auto-reaction run. Set as
+/// soon as a run starts, so a restart cannot fire the same 50 reactions twice.
+const AUTO_KEY: &str = "civitai_auto_react_date";
+/// How many posts the daily auto-reaction run touches, and the pause between
+/// them. Civitai throttles reactions aggressively, so this stays deliberate.
+const AUTO_LIMIT: u32 = 50;
+const AUTO_DELAY: Duration = Duration::from_secs(2);
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const AVATAR_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
 
@@ -81,6 +90,34 @@ pub struct ClaimResult {
     pub already_claimed: bool,
 }
 
+/// Live state of the daily auto-reaction run. Mirrored by the
+/// `civitai-auto-react` event and by [`civitai_auto_react_status`].
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct AutoReactStatus {
+    pub running: bool,
+    pub done: u32,
+    pub total: u32,
+    /// Reactions the server accepted (0 when it only toggled one off).
+    pub reacted: u32,
+    /// Reactions that failed but did not abort the run.
+    pub failed: u32,
+    pub error: Option<String>,
+    /// True once the run was started today (UTC); the button stays disabled.
+    pub used_today: bool,
+}
+
+#[derive(Default)]
+struct AutoReactJob {
+    running: bool,
+    done: u32,
+    total: u32,
+    reacted: u32,
+    failed: u32,
+    error: Option<String>,
+}
+
+static AUTO_REACT: OnceLock<Mutex<AutoReactJob>> = OnceLock::new();
+
 // ---------------------------------------------------------------- helpers
 
 fn host(domain: Option<&str>) -> &'static str {
@@ -125,6 +162,51 @@ fn mark_daily_claim(dir: &Path) {
     if let Ok(conn) = crate::store::open(dir) {
         let _ = crate::store::put_setting(&conn, CLAIM_KEY, &utc_today());
     }
+}
+
+fn auto_job() -> MutexGuard<'static, AutoReactJob> {
+    AUTO_REACT
+        .get_or_init(|| Mutex::new(AutoReactJob::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn auto_reacted_today(dir: &Path) -> bool {
+    let stored = crate::store::open(dir)
+        .and_then(|c| crate::store::read_setting(&c, AUTO_KEY))
+        .ok()
+        .flatten();
+    claimed_on(stored.as_deref(), &utc_today())
+}
+
+fn mark_auto_react(dir: &Path) {
+    if let Ok(conn) = crate::store::open(dir) {
+        let _ = crate::store::put_setting(&conn, AUTO_KEY, &utc_today());
+    }
+}
+
+fn clear_auto_react(dir: &Path) {
+    if let Ok(conn) = crate::store::open(dir) {
+        let _ = crate::store::put_setting(&conn, AUTO_KEY, "");
+    }
+}
+
+fn auto_status(dir: &Path) -> AutoReactStatus {
+    let job = auto_job();
+    AutoReactStatus {
+        running: job.running,
+        done: job.done,
+        total: job.total,
+        reacted: job.reacted,
+        failed: job.failed,
+        error: job.error.clone(),
+        used_today: auto_reacted_today(dir),
+    }
+}
+
+fn emit_auto(app: &tauri::AppHandle, dir: &Path) {
+    let status = auto_status(dir);
+    let _ = app.emit("civitai-auto-react", status);
 }
 
 fn to_i64(value: &Value) -> Option<i64> {
@@ -570,6 +652,46 @@ pub async fn civitai_claim_daily_boost(
     }
 }
 
+fn toggle_reaction(
+    dir: &Path,
+    entity_id: i64,
+    entity_type: &str,
+    reaction: &str,
+    domain: Option<&str>,
+) -> Result<ReactionResult, String> {
+    let key = api_key(dir);
+    if key.is_empty() {
+        return Err("CIVITAI_NO_TOKEN".to_string());
+    }
+    let entity_type = entity_type.to_lowercase();
+    if !ENTITY_TYPES.contains(&entity_type.as_str()) {
+        return Err("CIVITAI_BAD_INPUT: entity_type".to_string());
+    }
+    if !REACTIONS.contains(&reaction) {
+        return Err("CIVITAI_BAD_INPUT: reaction".to_string());
+    }
+    let body = json!({
+        "json": {
+            "entityId": entity_id,
+            "entityType": entity_type,
+            "reaction": reaction,
+            "waitForPoints": true,
+            "authed": true
+        }
+    });
+    let value = post(
+        host(domain),
+        "/api/trpc/reaction.toggleWithPoints",
+        &key,
+        &body,
+        domain,
+    )?;
+    Ok(ReactionResult {
+        active: find_bool(&value, &["active", "reacted", "isReacted", "hasReacted"]),
+        buzz: find_number(&value, &["points", "buzz", "amount", "reward", "awarded"]),
+    })
+}
+
 #[tauri::command]
 pub async fn civitai_toggle_reaction(
     state: tauri::State<'_, crate::AppState>,
@@ -580,43 +702,133 @@ pub async fn civitai_toggle_reaction(
 ) -> Result<ReactionResult, String> {
     let dir = state.dir.clone();
     let handle = tauri::async_runtime::spawn_blocking(move || {
-        let d = domain.as_deref();
-        let key = api_key(&dir);
-        if key.is_empty() {
-            return Err("CIVITAI_NO_TOKEN".to_string());
-        }
-        let entity_type = entity_type.to_lowercase();
-        if !ENTITY_TYPES.contains(&entity_type.as_str()) {
-            return Err("CIVITAI_BAD_INPUT: entity_type".to_string());
-        }
-        if !REACTIONS.contains(&reaction.as_str()) {
-            return Err("CIVITAI_BAD_INPUT: reaction".to_string());
-        }
-        let body = json!({
-            "json": {
-                "entityId": entity_id,
-                "entityType": entity_type,
-                "reaction": reaction,
-                "waitForPoints": true,
-                "authed": true
-            }
-        });
-        let value = post(
-            host(d),
-            "/api/trpc/reaction.toggleWithPoints",
-            &key,
-            &body,
-            d,
-        )?;
-        Ok(ReactionResult {
-            active: find_bool(&value, &["active", "reacted", "isReacted", "hasReacted"]),
-            buzz: find_number(&value, &["points", "buzz", "amount", "reward", "awarded"]),
-        })
+        toggle_reaction(&dir, entity_id, &entity_type, &reaction, domain.as_deref())
     });
     match handle.await {
         Ok(res) => res,
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
     }
+}
+
+/// Runs in a background thread: fetch the day's top images, then heart them one
+/// by one. Progress goes out as `civitai-auto-react` events; no per-reaction
+/// toast ever reaches the UI.
+fn run_auto_react(app: &tauri::AppHandle, dir: &Path, domain: Option<&str>) {
+    let ids = match crate::browse::auto_react_image_ids(dir, domain, AUTO_LIMIT) {
+        Ok(ids) => ids,
+        Err(e) => {
+            {
+                let mut job = auto_job();
+                job.running = false;
+                job.error = Some(e);
+            }
+            // Nothing happened at all, so let the user try again after fixing
+            // the key or the connection.
+            clear_auto_react(dir);
+            emit_auto(app, dir);
+            return;
+        }
+    };
+    {
+        let mut job = auto_job();
+        job.total = u32::try_from(ids.len()).unwrap_or(AUTO_LIMIT);
+    }
+    if ids.is_empty() {
+        {
+            let mut job = auto_job();
+            job.running = false;
+        }
+        clear_auto_react(dir);
+        emit_auto(app, dir);
+        return;
+    }
+    emit_auto(app, dir);
+    // Baseline for the daily Buzz-gain ledger.
+    let _ = fetch_buzz(dir, domain);
+
+    let mut fatal: Option<String> = None;
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            std::thread::sleep(AUTO_DELAY);
+        }
+        let result = toggle_reaction(dir, *id, "image", "Heart", domain);
+        {
+            let mut job = auto_job();
+            job.done += 1;
+            match result {
+                Ok(_) => job.reacted += 1,
+                Err(e) => {
+                    job.failed += 1;
+                    if e.contains("CIVITAI_AUTH")
+                        || e.contains("CIVITAI_SCOPE")
+                        || e.contains("CIVITAI_NO_TOKEN")
+                        || e.contains("CIVITAI_RATE_LIMIT")
+                    {
+                        fatal = Some(e);
+                    }
+                }
+            }
+            if let Some(ref e) = fatal {
+                job.error = Some(e.clone());
+                job.running = false;
+            }
+        }
+        emit_auto(app, dir);
+        if fatal.is_some() {
+            break;
+        }
+    }
+    {
+        let mut job = auto_job();
+        job.running = false;
+    }
+    let _ = fetch_buzz(dir, domain);
+    let reacted = auto_job().reacted;
+    if reacted == 0 {
+        clear_auto_react(dir);
+    }
+    emit_auto(app, dir);
+}
+
+/// Starts the daily auto-reaction run. Returns immediately; progress arrives
+/// through the `civitai-auto-react` event.
+#[tauri::command]
+pub async fn civitai_auto_react(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    domain: Option<String>,
+) -> Result<AutoReactStatus, String> {
+    let dir = state.dir.clone();
+    {
+        let mut job = auto_job();
+        if job.running {
+            return Err("CIVITAI_AUTO_BUSY".to_string());
+        }
+        if api_key(&dir).is_empty() {
+            return Err("CIVITAI_NO_TOKEN".to_string());
+        }
+        if auto_reacted_today(&dir) {
+            return Err("CIVITAI_AUTO_USED".to_string());
+        }
+        job.running = true;
+        job.done = 0;
+        job.total = 0;
+        job.reacted = 0;
+        job.failed = 0;
+        job.error = None;
+    }
+    mark_auto_react(&dir);
+    let thread_app = app.clone();
+    let thread_dir = dir.clone();
+    std::thread::spawn(move || {
+        run_auto_react(&thread_app, &thread_dir, domain.as_deref());
+    });
+    Ok(auto_status(&dir))
+}
+
+#[tauri::command]
+pub fn civitai_auto_react_status(state: tauri::State<'_, crate::AppState>) -> AutoReactStatus {
+    auto_status(&state.dir)
 }
 
 // ---------------------------------------------------------------- tests

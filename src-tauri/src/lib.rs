@@ -104,6 +104,8 @@ pub fn run() {
             account::civitai_account,
             account::civitai_claim_daily_boost,
             account::civitai_toggle_reaction,
+            account::civitai_auto_react,
+            account::civitai_auto_react_status,
             dedup::check_duplicates,
             store::get_settings,
             store::set_settings,

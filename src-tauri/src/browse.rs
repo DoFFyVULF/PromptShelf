@@ -775,6 +775,29 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     })
 }
 
+/// Image ids for the account's daily auto-reaction run: the day's most
+/// collected posts across every rating (the same feed as
+/// `Most Collected · Today · Everything` in Explore).
+pub fn auto_react_image_ids(
+    dir: &Path,
+    domain: Option<&str>,
+    limit: u32,
+) -> Result<Vec<i64>, String> {
+    let query = ImageQuery {
+        limit: Some(limit.clamp(1, 100)),
+        sort: Some("Most Collected".to_string()),
+        period: Some("Today".to_string()),
+        nsfw: Some("X".to_string()),
+        domain: domain.map(str::to_string),
+        ..ImageQuery::default()
+    };
+    Ok(images_page(dir, &query)?
+        .items
+        .into_iter()
+        .map(|image| image.id)
+        .collect())
+}
+
 /// A model-version response carries both a version title and the parent
 /// model's title. Prefer the version title, as Civitai's own resource list does.
 fn version_name(v: &Value) -> String {
