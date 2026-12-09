@@ -8,8 +8,10 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Frown,
   Heart,
   ImageOff,
+  Laugh,
   Loader2,
   MessageCircle,
   Plus,
@@ -19,6 +21,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
+import type { BuzzReaction } from "../lib/civitaiAccount";
 import {
   browseApi,
   compactCount,
@@ -43,6 +46,12 @@ interface CivitaiDetailProps {
   addState: BrowseAddState;
   /** Highest nsfwLevel allowed in the model gallery (1 safe … 999 all). */
   maxNsfw: number;
+  /** Current reaction on this image (null when none). */
+  myReaction: BuzzReaction | null;
+  /** Optimistic change to the hearts count after reacting. */
+  heartDelta: number;
+  reactionBusy: boolean;
+  onReact: (reaction: BuzzReaction) => void;
   onAdd: () => void;
   onClose: () => void;
   /** List navigation for the image wall (model galleries move on their own). */
@@ -102,6 +111,61 @@ function Stat({
       <Icon size={13.5} strokeWidth={2} className="text-faint" aria-hidden />
       {compactCount(value)}
     </span>
+  );
+}
+
+/** Four pill reactions in a single quiet row. The active one takes the Action
+ *  Blue tint; everything else stays a hairline chip so the photography above
+ *  remains the loudest thing on screen. */
+function ReactionBar({
+  reaction,
+  busy,
+  onReact,
+}: {
+  reaction: BuzzReaction | null;
+  busy: boolean;
+  onReact: (reaction: BuzzReaction) => void;
+}) {
+  const { t } = useI18n();
+  const options: { value: BuzzReaction; icon: LucideIcon; label: string }[] = [
+    { value: "Like", icon: ThumbsUp, label: t("account.reaction.like") },
+    { value: "Heart", icon: Heart, label: t("account.reaction.heart") },
+    { value: "Laugh", icon: Laugh, label: t("account.reaction.laugh") },
+    { value: "Cry", icon: Frown, label: t("account.reaction.cry") },
+  ];
+  return (
+    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t("account.reaction.hint")}>
+      {options.map(({ value, icon: Icon, label }) => {
+        const active = reaction === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onReact(value)}
+            disabled={busy}
+            aria-pressed={active}
+            aria-label={label}
+            title={label}
+            className={`flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full border text-[11.5px] font-semibold transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
+              active
+                ? "border-action/40 bg-action/12 text-action"
+                : "border-hairline bg-card/60 text-muted hover:border-line-hover hover:bg-parchment hover:text-ink"
+            }`}
+          >
+            {busy && active ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <Icon
+                size={13.5}
+                strokeWidth={2.1}
+                fill={active && (value === "Heart" || value === "Like") ? "currentColor" : "none"}
+              />
+            )}
+            <span className="hidden sm:inline">{label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -198,6 +262,10 @@ function ImageDetail({
   item,
   domain,
   addState,
+  myReaction,
+  heartDelta,
+  reactionBusy,
+  onReact,
   onAdd,
   onClose,
   onPrev,
@@ -340,13 +408,24 @@ function ImageDetail({
         </header>
 
         <div className="flex shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          <Stat icon={Heart} value={image.stats.hearts} label={t("browse.stat.hearts")} />
+          <Stat
+            icon={Heart}
+            value={Math.max(0, image.stats.hearts + heartDelta)}
+            label={t("browse.stat.hearts")}
+          />
           <Stat icon={ThumbsUp} value={image.stats.likes} label={t("browse.stat.likes")} />
           <Stat
             icon={MessageCircle}
             value={image.stats.comments}
             label={t("browse.stat.comments")}
           />
+        </div>
+
+        <div className="shrink-0 border-b border-line-soft px-5 py-3">
+          <ReactionBar reaction={myReaction} busy={reactionBusy} onReact={onReact} />
+          <p className="mt-1.5 text-[10px] text-faint">
+            {t("account.reaction.hint")}
+          </p>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -496,7 +575,18 @@ function ModelDetail({
   maxNsfw,
   onAdd,
   onClose,
-}: Omit<CivitaiDetailProps, "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext"> & {
+}: Omit<
+  CivitaiDetailProps,
+  | "target"
+  | "onPrev"
+  | "onNext"
+  | "hasPrev"
+  | "hasNext"
+  | "myReaction"
+  | "heartDelta"
+  | "reactionBusy"
+  | "onReact"
+> & {
   item: BrowseModel;
 }) {
   const { t, formatDate } = useI18n();
@@ -731,6 +821,10 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           domain={props.domain}
           addState={props.addState}
           maxNsfw={props.maxNsfw}
+          myReaction={props.myReaction}
+          heartDelta={props.heartDelta}
+          reactionBusy={props.reactionBusy}
+          onReact={props.onReact}
           onAdd={props.onAdd}
           onClose={props.onClose}
           onPrev={props.onPrev}
@@ -755,6 +849,10 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.domain,
     props.addState,
     props.maxNsfw,
+    props.myReaction,
+    props.heartDelta,
+    props.reactionBusy,
+    props.onReact,
     props.onAdd,
     props.onPrev,
     props.onNext,

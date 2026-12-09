@@ -1,0 +1,670 @@
+//! Civitai account: profile, Buzz balance, reactions and the daily boost.
+//!
+//! Everything here runs in the Rust process, so the webview never talks to
+//! Civitai directly and the API key stays on the native side. The endpoints
+//! are the ones the site's own UI calls:
+//!
+//! * `GET  /api/v1/me`                              — profile
+//! * `GET  /api/v1/users?ids=<id>`                  — avatar lookup
+//! * `GET  /api/trpc/buzz.getBuzzAccount`           — blue/green/yellow pools
+//! * `POST /api/trpc/buzz.claimDailyBoostReward`    — the daily 25 Buzz
+//! * `POST /api/trpc/reaction.toggleWithPoints`     — Like/Heart/Laugh/Cry
+//!
+//! tRPC answers are wrapped in `result.data.json` (or an array of those for a
+//! batched call), so responses are parsed through [`trpc_payload`] instead of
+//! binding straight to a struct.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::io::Read;
+use std::path::Path;
+use std::time::Duration;
+
+const MAX_BODY: u64 = 4 * 1024 * 1024;
+const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const AVATAR_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
+
+/// Allowed reactions. `Dislike` is intentionally absent: Civitai rejects it
+/// for images and posts, and only the four positive ones earn Buzz.
+const REACTIONS: [&str; 4] = ["Like", "Heart", "Laugh", "Cry"];
+const ENTITY_TYPES: [&str; 2] = ["post", "image"];
+
+// ---------------------------------------------------------------- payloads
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct BuzzBalance {
+    pub blue: i64,
+    pub green: i64,
+    pub yellow: i64,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CivitaiProfile {
+    pub id: i64,
+    pub username: String,
+    /// Absolute CDN URL; empty when the account has no avatar.
+    pub avatar_url: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct AccountSnapshot {
+    /// False when no API key was saved yet.
+    pub has_token: bool,
+    pub profile: Option<CivitaiProfile>,
+    pub buzz: Option<BuzzBalance>,
+    /// `CIVITAI_AUTH` / `CIVITAI_SCOPE` / `CIVITAI_NETWORK` when the profile
+    /// could not be read; the header then falls back to the generic avatar.
+    pub profile_error: Option<String>,
+    /// Missing `BuzzRead` is common (older keys), so the profile still loads
+    /// and only the balance card explains what to fix.
+    pub buzz_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ReactionResult {
+    /// `Some` when the server told us the resulting state; `None` when the
+    /// response only carried the points.
+    pub active: Option<bool>,
+    pub buzz: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ClaimResult {
+    pub buzz: Option<i64>,
+    pub balance: Option<BuzzBalance>,
+    pub already_claimed: bool,
+}
+
+// ---------------------------------------------------------------- helpers
+
+fn host(domain: Option<&str>) -> &'static str {
+    match domain {
+        Some(d) if d.eq_ignore_ascii_case("red") => "https://civitai.red",
+        _ => "https://civitai.com",
+    }
+}
+
+fn agent(domain: Option<&str>) -> ureq::Agent {
+    let red = host(domain).ends_with(".red");
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(30))
+        .user_agent(if red { BROWSER_UA } else { "PromptShelf/0.3" })
+        .build()
+}
+
+fn api_key(dir: &Path) -> String {
+    crate::store::open(dir)
+        .and_then(|c| crate::store::read_settings(&c))
+        .map(|s| s.civitai_api_key.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn to_i64(value: &Value) -> Option<i64> {
+    if let Some(n) = value.as_i64() {
+        return Some(n);
+    }
+    if let Some(n) = value.as_u64() {
+        return i64::try_from(n).ok();
+    }
+    if let Some(n) = value.as_f64() {
+        return Some(n.round() as i64);
+    }
+    value
+        .as_str()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+}
+
+fn number_in(value: &Value) -> Option<i64> {
+    if let Some(n) = to_i64(value) {
+        return Some(n);
+    }
+    let obj = value.as_object()?;
+    for key in ["amount", "balance", "value", "points", "count", "total"] {
+        if let Some(n) = obj.get(key).and_then(to_i64) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+/// Walks arrays/objects looking for the first numeric value under any of
+/// `keys`. tRPC payloads change shape between releases, so a tolerant search
+/// beats a brittle struct for these few read-only fields.
+fn find_number(value: &Value, keys: &[&str]) -> Option<i64> {
+    match value {
+        Value::Array(items) => items.iter().find_map(|v| find_number(v, keys)),
+        Value::Object(obj) => {
+            for key in keys {
+                if let Some(v) = obj.get(*key) {
+                    if let Some(n) = number_in(v) {
+                        return Some(n);
+                    }
+                }
+            }
+            obj.values().find_map(|v| find_number(v, keys))
+        }
+        _ => None,
+    }
+}
+
+fn find_bool(value: &Value, keys: &[&str]) -> Option<bool> {
+    match value {
+        Value::Array(items) => items.iter().find_map(|v| find_bool(v, keys)),
+        Value::Object(obj) => {
+            for key in keys {
+                if let Some(v) = obj.get(*key).and_then(Value::as_bool) {
+                    return Some(v);
+                }
+            }
+            obj.values().find_map(|v| find_bool(v, keys))
+        }
+        _ => None,
+    }
+}
+
+/// `{result:{data:{json:…}}}` for one call, `[ … ]` for a batched one.
+fn trpc_payload(value: &Value) -> Option<&Value> {
+    match value {
+        Value::Array(items) => items.first().and_then(trpc_payload),
+        Value::Object(obj) => {
+            let result = obj.get("result")?;
+            if let Value::Array(items) = result {
+                return items.first().and_then(trpc_payload);
+            }
+            let data = result.get("data")?;
+            data.get("json").or(Some(data))
+        }
+        _ => None,
+    }
+}
+
+fn trpc_error_message(value: &Value) -> Option<String> {
+    let err = value.get("error")?;
+    let json = err.get("json").unwrap_or(err);
+    let message = json
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let code = json
+        .get("data")
+        .and_then(|d| d.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(format!("{code} {message}").trim().to_string())
+}
+
+fn redact(url: &str) -> String {
+    // Never log the token. The key travels only in a header, but be defensive
+    // about any future query-string form.
+    if let Some((head, _)) = url.split_once("token=") {
+        format!("{head}token=***")
+    } else {
+        url.to_string()
+    }
+}
+
+fn request_error(code: u16, body: &str) -> String {
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let detail = parsed
+        .as_ref()
+        .and_then(trpc_error_message)
+        .unwrap_or_default();
+    let lower = format!("{body} {detail}").to_lowercase();
+    match code {
+        401 => "CIVITAI_AUTH".to_string(),
+        403 => "CIVITAI_SCOPE".to_string(),
+        429 => "CIVITAI_RATE_LIMIT".to_string(),
+        404 => "CIVITAI_NOT_FOUND".to_string(),
+        _ if lower.contains("already") && lower.contains("claim") => {
+            "CIVITAI_ALREADY_CLAIMED".to_string()
+        }
+        _ => format!("CIVITAI_NETWORK: HTTP {code}: {}", body.chars().take(180).collect::<String>()),
+    }
+}
+
+fn read_body(resp: ureq::Response) -> Result<String, String> {
+    let mut body = String::new();
+    resp.into_reader()
+        .take(MAX_BODY)
+        .read_to_string(&mut body)
+        .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+    Ok(body)
+}
+
+fn finish(
+    result: Result<ureq::Response, ureq::Error>,
+    url: &str,
+) -> Result<Value, String> {
+    match result {
+        Ok(resp) => {
+            let body = read_body(resp)?;
+            serde_json::from_str(&body)
+                .map_err(|e| format!("CIVITAI_NETWORK: bad json from {}: {e}", redact(url)))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = read_body(resp).unwrap_or_default();
+            Err(request_error(code, &body))
+        }
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+fn get(host: &str, path: &str, key: &str, domain: Option<&str>) -> Result<Value, String> {
+    let url = format!("{host}{path}");
+    let mut req = agent(domain)
+        .get(&url)
+        .set("Accept", "application/json")
+        .set("x-client", "web")
+        .set("Origin", host)
+        .set("Referer", &format!("{host}/"))
+        .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+    if !key.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {key}"));
+    }
+    finish(req.call(), &url)
+}
+
+fn post(
+    host: &str,
+    path: &str,
+    key: &str,
+    body: &Value,
+    domain: Option<&str>,
+) -> Result<Value, String> {
+    let url = format!("{host}{path}");
+    let mut req = agent(domain)
+        .post(&url)
+        .set("Accept", "application/json")
+        .set("Content-Type", "application/json")
+        .set("x-client", "web")
+        .set("Origin", host)
+        .set("Referer", &format!("{host}/"))
+        .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+    if !key.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {key}"));
+    }
+    finish(req.send_string(&body.to_string()), &url)
+}
+
+// ---------------------------------------------------------------- profile
+
+fn avatar_url(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    format!("{AVATAR_CDN}/{raw}/width=96,optimized=true/avatar.jpeg")
+}
+
+fn profile_from_me(value: &Value) -> Option<CivitaiProfile> {
+    let obj = value.as_object()?;
+    let id = obj.get("id").and_then(to_i64)?;
+    let username = obj
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("Civitai user")
+        .to_string();
+    let avatar = obj
+        .get("avatarUrl")
+        .or_else(|| obj.get("avatar_url"))
+        .or_else(|| obj.get("avatar"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(CivitaiProfile {
+        id,
+        username,
+        avatar_url: avatar_url(avatar),
+    })
+}
+
+fn user_avatar(value: &Value, id: i64) -> Option<String> {
+    let items = value.get("items").and_then(Value::as_array)?;
+    let item = items.iter().find(|v| {
+        v.get("id")
+            .and_then(to_i64)
+            .map(|x| x == id)
+            .unwrap_or(false)
+    })?;
+    let raw = item
+        .get("avatarUrl")
+        .or_else(|| item.get("avatar_url"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(avatar_url(raw))
+}
+
+fn fetch_profile(dir: &Path, domain: Option<&str>) -> Result<CivitaiProfile, String> {
+    let key = api_key(dir);
+    if key.is_empty() {
+        return Err("CIVITAI_NO_TOKEN".to_string());
+    }
+    let host = host(domain);
+    let me = get(host, "/api/v1/me", &key, domain)?;
+    let mut profile =
+        profile_from_me(&me).ok_or_else(|| "CIVITAI_AUTH".to_string())?;
+    if profile.avatar_url.is_empty() {
+        let path = format!("/api/v1/users?ids={}", profile.id);
+        if let Ok(users) = get(host, &path, &key, domain) {
+            if let Some(avatar) = user_avatar(&users, profile.id) {
+                profile.avatar_url = avatar;
+            }
+        }
+    }
+    Ok(profile)
+}
+
+// ---------------------------------------------------------------- buzz
+
+fn parse_balance(value: &Value) -> Option<BuzzBalance> {
+    let payload = trpc_payload(value).unwrap_or(value);
+    // The field names have been stable; tolerate the pools arriving inside a
+    // wrapper object (`{account:{blue…}}`) by searching one level down.
+    let obj = payload
+        .as_object()
+        .or_else(|| payload.get("account").and_then(Value::as_object))
+        .or_else(|| payload.get("balance").and_then(Value::as_object))?;
+    let blue = obj.get("blue").and_then(number_in)?;
+    let green = obj.get("green").and_then(number_in)?;
+    let yellow = obj.get("yellow").and_then(number_in)?;
+    Some(BuzzBalance {
+        blue,
+        green,
+        yellow,
+    })
+}
+
+fn fetch_buzz(dir: &Path, domain: Option<&str>) -> Result<BuzzBalance, String> {
+    let key = api_key(dir);
+    if key.is_empty() {
+        return Err("CIVITAI_NO_TOKEN".to_string());
+    }
+    let value = get(
+        host(domain),
+        "/api/trpc/buzz.getBuzzAccount",
+        &key,
+        domain,
+    )?;
+    parse_balance(&value).ok_or_else(|| "CIVITAI_NETWORK: unexpected Buzz payload".to_string())
+}
+
+// ---------------------------------------------------------------- commands
+
+#[tauri::command]
+pub async fn civitai_account(
+    state: tauri::State<'_, crate::AppState>,
+    domain: Option<String>,
+) -> Result<AccountSnapshot, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let d = domain.as_deref();
+        if api_key(&dir).is_empty() {
+            return Ok(AccountSnapshot {
+                has_token: false,
+                profile: None,
+                buzz: None,
+                profile_error: None,
+                buzz_error: None,
+            });
+        }
+        let (profile, profile_error) = match fetch_profile(&dir, d) {
+            Ok(p) => (Some(p), None),
+            Err(e) => (None, Some(e)),
+        };
+        // An invalid key would fail every endpoint; the profile error already
+        // explains it, so skip the second round-trip.
+        let skip_buzz = profile_error
+            .as_deref()
+            .map(|e| e.contains("CIVITAI_AUTH") || e.contains("CIVITAI_NO_TOKEN"))
+            .unwrap_or(false);
+        let (buzz, buzz_error) = if skip_buzz {
+            (None, None)
+        } else {
+            match fetch_buzz(&dir, d) {
+                Ok(b) => (Some(b), None),
+                Err(e) => (None, Some(e)),
+            }
+        };
+        Ok(AccountSnapshot {
+            has_token: true,
+            profile,
+            buzz,
+            profile_error,
+            buzz_error,
+        })
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_claim_daily_boost(
+    state: tauri::State<'_, crate::AppState>,
+    domain: Option<String>,
+) -> Result<ClaimResult, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let d = domain.as_deref();
+        let key = api_key(&dir);
+        if key.is_empty() {
+            return Err("CIVITAI_NO_TOKEN".to_string());
+        }
+        let host = host(d);
+        let body = json!({ "json": { "authed": true } });
+        let claimed = post(host, "/api/trpc/buzz.claimDailyBoostReward", &key, &body, d);
+        let (buzz, already_claimed) = match claimed {
+            Ok(value) => {
+                let buzz =
+                    find_number(&value, &["buzz", "points", "amount", "reward", "awarded"]);
+                let already = find_bool(&value, &["alreadyClaimed", "already_claimed"])
+                    .unwrap_or(false)
+                    || !find_bool(&value, &["claimed"]).unwrap_or(true);
+                (buzz, already)
+            }
+            Err(e) if e.contains("ALREADY_CLAIMED") => (None, true),
+            Err(e) => return Err(e),
+        };
+        let balance = fetch_buzz(&dir, d).ok();
+        Ok(ClaimResult {
+            buzz,
+            balance,
+            already_claimed,
+        })
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn civitai_toggle_reaction(
+    state: tauri::State<'_, crate::AppState>,
+    entity_id: i64,
+    entity_type: String,
+    reaction: String,
+    domain: Option<String>,
+) -> Result<ReactionResult, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let d = domain.as_deref();
+        let key = api_key(&dir);
+        if key.is_empty() {
+            return Err("CIVITAI_NO_TOKEN".to_string());
+        }
+        let entity_type = entity_type.to_lowercase();
+        if !ENTITY_TYPES.contains(&entity_type.as_str()) {
+            return Err("CIVITAI_BAD_INPUT: entity_type".to_string());
+        }
+        if !REACTIONS.contains(&reaction.as_str()) {
+            return Err("CIVITAI_BAD_INPUT: reaction".to_string());
+        }
+        let body = json!({
+            "json": {
+                "entityId": entity_id,
+                "entityType": entity_type,
+                "reaction": reaction,
+                "waitForPoints": true,
+                "authed": true
+            }
+        });
+        let value = post(
+            host(d),
+            "/api/trpc/reaction.toggleWithPoints",
+            &key,
+            &body,
+            d,
+        )?;
+        Ok(ReactionResult {
+            active: find_bool(&value, &["active", "reacted", "isReacted", "hasReacted"]),
+            buzz: find_number(&value, &["points", "buzz", "amount", "reward", "awarded"]),
+        })
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+// ---------------------------------------------------------------- tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_buzz_from_trpc_envelope() {
+        let value = json!({
+            "result": { "data": { "json": { "blue": 12, "green": 4, "yellow": 25 } } }
+        });
+        assert_eq!(
+            parse_balance(&value),
+            Some(BuzzBalance {
+                blue: 12,
+                green: 4,
+                yellow: 25
+            })
+        );
+    }
+
+    #[test]
+    fn reads_buzz_from_batched_envelope() {
+        let value = json!([
+            { "result": { "data": { "json": { "blue": 1, "green": 2, "yellow": 3 } } } }
+        ]);
+        assert_eq!(
+            parse_balance(&value),
+            Some(BuzzBalance {
+                blue: 1,
+                green: 2,
+                yellow: 3
+            })
+        );
+    }
+
+    #[test]
+    fn tolerates_string_pools() {
+        let value = json!({ "result": { "data": { "json": { "blue": "7", "green": 0, "yellow": "18" } } } });
+        assert_eq!(
+            parse_balance(&value),
+            Some(BuzzBalance {
+                blue: 7,
+                green: 0,
+                yellow: 18
+            })
+        );
+    }
+
+    #[test]
+    fn finds_reaction_points_and_state() {
+        let value = json!({
+            "result": { "data": { "json": {
+                "active": true,
+                "buzzTransaction": { "amount": 2 }
+            } } }
+        });
+        assert_eq!(
+            find_number(&value, &["points", "buzz", "amount", "reward", "awarded"]),
+            Some(2)
+        );
+        assert_eq!(
+            find_bool(&value, &["active", "reacted", "isReacted", "hasReacted"]),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn normalizes_avatar_uuids() {
+        assert_eq!(
+            avatar_url("6046154e-6d32-4500-8772-602edb4a4600"),
+            "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/6046154e-6d32-4500-8772-602edb4a4600/width=96,optimized=true/avatar.jpeg"
+        );
+        assert_eq!(
+            avatar_url("https://example.com/a.png"),
+            "https://example.com/a.png"
+        );
+        assert_eq!(avatar_url(""), "");
+    }
+
+    #[test]
+    fn reads_me_payload() {
+        let profile = profile_from_me(&json!({
+            "id": 42,
+            "username": "artist",
+            "avatarUrl": "abc"
+        }))
+        .unwrap();
+        assert_eq!(profile.id, 42);
+        assert_eq!(profile.username, "artist");
+        assert!(profile.avatar_url.ends_with("/abc/width=96,optimized=true/avatar.jpeg"));
+    }
+
+    #[test]
+    fn classifies_errors() {
+        assert_eq!(request_error(401, ""), "CIVITAI_AUTH");
+        assert_eq!(request_error(403, ""), "CIVITAI_SCOPE");
+        assert_eq!(request_error(429, ""), "CIVITAI_RATE_LIMIT");
+        assert_eq!(
+            request_error(400, "You already claimed today's reward"),
+            "CIVITAI_ALREADY_CLAIMED"
+        );
+    }
+
+    #[test]
+    fn picks_the_first_user_avatar() {
+        let value = json!({
+            "items": [
+                { "id": 1, "avatarUrl": "one" },
+                { "id": 2, "avatarUrl": "two" }
+            ]
+        });
+        assert!(user_avatar(&value, 2)
+            .unwrap()
+            .contains("/two/width=96,optimized=true/avatar.jpeg"));
+        assert_eq!(user_avatar(&value, 3), None);
+    }
+
+    #[test]
+    fn reads_trpc_error_message() {
+        let value = json!({
+            "error": { "json": { "message": "Please use the public API instead", "data": { "code": "UNAUTHORIZED" } } }
+        });
+        assert_eq!(
+            trpc_error_message(&value).unwrap(),
+            "UNAUTHORIZED Please use the public API instead"
+        );
+    }
+
+    #[test]
+    fn redacts_token_in_logs() {
+        assert_eq!(
+            redact("https://x/api?token=secret"),
+            "https://x/api?token=***"
+        );
+    }
+}

@@ -29,8 +29,16 @@ import {
   type BrowseImportOutcome,
   type BrowseModel,
 } from "../lib/civitaiBrowse";
+import {
+  accountApi,
+  accountErrorKind,
+  type AccountSnapshot,
+  type BuzzReaction,
+  type ReactionEntity,
+} from "../lib/civitaiAccount";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
+import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
 import {
   BrowseFilterSheet,
   type BrowseFilterKey,
@@ -334,14 +342,22 @@ function ImageTile({
   image,
   index,
   addState,
+  myReaction,
+  heartDelta,
+  reacting,
   onOpen,
   onAdd,
+  onReact,
 }: {
   image: BrowseImage;
   index: number;
   addState: BrowseAddState;
+  myReaction: BuzzReaction | null;
+  heartDelta: number;
+  reacting: boolean;
   onOpen: () => void;
   onAdd: () => void;
+  onReact: (reaction: BuzzReaction) => void;
 }) {
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
@@ -413,12 +429,33 @@ function ImageTile({
             </span>
           )}
         </div>
-        {image.stats.hearts > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/35 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-white/70 backdrop-blur-md">
-            <Heart size={10.5} strokeWidth={2.4} />
-            {compactCount(image.stats.hearts)}
-          </span>
-        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onReact("Heart");
+          }}
+          disabled={reacting}
+          aria-pressed={myReaction === "Heart"}
+          aria-label={t("account.reaction.heart")}
+          title={t("account.reaction.heart")}
+          className={`pointer-events-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium tabular-nums backdrop-blur-md transition-[background-color,color,border-color,transform] duration-200 active:scale-95 disabled:opacity-60 ${
+            myReaction === "Heart"
+              ? "border-white/25 bg-white/20 text-white"
+              : "border-white/10 bg-black/35 text-white/70 hover:border-white/20 hover:bg-black/55 hover:text-white"
+          }`}
+        >
+          {reacting ? (
+            <Loader2 size={10.5} className="spin" />
+          ) : (
+            <Heart
+              size={10.5}
+              strokeWidth={2.4}
+              fill={myReaction === "Heart" ? "currentColor" : "none"}
+            />
+          )}
+          {compactCount(Math.max(0, image.stats.hearts + heartDelta))}
+        </button>
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex translate-y-2 flex-col gap-2.5 p-3 opacity-0 transition-[opacity,transform] duration-300 ease-[var(--ease-spring)] group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
@@ -669,10 +706,101 @@ export function CivitaiBrowser({
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
 
+  // Account + reactions. The reaction map is keyed by `image:<id>` / `post:<id>`
+  // so the card wall and the detail panel always agree on what is pressed.
+  const [account, setAccount] = useState<AccountSnapshot | null>(null);
+  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [reactions, setReactions] = useState<Record<string, BuzzReaction | null>>({});
+  const [reactionBusy, setReactionBusy] = useState<Record<string, boolean>>({});
+  const [heartDeltas, setHeartDeltas] = useState<Record<string, number>>({});
+
   const seq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const wall = useWallColumns();
+
+  // ------------------------------------------------------------ account
+
+  const refreshAccount = useCallback(async () => {
+    setAccountLoading(true);
+    try {
+      setAccount(await accountApi.snapshot(domain));
+    } catch (e) {
+      setAccount({
+        has_token: true,
+        profile: null,
+        buzz: null,
+        profile_error: String(e),
+        buzz_error: null,
+      });
+    } finally {
+      setAccountLoading(false);
+    }
+  }, [domain]);
+
+  useEffect(() => {
+    void refreshAccount();
+  }, [refreshAccount]);
+
+  const react = useCallback(
+    async (entityType: ReactionEntity, entityId: number, reaction: BuzzReaction) => {
+      const key = `${entityType}:${entityId}`;
+      if (reactionBusy[key]) return;
+      const previous = reactions[key] ?? null;
+      setReactionBusy((prev) => ({ ...prev, [key]: true }));
+      try {
+        const result = await accountApi.toggleReaction(
+          domain,
+          entityId,
+          entityType,
+          reaction,
+        );
+        const next: BuzzReaction | null =
+          result.active != null
+            ? result.active
+              ? reaction
+              : null
+            : previous === reaction
+              ? null
+              : reaction;
+        setReactions((prev) => ({ ...prev, [key]: next }));
+        if (next !== previous) {
+          setHeartDeltas((prev) => {
+            const diff =
+              (next === "Heart" ? 1 : 0) - (previous === "Heart" ? 1 : 0);
+            if (diff === 0) return prev;
+            return { ...prev, [key]: (prev[key] ?? 0) + diff };
+          });
+        }
+        if (result.buzz != null && result.buzz > 0) {
+          toast(t("account.reaction.earned", { n: result.buzz }));
+        } else if (next === null) {
+          toast(t("account.reaction.removed"), "info");
+        } else {
+          toast(t("account.reaction.done"));
+        }
+      } catch (e) {
+        const kind = accountErrorKind(e);
+        const text =
+          kind === "noToken"
+            ? t("account.reaction.noToken")
+            : kind === "scope"
+              ? t("account.reaction.scope")
+              : kind === "rate"
+                ? t("account.reaction.rate")
+                : t("account.reaction.error");
+        toast(text, "error");
+      } finally {
+        setReactionBusy((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+    },
+    [domain, reactionBusy, reactions, t, toast],
+  );
 
   // Save after every change, so leaving Explore — or quitting the app while
   // it is open — cannot drop the last adjustment.
@@ -1317,6 +1445,15 @@ export function CivitaiBrowser({
             })}
           </div>
 
+          <CivitaiAccountButton
+            snapshot={account}
+            loading={accountLoading}
+            onClick={() => {
+              setAccountOpen(true);
+              void refreshAccount();
+            }}
+          />
+
           <button
             type="button"
             onClick={onOpenSettings}
@@ -1455,11 +1592,21 @@ export function CivitaiBrowser({
                           image={target.item}
                           index={index}
                           addState={addStateOf("images", target.item.id)}
+                          myReaction={
+                            reactions[`image:${target.item.id}`] ?? null
+                          }
+                          heartDelta={heartDeltas[`image:${target.item.id}`] ?? 0}
+                          reacting={Boolean(
+                            reactionBusy[`image:${target.item.id}`],
+                          )}
                           onOpen={() => setSelectedId(target.item.id)}
                           onAdd={() =>
                             void add("images", target.item.id, () =>
                               onAddImage(target.item.id, domain),
                             )
+                          }
+                          onReact={(reaction) =>
+                            void react("image", target.item.id, reaction)
                           }
                         />
                       ) : (
@@ -1521,6 +1668,26 @@ export function CivitaiBrowser({
               domain={domain}
               addState={targetAddState}
               maxNsfw={nsfwLimitOf(tab === "images" ? imageNsfw : modelNsfw)}
+              myReaction={
+                selected.kind === "image"
+                  ? reactions[`image:${selected.item.id}`] ?? null
+                  : null
+              }
+              heartDelta={
+                selected.kind === "image"
+                  ? heartDeltas[`image:${selected.item.id}`] ?? 0
+                  : 0
+              }
+              reactionBusy={
+                selected.kind === "image"
+                  ? Boolean(reactionBusy[`image:${selected.item.id}`])
+                  : false
+              }
+              onReact={(reaction) => {
+                if (selected.kind === "image") {
+                  void react("image", selected.item.id, reaction);
+                }
+              }}
               onAdd={() => {
                 if (selected.kind === "image") {
                   void add("images", selected.item.id, () =>
@@ -1560,6 +1727,16 @@ export function CivitaiBrowser({
         onChange={setFilterValue}
         onReset={resetFilters}
         dirty={tab === "images" ? imageDirty : modelDirty}
+      />
+
+      <CivitaiAccountDialog
+        open={accountOpen}
+        snapshot={account}
+        loading={accountLoading}
+        domain={domain}
+        onClose={() => setAccountOpen(false)}
+        onRefresh={refreshAccount}
+        onOpenSettings={onOpenSettings}
       />
     </div>
   );
