@@ -703,8 +703,7 @@ fn run(data_dir: &std::path::Path, url: &str) -> Result<CivitaiImport, String> {
     let source_key = crate::dedup::civitai_key(kind, &id);
     let agent = agent();
     let api_key: String = crate::store::open(data_dir)
-        .and_then(|c| crate::store::read_settings(&c))
-        .map(|s| s.civitai_api_key)
+        .and_then(|c| crate::store::read_civitai_key(&c))
         .unwrap_or_default();
 
     let mut post: Option<Value> = None;
@@ -1092,7 +1091,11 @@ fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport,
     let (model_id, version_id) = parse_model_link(url)?;
     let agent = agent();
     let (api_key, lora_previews): (String, u32) = crate::store::open(data_dir)
-        .and_then(|c| crate::store::read_settings(&c).map(|s| (s.civitai_api_key, s.lora_previews)))
+        .and_then(|c| {
+            let key = crate::store::read_civitai_key(&c)?;
+            let previews = crate::store::read_settings(&c)?.lora_previews;
+            Ok((key, previews))
+        })
         .unwrap_or_else(|_| (String::new(), 0));
 
     let path = format!("/api/v1/models/{model_id}");
@@ -1276,9 +1279,7 @@ fn save_workflow(dir: &Path, card_id: &str) -> Result<String, String> {
         )
         .optional()
         .map_err(es)?;
-    let api_key: String = crate::store::read_settings(&conn)
-        .map(|s| s.civitai_api_key)
-        .unwrap_or_default();
+    let api_key: String = crate::store::read_civitai_key(&conn).unwrap_or_default();
     let (summary, source_key) = row.ok_or_else(|| "CARD_NOT_FOUND".to_string())?;
     let mut info: WorkflowInfo =
         serde_json::from_str(&summary).map_err(|_| "CIVITAI_NO_WORKFLOW".to_string())?;

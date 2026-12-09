@@ -205,8 +205,7 @@ fn agent(domain: Option<&str>) -> ureq::Agent {
 
 fn api_key(dir: &Path) -> String {
     crate::store::open(dir)
-        .and_then(|c| crate::store::read_settings(&c))
-        .map(|s| s.civitai_api_key)
+        .and_then(|c| crate::store::read_civitai_key(&c))
         .unwrap_or_default()
 }
 

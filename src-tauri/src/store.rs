@@ -381,7 +381,7 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                     s.card_style = v;
                 }
             }
-            "civitai_api_key" => s.civitai_api_key = v,
+            "civitai_api_key" => s.civitai_api_key_set = !v.trim().is_empty(),
             "lora_previews" => {
                 if let Ok(n) = v.parse::<u32>() {
                     // 0 = all available; the UI keeps the floor at 1
@@ -401,6 +401,20 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
         }
     }
     Ok(s)
+}
+
+/// Reads the CivitAI API key for backend HTTP clients. The key itself is never
+/// part of [`AppSettings`], so it cannot leak into the webview.
+pub fn read_civitai_key(conn: &Connection) -> Result<String, String> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'civitai_api_key'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(es)?;
+    Ok(value.unwrap_or_default().trim().to_string())
 }
 
 fn put_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {

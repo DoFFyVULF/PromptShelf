@@ -391,6 +391,7 @@ export const en = {
   "settings.civitaiKey.show": "Show key",
   "settings.civitaiKey.hide": "Hide key",
   "settings.civitaiKey.edit": "Edit key",
+  "settings.civitaiKey.remove": "Remove key",
   "settings.civitaiKey.empty": "Not set",
   "settings.civitaiKey.hint": "Optional. Only needed when some images refuse to import (region or age restrictions). Create one at civitai.com → Account settings → API Keys.",
 

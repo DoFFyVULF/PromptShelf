@@ -400,8 +400,10 @@ pub struct AppSettings {
     pub dark_variant: String,
     /// Card language for both shelves: "classic" paper cards or "explore" wall.
     pub card_style: String,
-    /// CivitAI API key for gated/region-filtered image fetches ("" → none).
-    pub civitai_api_key: String,
+    /// Whether a CivitAI API key is stored. The key itself never leaves the
+    /// backend: it is written through [`SettingsPatch`] and read directly from
+    /// SQLite by the HTTP clients.
+    pub civitai_api_key_set: bool,
     /// Preview images imported per lora model page (0 = all; 1 by default).
     pub lora_previews: u32,
     /// Check GitHub releases for a new version at startup (deferred to idle).
@@ -537,7 +539,7 @@ pub fn app_settings_default() -> AppSettings {
         theme: "system".to_string(),
         dark_variant: "classic".to_string(),
         card_style: "classic".to_string(),
-        civitai_api_key: String::new(),
+        civitai_api_key_set: false,
         lora_previews: 1,
         update_auto_check: true,
         translate_lang: String::new(),

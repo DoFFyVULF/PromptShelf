@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Download, Upload, FolderOpen, Loader2, Eye, EyeOff, Pencil, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
+import { Download, Upload, FolderOpen, Loader2, Pencil, Trash2, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
 import { save as saveFileDialog, open as openFileDialog, message } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "../i18n";
@@ -104,17 +104,19 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   useEffect(() => {
     getVersion().then(setVersion).catch(() => undefined);
   }, []);
-  // API key display: masked by default; the eye reveals it, the pencil edits it.
-  const [keyRevealed, setKeyRevealed] = useState(false);
+  // API key: the stored value never reaches the webview, so this field is
+  // write-only — it starts empty and only saves when the user commits a value.
   const [keyEditing, setKeyEditing] = useState(false);
-  const keyBeforeEdit = useRef("");
+  const [keyInput, setKeyInput] = useState("");
+  const keyCancelRef = useRef(false);
   const keyInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setDraft(settings);
-      setKeyRevealed(false);
       setKeyEditing(false);
+      setKeyInput("");
+      keyCancelRef.current = false;
     }
   }, [open, settings]);
 
@@ -152,7 +154,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   }, [open, focusSection]);
 
   const save = useCallback(
-    async (next: AppSettings) => {
+    async (next: AppSettings, apiKey?: string) => {
       setSaving(true);
       try {
         const s = await api.setSettings({
@@ -164,7 +166,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           theme: next.theme,
           dark_variant: next.dark_variant,
           card_style: next.card_style,
-          civitai_api_key: next.civitai_api_key ?? "",
+          ...(apiKey !== undefined ? { civitai_api_key: apiKey } : {}),
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
           translate_lang: next.translate_lang ?? ""
@@ -190,29 +192,34 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   );
 
   const startKeyEdit = useCallback(() => {
-    keyBeforeEdit.current = draft.civitai_api_key ?? "";
+    keyCancelRef.current = false;
+    setKeyInput("");
     setKeyEditing(true);
-    setKeyRevealed(true);
-    window.setTimeout(() => {
-      keyInputRef.current?.focus();
-      keyInputRef.current?.select();
-    }, 30);
-  }, [draft.civitai_api_key]);
+    window.setTimeout(() => keyInputRef.current?.focus(), 30);
+  }, []);
 
   const commitKey = useCallback(() => {
-    const v = (draft.civitai_api_key ?? "").trim();
-    if (v !== (keyBeforeEdit.current || "").trim()) {
-      update({ civitai_api_key: v });
+    if (keyCancelRef.current) {
+      keyCancelRef.current = false;
+      return;
     }
+    const value = keyInput.trim();
     setKeyEditing(false);
-    setKeyRevealed(false);
-  }, [draft.civitai_api_key, update]);
+    setKeyInput("");
+    // An empty input is treated as "cancel": the stored key stays untouched.
+    if (!value) return;
+    void save(draft, value);
+  }, [draft, keyInput, save]);
 
   const cancelKeyEdit = useCallback(() => {
-    setDraft((d) => ({ ...d, civitai_api_key: keyBeforeEdit.current }));
+    keyCancelRef.current = true;
+    setKeyInput("");
     setKeyEditing(false);
-    setKeyRevealed(false);
   }, []);
+
+  const removeKey = useCallback(() => {
+    void save(draft, "");
+  }, [draft, save]);
 
   const doExport = useCallback(async () => {
     try {
@@ -691,8 +698,8 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                     ref={keyInputRef}
                     id="settings-civitai-key"
                     type="text"
-                    value={draft.civitai_api_key ?? ""}
-                    onChange={(e) => setDraft({ ...draft, civitai_api_key: e.target.value })}
+                    value={keyInput}
+                    onChange={(e) => setKeyInput(e.target.value)}
                     onBlur={commitKey}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -711,30 +718,24 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                 </div>
               ) : (
                 <>
-                  <code
-                    className="min-w-0 flex-1 truncate rounded-lg bg-parchment px-3 py-2 font-mono text-[11.5px] text-muted select-text"
-                    title={keyRevealed ? (draft.civitai_api_key || undefined) : undefined}
-                  >
-                    {draft.civitai_api_key ? (
-                      keyRevealed ? (
-                        draft.civitai_api_key
-                      ) : (
-                        "••••••••••"
-                      )
+                  <code className="min-w-0 flex-1 truncate rounded-lg bg-parchment px-3 py-2 font-mono text-[11.5px] text-muted select-text">
+                    {draft.civitai_api_key_set ? (
+                      "••••••••••"
                     ) : (
                       <span className="text-faint">{t("settings.civitaiKey.empty")}</span>
                     )}
                   </code>
-                  <button
-                    type="button"
-                    className="btn-icon press shrink-0 cursor-pointer"
-                    aria-label={keyRevealed ? t("settings.civitaiKey.hide") : t("settings.civitaiKey.show")}
-                    title={keyRevealed ? t("settings.civitaiKey.hide") : t("settings.civitaiKey.show")}
-                    disabled={!draft.civitai_api_key}
-                    onClick={() => setKeyRevealed((v) => !v)}
-                  >
-                    {keyRevealed ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
+                  {draft.civitai_api_key_set && (
+                    <button
+                      type="button"
+                      className="btn-icon press shrink-0 cursor-pointer"
+                      aria-label={t("settings.civitaiKey.remove")}
+                      title={t("settings.civitaiKey.remove")}
+                      onClick={removeKey}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-icon press shrink-0 cursor-pointer"

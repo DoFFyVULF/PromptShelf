@@ -391,6 +391,7 @@ export const ru: Record<DictKey, string> = {
   "settings.civitaiKey.show": "Показать ключ",
   "settings.civitaiKey.hide": "Скрыть ключ",
   "settings.civitaiKey.edit": "Изменить ключ",
+  "settings.civitaiKey.remove": "Удалить ключ",
   "settings.civitaiKey.empty": "Не задан",
   "settings.civitaiKey.hint": "Необязателен. Нужен, только если отдельные изображения не импортируются (региональные или возрастные ограничения). Создаётся на civitai.com → Account settings → API Keys.",
 

@@ -44,7 +44,7 @@ const POOLS: { key: keyof BuzzBalance; dot: string; label: "blue" | "green" | "y
   { key: "yellow", dot: "#e8c05a", label: "yellow" },
 ];
 
-/** The header control: the account's avatar once a key is saved, a quiet
+/** The header control: avatar + nickname once a profile is known, a quiet
  *  outline glyph otherwise. The little dot is the "account is linked" cue. */
 export function CivitaiAccountButton({
   snapshot,
@@ -58,12 +58,11 @@ export function CivitaiAccountButton({
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const profile = snapshot?.profile;
-  const title = profile
-    ? t("account.open")
-    : snapshot?.has_token
-      ? t("account.open")
-      : t("account.connect");
+  const title = snapshot?.has_token ? t("account.open") : t("account.connect");
   const avatar = profile?.avatar_url ?? "";
+  const name = profile?.username?.trim() ?? "";
+  const dotClass =
+    snapshot?.profile_error != null ? "bg-gold" : "bg-leaf-icon";
 
   useEffect(() => setFailed(false), [avatar]);
 
@@ -73,26 +72,41 @@ export function CivitaiAccountButton({
       onClick={onClick}
       aria-label={title}
       title={title}
-      className="press relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-hairline bg-card/55 text-muted transition-colors hover:border-line-hover hover:text-ink"
+      className={`press flex h-8 shrink-0 cursor-pointer items-center rounded-full border border-hairline bg-card/55 text-muted transition-colors hover:border-line-hover hover:text-ink ${
+        name ? "gap-2 pr-3 pl-1" : "w-8 justify-center"
+      }`}
     >
-      {loading && !snapshot ? (
-        <Loader2 size={14} className="spin" />
-      ) : avatar && !failed ? (
-        <img
-          src={avatar}
-          alt=""
-          draggable={false}
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <UserRound size={15} strokeWidth={2.1} />
-      )}
-      {snapshot?.has_token && !loading && (
-        <span
-          className="absolute right-0 bottom-0 h-2 w-2 rounded-full bg-leaf-icon ring-2 ring-canvas"
-          aria-hidden
-        />
+      <span
+        className={`relative flex shrink-0 items-center justify-center ${
+          name ? "h-6 w-6" : "h-8 w-8"
+        }`}
+      >
+        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-parchment">
+          {loading && !snapshot ? (
+            <Loader2 size={14} className="spin" />
+          ) : avatar && !failed ? (
+            <img
+              src={avatar}
+              alt=""
+              draggable={false}
+              onError={() => setFailed(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <UserRound size={name ? 13 : 15} strokeWidth={2.1} />
+          )}
+        </span>
+        {snapshot?.has_token && !loading && (
+          <span
+            className={`absolute right-0 bottom-0 h-2 w-2 rounded-full ring-2 ring-canvas ${dotClass}`}
+            aria-hidden
+          />
+        )}
+      </span>
+      {name && (
+        <span className="hidden max-w-[112px] truncate text-[12px] font-medium text-ink lg:inline">
+          {name}
+        </span>
       )}
     </button>
   );

@@ -95,8 +95,7 @@ fn agent(domain: Option<&str>) -> ureq::Agent {
 
 fn api_key(dir: &Path) -> String {
     crate::store::open(dir)
-        .and_then(|c| crate::store::read_settings(&c))
-        .map(|s| s.civitai_api_key.trim().to_string())
+        .and_then(|c| crate::store::read_civitai_key(&c))
         .unwrap_or_default()
 }
 
@@ -194,6 +193,41 @@ fn trpc_error_message(value: &Value) -> Option<String> {
     Some(format!("{code} {message}").trim().to_string())
 }
 
+/// tRPC sometimes answers `200 OK` with an `error` envelope (notably for
+/// batched calls), so map that shape to the same codes as HTTP failures.
+fn wrapped_error(value: &Value) -> Option<String> {
+    let err = value.get("error")?;
+    let json = err.get("json").unwrap_or(err);
+    let message = json.get("message").and_then(Value::as_str).unwrap_or_default();
+    let code = json
+        .get("data")
+        .and_then(|d| d.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let status = json
+        .get("data")
+        .and_then(|d| d.get("httpStatus"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u16;
+    let lower = format!("{code} {message}").to_lowercase();
+    let mapped = if status == 401 || lower.contains("unauthorized") {
+        "CIVITAI_AUTH"
+    } else if status == 403 || lower.contains("forbidden") || lower.contains("scope") {
+        "CIVITAI_SCOPE"
+    } else if status == 429 || lower.contains("too many") || lower.contains("rate limit") {
+        "CIVITAI_RATE_LIMIT"
+    } else if lower.contains("already") && (lower.contains("claim") || lower.contains("reward")) {
+        "CIVITAI_ALREADY_CLAIMED"
+    } else {
+        "CIVITAI_NETWORK"
+    };
+    Some(if mapped == "CIVITAI_NETWORK" {
+        format!("CIVITAI_NETWORK: {code} {message}").trim().to_string()
+    } else {
+        mapped.to_string()
+    })
+}
+
 fn redact(url: &str) -> String {
     // Never log the token. The key travels only in a header, but be defensive
     // about any future query-string form.
@@ -239,8 +273,12 @@ fn finish(
     match result {
         Ok(resp) => {
             let body = read_body(resp)?;
-            serde_json::from_str(&body)
-                .map_err(|e| format!("CIVITAI_NETWORK: bad json from {}: {e}", redact(url)))
+            let value: Value = serde_json::from_str(&body)
+                .map_err(|e| format!("CIVITAI_NETWORK: bad json from {}: {e}", redact(url)))?;
+            if let Some(e) = wrapped_error(&value) {
+                return Err(e);
+            }
+            Ok(value)
         }
         Err(ureq::Error::Status(code, resp)) => {
             let body = read_body(resp).unwrap_or_default();
@@ -250,19 +288,33 @@ fn finish(
     }
 }
 
-fn get(host: &str, path: &str, key: &str, domain: Option<&str>) -> Result<Value, String> {
-    let url = format!("{host}{path}");
-    let mut req = agent(domain)
-        .get(&url)
-        .set("Accept", "application/json")
-        .set("x-client", "web")
-        .set("Origin", host)
-        .set("Referer", &format!("{host}/"))
-        .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
-    if !key.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {key}"));
+/// Civitai answers `429` with a Retry-After hint; one short pause is enough to
+/// absorb the usual burst limit without showing the user an error.
+fn with_retry<T>(mut call: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    match call() {
+        Err(e) if e.contains("CIVITAI_RATE_LIMIT") => {
+            std::thread::sleep(Duration::from_millis(1500));
+            call()
+        }
+        other => other,
     }
-    finish(req.call(), &url)
+}
+
+fn get(host: &str, path: &str, key: &str, domain: Option<&str>) -> Result<Value, String> {
+    with_retry(|| {
+        let url = format!("{host}{path}");
+        let mut req = agent(domain)
+            .get(&url)
+            .set("Accept", "application/json")
+            .set("x-client", "web")
+            .set("Origin", host)
+            .set("Referer", &format!("{host}/"))
+            .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+        if !key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {key}"));
+        }
+        finish(req.call(), &url)
+    })
 }
 
 fn post(
@@ -272,19 +324,21 @@ fn post(
     body: &Value,
     domain: Option<&str>,
 ) -> Result<Value, String> {
-    let url = format!("{host}{path}");
-    let mut req = agent(domain)
-        .post(&url)
-        .set("Accept", "application/json")
-        .set("Content-Type", "application/json")
-        .set("x-client", "web")
-        .set("Origin", host)
-        .set("Referer", &format!("{host}/"))
-        .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
-    if !key.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {key}"));
-    }
-    finish(req.send_string(&body.to_string()), &url)
+    with_retry(|| {
+        let url = format!("{host}{path}");
+        let mut req = agent(domain)
+            .post(&url)
+            .set("Accept", "application/json")
+            .set("Content-Type", "application/json")
+            .set("x-client", "web")
+            .set("Origin", host)
+            .set("Referer", &format!("{host}/"))
+            .set("x-client-date", &chrono::Utc::now().timestamp_millis().to_string());
+        if !key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {key}"));
+        }
+        finish(req.send_string(&body.to_string()), &url)
+    })
 }
 
 // ---------------------------------------------------------------- profile
@@ -647,6 +701,34 @@ mod tests {
             .unwrap()
             .contains("/two/width=96,optimized=true/avatar.jpeg"));
         assert_eq!(user_avatar(&value, 3), None);
+    }
+
+    #[test]
+    fn maps_wrapped_trpc_errors() {
+        let unauthorized = json!({
+            "error": { "json": { "message": "Please use the public API instead", "data": { "code": "UNAUTHORIZED", "httpStatus": 401 } } }
+        });
+        assert_eq!(wrapped_error(&unauthorized).as_deref(), Some("CIVITAI_AUTH"));
+
+        let scope = json!({
+            "error": { "json": { "message": "Missing scope BuzzRead", "data": { "code": "FORBIDDEN", "httpStatus": 403 } } }
+        });
+        assert_eq!(wrapped_error(&scope).as_deref(), Some("CIVITAI_SCOPE"));
+
+        let rate = json!({
+            "error": { "json": { "message": "Too many requests", "data": { "code": "TOO_MANY_REQUESTS", "httpStatus": 429 } } }
+        });
+        assert_eq!(wrapped_error(&rate).as_deref(), Some("CIVITAI_RATE_LIMIT"));
+
+        let claimed = json!({
+            "error": { "json": { "message": "You already claimed your reward" } }
+        });
+        assert_eq!(
+            wrapped_error(&claimed).as_deref(),
+            Some("CIVITAI_ALREADY_CLAIMED")
+        );
+
+        assert_eq!(wrapped_error(&json!({ "ok": true })), None);
     }
 
     #[test]
