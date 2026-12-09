@@ -58,7 +58,7 @@ const EASE = [0.32, 0.72, 0, 1] as const;
  *  wall the accent is Sky Link Blue, so the label is near-black rather than
  *  white — the same contrast trick the app uses on `bg-ink` buttons. */
 const PRIMARY =
-  "flex h-10 w-full items-center justify-center gap-2 rounded-full bg-action text-[13px] font-semibold text-[#04121d] transition-[background-color,transform] duration-200 hover:bg-action/90 active:scale-[0.98] disabled:cursor-default disabled:opacity-70";
+  "flex h-10 w-full items-center justify-center gap-2 rounded-full bg-action text-[13px] text-white transition-[background-color,transform] duration-200 hover:bg-action/90 active:scale-[0.98] disabled:cursor-default disabled:opacity-70";
 
 function initials(name: string): string {
   const clean = name.replace(/[^a-zA-Z0-9а-яА-Я]/g, "");
