@@ -56,6 +56,8 @@ interface CivitaiDetailProps {
   onReact: (reaction: BuzzReaction) => void;
   onAdd: () => void;
   onClose: () => void;
+  /** A tag chip was clicked: close the card and search the feed by it. */
+  onSelectTag: (tag: string) => void;
   /** List navigation for the image wall (model galleries move on their own). */
   onPrev: () => void;
   onNext: () => void;
@@ -113,6 +115,34 @@ function Stat({
       <Icon size={13.5} strokeWidth={2} className="text-faint" aria-hidden />
       {compactCount(value)}
     </span>
+  );
+}
+
+/** Clickable tag chips: picking one closes the card and puts the tag into
+ *  the feed's search, so the wall refills with that tag's cards. */
+function TagChips({
+  tags,
+  onSelectTag,
+}: {
+  tags: string[];
+  onSelectTag: (tag: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {tags.map((tag) => (
+        <button
+          key={tag}
+          type="button"
+          onClick={() => onSelectTag(tag)}
+          title={t("browse.tag.pick", { tag })}
+          aria-label={t("browse.tag.pick", { tag })}
+          className="press cursor-pointer rounded-full border border-hairline bg-canvas/40 px-2.5 py-1 text-[11.5px] text-muted transition-[background-color,color,border-color,transform] duration-200 hover:border-action/50 hover:bg-action/10 hover:text-action active:scale-95"
+        >
+          {tag}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -359,6 +389,7 @@ function ImageDetail({
   onReact,
   onAdd,
   onClose,
+  onSelectTag,
   onPrev,
   onNext,
   hasPrev,
@@ -630,16 +661,7 @@ function ImageDetail({
                 {failed ? t("browse.detail.failed") : t("browse.detail.noTags")}
               </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-full border border-hairline bg-canvas/40 px-2.5 py-1 text-[11.5px] text-muted"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              <TagChips tags={tags} onSelectTag={onSelectTag} />
             )}
           </Section>
         </div>
@@ -673,6 +695,7 @@ function ModelDetail({
   maxNsfw,
   onAdd,
   onClose,
+  onSelectTag,
 }: Omit<
   CivitaiDetailProps,
   | "target"
@@ -872,16 +895,7 @@ function ModelDetail({
 
           {model.tags.length > 0 && (
             <Section title={t("browse.detail.tags")}>
-              <div className="flex flex-wrap gap-1.5">
-                {model.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-full border border-hairline bg-canvas/40 px-2.5 py-1 text-[11.5px] text-muted"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              <TagChips tags={model.tags} onSelectTag={onSelectTag} />
             </Section>
           )}
         </div>
@@ -925,6 +939,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           onReact={props.onReact}
           onAdd={props.onAdd}
           onClose={props.onClose}
+          onSelectTag={props.onSelectTag}
           onPrev={props.onPrev}
           onNext={props.onNext}
           hasPrev={props.hasPrev}
@@ -940,6 +955,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
         maxNsfw={props.maxNsfw}
         onAdd={props.onAdd}
         onClose={props.onClose}
+        onSelectTag={props.onSelectTag}
       />
     );
   }, [
@@ -957,6 +973,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.hasPrev,
     props.hasNext,
     props.onClose,
+    props.onSelectTag,
   ]);
 
   return (

@@ -465,6 +465,7 @@ export const ru: Record<DictKey, string> = {
   "browse.inShelf": "Уже на полке",
   "browse.addLora": "Добавить в LoraShelf",
   "browse.openImage": "Открыть подробности",
+  "browse.tag.pick": "Найти по тегу «{tag}»",
   "browse.sensitive": "Чувствительное",
 
   "browse.detail.prompt": "Промпт",

@@ -1180,6 +1180,15 @@ export function CivitaiBrowser({
     }
   };
 
+  // A tag clicked inside the detail card becomes the feed's tag search:
+  // close the card, refill the wall from the top with that tag.
+  const searchByTag = (tag: string) => {
+    if (tab === "images") setImageTag(tag);
+    else setModelTag(tag);
+    setSelectedId(null);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
   const label = (value: string, keys: Record<string, DictKey>) =>
     keys[value] ? t(keys[value]) : value;
 
@@ -1734,6 +1743,7 @@ export function CivitaiBrowser({
                 }
               }}
               onClose={() => setSelectedId(null)}
+              onSelectTag={searchByTag}
               onPrev={() => nav(-1)}
               onNext={() => nav(1)}
               hasPrev={tab === "images" && selectedIndex > 0}

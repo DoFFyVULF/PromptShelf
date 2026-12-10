@@ -465,6 +465,7 @@ export const en = {
   "browse.inShelf": "In your shelf",
   "browse.addLora": "Add to LoraShelf",
   "browse.openImage": "Open details",
+  "browse.tag.pick": "Search by tag “{tag}”",
   "browse.sensitive": "Sensitive",
 
   "browse.detail.prompt": "Prompt",
