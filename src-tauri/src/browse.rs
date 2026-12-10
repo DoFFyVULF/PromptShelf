@@ -10,7 +10,7 @@
 //! User-Agent/Referer to pass its bot gate. Both go through the Rust HTTP
 //! client, which sidesteps the webview's CORS restrictions entirely.
 
-use crate::models::MetaItem;
+use crate::models::{MetaItem, WorkflowNode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -86,8 +86,26 @@ pub struct BrowseImageDetail {
     pub resources: Vec<BrowseResource>,
     pub tags: Vec<String>,
     pub params: Vec<MetaItem>,
+    /// The author's ComfyUI graph when the page embeds one; `None` for plain
+    /// renders. Explore has no download action, so the JSON rides along and
+    /// the detail card copies it straight to the clipboard.
+    pub workflow: Option<BrowseWorkflow>,
     pub page_url: String,
     pub post_url: Option<String>,
+}
+
+/// Compact ComfyUI graph summary for the Explore card: the counts and node
+/// classes PromptShelf shows on an imported card, plus the graph itself as
+/// pretty JSON for the copy button.
+#[derive(Serialize, Clone)]
+pub struct BrowseWorkflow {
+    pub engine: String,
+    pub node_count: usize,
+    pub link_count: usize,
+    pub group_count: usize,
+    pub node_types: Vec<WorkflowNode>,
+    /// Ready-to-copy graph JSON (UI format when available, else API prompt).
+    pub json: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -163,6 +181,10 @@ pub struct ImageQuery {
     pub tag: Option<String>,
     pub media_type: Option<String>,
     pub username: Option<String>,
+    /// "Metadata only" modifier from the site's filter popover. The public
+    /// API cannot apply it server-side (`withMeta` only embeds the object),
+    /// so `images_page` filters on the returned meta instead.
+    pub meta_only: Option<bool>,
     pub domain: Option<String>,
 }
 
@@ -205,8 +227,7 @@ fn agent(domain: Option<&str>) -> ureq::Agent {
 
 fn api_key(dir: &Path) -> String {
     crate::store::open(dir)
-        .and_then(|c| crate::store::read_settings(&c))
-        .map(|s| s.civitai_api_key)
+        .and_then(|c| crate::store::read_civitai_key(&c))
         .unwrap_or_default()
 }
 
@@ -362,10 +383,7 @@ fn nsfw_level_of(v: &Value) -> i64 {
         _ => {}
     }
     // Null / missing `nsfwLevel`: the feed's `browsingLevel` has the number.
-    let level = v
-        .get("browsingLevel")
-        .and_then(|n| n.as_i64())
-        .unwrap_or(1);
+    let level = v.get("browsingLevel").and_then(|n| n.as_i64()).unwrap_or(1);
     canonical_nsfw(level)
 }
 
@@ -397,6 +415,16 @@ fn meta_view(item: &Value) -> Option<&Value> {
     } else {
         Some(m)
     }
+}
+
+/// Whether an image row carries generation metadata at all. The public API
+/// omits `meta` entirely when the uploader published none, and returns an
+/// empty object for a bare placeholder, so a non-empty meta object is the
+/// "Metadata only" modifier's whole test.
+fn has_metadata(item: &Value) -> bool {
+    meta_view(item)
+        .and_then(|m| m.as_object())
+        .is_some_and(|obj| !obj.is_empty())
 }
 
 fn pick(meta: &Value, keys: &[&str]) -> Option<String> {
@@ -730,10 +758,83 @@ fn params_of(meta: &Value) -> Vec<MetaItem> {
 
 // ---------------------------------------------------------------- commands
 
+/// The author's ComfyUI graph, summarised for the card and serialised for the
+/// clipboard. Mirrors the importer's choice: the UI `workflow` wins over the
+/// API `prompt`, so the copied JSON reopens in ComfyUI exactly as it was built.
+fn workflow_of(meta: &Value) -> Option<BrowseWorkflow> {
+    let comfy = crate::civitai::comfy_graph(meta)?;
+    let graph = comfy
+        .get("workflow")
+        .filter(|w| w.is_object())
+        .or_else(|| comfy.get("prompt").filter(|p| p.is_object()))?;
+    let node_count = graph
+        .get("nodes")
+        .and_then(|n| n.as_array())
+        .map(|n| n.len())
+        .or_else(|| graph.as_object().map(|o| o.len()))
+        .unwrap_or(0);
+    if node_count == 0 {
+        return None;
+    }
+    Some(BrowseWorkflow {
+        engine: "ComfyUI".to_string(),
+        node_count,
+        link_count: graph
+            .get("links")
+            .and_then(|l| l.as_array())
+            .map(|l| l.len())
+            .unwrap_or(0),
+        group_count: graph
+            .get("groups")
+            .and_then(|g| g.as_array())
+            .map(|g| g.len())
+            .unwrap_or(0),
+        node_types: crate::civitai::node_type_counts(graph),
+        json: serde_json::to_string_pretty(graph).ok()?,
+    })
+}
+
+/// `withTags=true` returns the image's own tag list as `{id, name}` rows;
+/// legacy payloads use plain strings. These are the auto-tags the site shows,
+/// and unlike post tags they exist on almost every image.
+fn image_tags_of(item: &Value) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    if let Some(list) = item.get("tags").and_then(|x| x.as_array()) {
+        for t in list {
+            let name = t
+                .get("name")
+                .and_then(scalar)
+                .or_else(|| t.as_str().map(str::to_string));
+            merge_tag(&mut tags, name.as_deref(), 24);
+        }
+    }
+    tags
+}
+
+/// Case-insensitive, blank-safe append with a hard cap. Image, post and model
+/// tags overlap heavily, and the panel should read as one list.
+fn merge_tag(tags: &mut Vec<String>, name: Option<&str>, cap: usize) {
+    if tags.len() >= cap {
+        return;
+    }
+    let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+        return;
+    };
+    if tags.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+        return;
+    }
+    tags.push(name.to_string());
+}
+
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let domain = q.domain.as_deref();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
-    let mut params = vec![format!("limit={limit}"), "withMeta=true".to_string()];
+    // "Metadata only" drops rows without meta after the fetch, so ask for a
+    // full page and let the local filter thin it down; the cursor still
+    // advances past everything fetched.
+    let meta_only = q.meta_only.unwrap_or(false);
+    let api_limit = if meta_only { 100 } else { limit };
+    let mut params = vec![format!("limit={api_limit}"), "withMeta=true".to_string()];
     param(&mut params, "sort", q.sort.as_deref());
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
@@ -768,12 +869,47 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let items = v
         .get("items")
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(image_from_value).collect())
+        .map(|a| {
+            a.iter()
+                .filter(|item| !meta_only || has_metadata(item))
+                .filter_map(image_from_value)
+                .collect()
+        })
         .unwrap_or_default();
     Ok(BrowseImagePage {
         items,
         next_cursor: v.pointer("/metadata/nextCursor").and_then(scalar),
     })
+}
+
+/// Image ids for the account's daily auto-reaction run: the day's most
+/// collected posts across every rating (the same feed as
+/// `Most Collected · Today · Everything` in Explore).
+pub fn auto_react_image_ids(
+    dir: &Path,
+    domain: Option<&str>,
+    limit: u32,
+) -> Result<Vec<i64>, String> {
+    let query = auto_react_query(domain, limit);
+    Ok(images_page(dir, &query)?
+        .items
+        .into_iter()
+        .map(|image| image.id)
+        .collect())
+}
+
+/// The feed the daily run reacts to. Kept separate so the exact enum values
+/// (`Day`, not the "Today" label) can be checked without a network call.
+fn auto_react_query(domain: Option<&str>, limit: u32) -> ImageQuery {
+    ImageQuery {
+        limit: Some(limit.clamp(1, 100)),
+        sort: Some("Most Collected".to_string()),
+        // The API enum is `Day`; Explore's period dropdown labels it "Today".
+        period: Some("Day".to_string()),
+        nsfw: Some("X".to_string()),
+        domain: domain.map(str::to_string),
+        ..ImageQuery::default()
+    }
 }
 
 /// A model-version response carries both a version title and the parent
@@ -862,7 +998,9 @@ fn enrich_resources(
 }
 
 fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImageDetail, String> {
-    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
+    // `withTags=true` is what makes the card's tag list real: the image feed
+    // omits tags otherwise, and post tags are empty on most uploads.
+    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X&withTags=true");
     let agent = agent(domain);
     let key = api_key(dir);
     let v = get_json(&agent, domain, &path, &key)?;
@@ -887,16 +1025,14 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
     )
     .unwrap_or_default();
 
-    // The post carries the uploader's own tags; they are the only tag list the
-    // public API exposes for an image without an authenticated tRPC call.
-    let mut tags: Vec<String> = Vec::new();
+    // The image's own auto-tags lead; the uploader's post tags and the tags of
+    // the models used fill in when the auto-tagger had little to say.
+    let mut tags = image_tags_of(item);
     if let Some(pid) = image.post_id {
         if let Ok(post) = get_json(&agent, domain, &format!("/api/v1/posts/{pid}"), &key) {
             if let Some(list) = post.get("tags").and_then(|x| x.as_array()) {
-                for t in list.iter().take(24) {
-                    if let Some(name) = t.get("name").and_then(scalar) {
-                        tags.push(name);
-                    }
+                for t in list {
+                    merge_tag(&mut tags, t.get("name").and_then(scalar).as_deref(), 24);
                 }
             }
         }
@@ -904,13 +1040,16 @@ fn image_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseImage
 
     let mut resources = resources_of(meta);
     let model_tags = enrich_resources(&agent, domain, &key, &mut resources, tags.is_empty());
-    tags.extend(model_tags);
+    for name in model_tags {
+        merge_tag(&mut tags, Some(&name), 24);
+    }
 
     Ok(BrowseImageDetail {
         page_url: format!("{}/images/{id}", host(domain)),
         post_url: image
             .post_id
             .map(|pid| format!("{}/posts/{pid}", host(domain))),
+        workflow: workflow_of(meta),
         image,
         prompt,
         negative_prompt,
@@ -1188,7 +1327,11 @@ fn image_tag_names(dir: &Path, domain: Option<&str>) -> Result<Vec<String>, Stri
     Ok(names)
 }
 
-fn image_tags(dir: &Path, query: Option<&str>, domain: Option<&str>) -> Result<Vec<String>, String> {
+fn image_tags(
+    dir: &Path,
+    query: Option<&str>,
+    domain: Option<&str>,
+) -> Result<Vec<String>, String> {
     let names = image_tag_names(dir, domain)?;
     let q = query.unwrap_or("").trim().to_lowercase();
     Ok(names
@@ -1301,11 +1444,23 @@ pub async fn civitai_browse_image_tags(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn auto_react_uses_the_daily_most_collected_feed() {
+        let q = auto_react_query(Some("red"), 50);
+        assert_eq!(q.limit, Some(50));
+        assert_eq!(q.sort.as_deref(), Some("Most Collected"));
+        // The API enum is `Day`; "Today" is only the label in Explore.
+        assert_eq!(q.period.as_deref(), Some("Day"));
+        assert_eq!(q.nsfw.as_deref(), Some("X"));
+        assert_eq!(q.domain.as_deref(), Some("red"));
+        // The API caps a page at 100.
+        assert_eq!(auto_react_query(None, 500).limit, Some(100));
+    }
 
     #[test]
     fn asks_the_resizer_for_a_smaller_render() {
@@ -1439,5 +1594,96 @@ mod tests {
             "https://image.civitai.com/x/a/width=450,optimized=true/1.jpeg"
         );
         assert_eq!(b.page_url, "https://civitai.com/models/1?modelVersionId=9");
+    }
+
+    #[test]
+    fn reads_image_tags_and_dedupes_them() {
+        let item = json!({
+            "tags": [
+                { "id": 1, "name": "woman" },
+                { "id": 2, "name": "  " },
+                { "id": 3, "name": "Woman" },
+                "solo"
+            ]
+        });
+        assert_eq!(image_tags_of(&item), vec!["woman", "solo"]);
+        assert!(image_tags_of(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn summarises_the_embedded_comfy_graph_for_the_card() {
+        let comfy = json!({
+            "workflow": {
+                "nodes": [
+                    { "type": "KSampler" },
+                    { "type": "KSampler" },
+                    { "type": "CLIPTextEncode" },
+                    { "type": "MarkdownNote" }
+                ],
+                "links": [1, 2, 3],
+                "groups": [{ "title": "Prompt" }]
+            }
+        });
+        let meta = json!({ "comfy": comfy.to_string() });
+        let wf = workflow_of(&meta).expect("workflow");
+        assert_eq!(wf.engine, "ComfyUI");
+        assert_eq!(wf.node_count, 4);
+        assert_eq!(wf.link_count, 3);
+        assert_eq!(wf.group_count, 1);
+        // notes are counted but never listed as a node class
+        assert_eq!(wf.node_types[0].name, "KSampler");
+        assert_eq!(wf.node_types[0].count, 2);
+        assert!(!wf.node_types.iter().any(|n| n.name == "MarkdownNote"));
+        // the clipboard payload is the graph itself, not the envelope
+        let parsed: Value = serde_json::from_str(&wf.json).unwrap();
+        assert!(parsed.get("nodes").is_some());
+        assert!(parsed.get("prompt").is_none());
+    }
+
+    #[test]
+    fn api_format_workflows_still_copy_as_json() {
+        let comfy = json!({
+            "prompt": {
+                "3": { "class_type": "KSampler", "inputs": {} },
+                "6": { "class_type": "CLIPTextEncode", "inputs": {} }
+            }
+        });
+        let meta = json!({ "comfy": comfy.to_string() });
+        let wf = workflow_of(&meta).expect("workflow");
+        assert_eq!(wf.node_count, 2);
+        assert!(wf.json.contains("KSampler"));
+        // no graph, no card
+        assert!(workflow_of(&json!({})).is_none());
+        assert!(workflow_of(&json!({ "comfy": "not json" })).is_none());
+    }
+
+    #[test]
+    fn metadata_only_keeps_rows_with_generation_meta() {
+        // direct meta as the feed returns it
+        assert!(has_metadata(&json!({ "meta": { "prompt": "a cat", "seed": 1 } })));
+        // seed-only meta still counts as published metadata
+        assert!(has_metadata(&json!({ "meta": { "seed": 42 } })));
+        // wrapped shape (`meta: { id, meta: { … } }`)
+        assert!(has_metadata(&json!({ "meta": { "id": 5, "meta": { "steps": 20 } } })));
+        // no meta key, empty placeholder, and wrapped-but-empty carry none
+        assert!(!has_metadata(&json!({ "id": 5 })));
+        assert!(!has_metadata(&json!({ "meta": {} })));
+        assert!(!has_metadata(&json!({ "meta": { "id": 5, "meta": {} } })));
+    }
+
+    /// Live check: the detail call must bring back the image's own tags (the
+    /// feed omits them, and post tags are empty on most uploads) and the
+    /// embedded graph for the copy button.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_image_detail_carries_tags_and_workflow() {
+        let dir = std::env::temp_dir().join("promptshelf-browse-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let detail = image_detail(&dir, 151001321, Some("com")).expect("detail");
+        assert!(!detail.tags.is_empty(), "tags: {:?}", detail.tags);
+        let wf = detail.workflow.expect("workflow");
+        assert!(wf.node_count > 0);
+        // UI-format graphs carry `nodes`; API-format ones `class_type`.
+        assert!(wf.json.contains("\"nodes\"") || wf.json.contains("class_type"));
     }
 }

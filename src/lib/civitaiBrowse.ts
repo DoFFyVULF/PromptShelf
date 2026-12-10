@@ -55,8 +55,27 @@ export interface BrowseImageDetail {
   resources: BrowseResource[];
   tags: string[];
   params: { k: string; v: string }[];
+  /** ComfyUI graph embedded in the page, when the author published one. */
+  workflow: BrowseWorkflow | null;
   page_url: string;
   post_url: string | null;
+}
+
+export interface BrowseWorkflowNode {
+  name: string;
+  count: number;
+}
+
+export interface BrowseWorkflow {
+  /** "ComfyUI" */
+  engine: string;
+  node_count: number;
+  link_count: number;
+  group_count: number;
+  /** Node class → occurrences, biggest first. */
+  node_types: BrowseWorkflowNode[];
+  /** Pretty-printed graph JSON, ready for the clipboard. */
+  json: string;
 }
 
 export interface BrowseModel {
@@ -122,6 +141,9 @@ export interface BrowseImageQuery {
   tag?: string | null;
   media_type?: string | null;
   username?: string | null;
+  /** "Metadata only" modifier: enforced locally in Rust, because the public
+   *  API has no server-side equivalent (its `withMeta` only embeds meta). */
+  meta_only?: boolean | null;
   domain?: BrowseDomain;
 }
 

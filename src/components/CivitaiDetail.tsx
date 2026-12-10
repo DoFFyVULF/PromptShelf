@@ -8,17 +8,21 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Frown,
   Heart,
   ImageOff,
+  Laugh,
   Loader2,
   MessageCircle,
   Plus,
   ThumbsUp,
+  Workflow,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
+import type { BuzzReaction } from "../lib/civitaiAccount";
 import {
   browseApi,
   compactCount,
@@ -28,6 +32,7 @@ import {
   type BrowseImageDetail,
   type BrowseModel,
   type BrowseModelDetail,
+  type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { useToast } from "./Toasts";
 
@@ -43,6 +48,12 @@ interface CivitaiDetailProps {
   addState: BrowseAddState;
   /** Highest nsfwLevel allowed in the model gallery (1 safe … 999 all). */
   maxNsfw: number;
+  /** Current reaction on this image (null when none). */
+  myReaction: BuzzReaction | null;
+  /** Optimistic change to the hearts count after reacting. */
+  heartDelta: number;
+  reactionBusy: boolean;
+  onReact: (reaction: BuzzReaction) => void;
   onAdd: () => void;
   onClose: () => void;
   /** List navigation for the image wall (model galleries move on their own). */
@@ -105,6 +116,61 @@ function Stat({
   );
 }
 
+/** Four pill reactions in a single quiet row. The active one takes the Action
+ *  Blue tint; everything else stays a hairline chip so the photography above
+ *  remains the loudest thing on screen. */
+function ReactionBar({
+  reaction,
+  busy,
+  onReact,
+}: {
+  reaction: BuzzReaction | null;
+  busy: boolean;
+  onReact: (reaction: BuzzReaction) => void;
+}) {
+  const { t } = useI18n();
+  const options: { value: BuzzReaction; icon: LucideIcon; label: string }[] = [
+    { value: "Like", icon: ThumbsUp, label: t("account.reaction.like") },
+    { value: "Heart", icon: Heart, label: t("account.reaction.heart") },
+    { value: "Laugh", icon: Laugh, label: t("account.reaction.laugh") },
+    { value: "Cry", icon: Frown, label: t("account.reaction.cry") },
+  ];
+  return (
+    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={t("account.reaction.hint")}>
+      {options.map(({ value, icon: Icon, label }) => {
+        const active = reaction === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => onReact(value)}
+            disabled={busy}
+            aria-pressed={active}
+            aria-label={label}
+            title={label}
+            className={`flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full border text-[11.5px] font-semibold transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
+              active
+                ? "border-action/40 bg-action/12 text-action"
+                : "border-hairline bg-card/60 text-muted hover:border-line-hover hover:bg-parchment hover:text-ink"
+            }`}
+          >
+            {busy && active ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <Icon
+                size={13.5}
+                strokeWidth={2.1}
+                fill={active && (value === "Heart" || value === "Like") ? "currentColor" : "none"}
+              />
+            )}
+            <span className="hidden sm:inline">{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Lines({ n = 3 }: { n?: number }) {
   return (
     <div className="space-y-2" aria-hidden>
@@ -119,17 +185,23 @@ function Lines({ n = 3 }: { n?: number }) {
   );
 }
 
+/** The webview's clipboard can be locked down; the Rust side is the fallback
+ *  the rest of the app already trusts. */
+async function copyToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    await api.copyText(text).catch(() => undefined);
+  }
+}
+
 function CopyButton({ text }: { text: string }) {
   const { t } = useI18n();
   const { toast } = useToast();
   const [done, setDone] = useState(false);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      await api.copyText(text).catch(() => undefined);
-    }
+    await copyToClipboard(text);
     setDone(true);
     toast(t("browse.detail.copied"));
     window.setTimeout(() => setDone(false), 1600);
@@ -149,6 +221,89 @@ function CopyButton({ text }: { text: string }) {
         <Copy size={13} />
       )}
     </button>
+  );
+}
+
+/** The workflow block PromptShelf cards already have, minus the download: the
+ *  graph lives on CivitAI, so Explore copies the JSON instead of archiving it.
+ *  The summary (engine, node count, node classes) is the same shape an imported
+ *  card shows, so a graph reads the same in both rooms. */
+function WorkflowBlock({ workflow }: { workflow: BrowseWorkflow }) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const [done, setDone] = useState(false);
+
+  const copy = async () => {
+    await copyToClipboard(workflow.json);
+    setDone(true);
+    toast(t("browse.detail.workflowCopied"));
+    window.setTimeout(() => setDone(false), 1600);
+  };
+
+  return (
+    <Section title={t("browse.detail.workflow")}>
+      <div className="overflow-hidden rounded-xl border border-hairline bg-parchment">
+        <div className="flex items-center gap-3 px-3.5 pt-3.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-card text-action">
+            <Workflow size={16} strokeWidth={1.7} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-1.5 text-[12.5px]">
+              <span className="font-medium text-ink">{workflow.engine}</span>
+              <span className="text-faint">·</span>
+              <span className="text-muted">
+                {t("detail.workflow.nodes", { n: workflow.node_count })}
+              </span>
+              {workflow.group_count > 0 && (
+                <>
+                  <span className="text-faint">·</span>
+                  <span className="text-muted">
+                    {t("detail.workflow.groups", { n: workflow.group_count })}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="mt-0.5 text-[11px] text-faint">
+              {t("browse.detail.workflowHint")}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void copy()}
+            title={t("browse.detail.workflowCopy")}
+            aria-label={t("browse.detail.workflowCopy")}
+            className="press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-card pr-2.5 pl-2 text-[11.5px] font-medium whitespace-nowrap text-ink transition-colors hover:border-line-hover"
+          >
+            {done ? (
+              <Check size={12.5} strokeWidth={2.6} className="text-leaf-icon" />
+            ) : (
+              <Copy size={12.5} className="text-muted" />
+            )}
+            <span>
+              {done
+                ? t("browse.detail.workflowCopiedShort")
+                : t("browse.detail.workflowCopy")}
+            </span>
+          </button>
+        </div>
+        {workflow.node_types.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-3.5 pt-3 pb-3.5">
+            {workflow.node_types.map((node) => (
+              <span
+                key={node.name}
+                title={`${node.name}: ${node.count}`}
+                className="flex items-center gap-1.5 rounded-full border border-hairline bg-card py-0.5 pr-1 pl-2 text-[11px] text-body"
+              >
+                <span className="max-w-[160px] truncate">{node.name}</span>
+                <span className="rounded-full bg-parchment px-1.5 text-[10px] leading-[15px] tabular-nums text-faint">
+                  {node.count}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -198,6 +353,10 @@ function ImageDetail({
   item,
   domain,
   addState,
+  myReaction,
+  heartDelta,
+  reactionBusy,
+  onReact,
   onAdd,
   onClose,
   onPrev,
@@ -239,6 +398,7 @@ function ImageDetail({
   const resources = detail?.resources ?? [];
   const params = detail?.params ?? [];
   const tags = detail?.tags ?? [];
+  const workflow = detail?.workflow ?? null;
   const pageUrl = detail?.page_url ?? `https://civitai.${domain}/images/${item.id}`;
 
   return (
@@ -340,13 +500,24 @@ function ImageDetail({
         </header>
 
         <div className="flex shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          <Stat icon={Heart} value={image.stats.hearts} label={t("browse.stat.hearts")} />
+          <Stat
+            icon={Heart}
+            value={Math.max(0, image.stats.hearts + heartDelta)}
+            label={t("browse.stat.hearts")}
+          />
           <Stat icon={ThumbsUp} value={image.stats.likes} label={t("browse.stat.likes")} />
           <Stat
             icon={MessageCircle}
             value={image.stats.comments}
             label={t("browse.stat.comments")}
           />
+        </div>
+
+        <div className="shrink-0 border-b border-line-soft px-5 py-3">
+          <ReactionBar reaction={myReaction} busy={reactionBusy} onReact={onReact} />
+          <p className="mt-1.5 text-[10px] text-faint">
+            {t("account.reaction.hint")}
+          </p>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -426,6 +597,8 @@ function ImageDetail({
             </Section>
           )}
 
+          {workflow && <WorkflowBlock workflow={workflow} />}
+
           {params.length > 0 && (
             <Section title={t("browse.detail.params")}>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -450,8 +623,12 @@ function ImageDetail({
           )}
 
           <Section title={t("browse.detail.tags")}>
-            {tags.length === 0 ? (
-              <p className="text-[12px] text-faint">{t("browse.detail.noTags")}</p>
+            {!detail && !failed ? (
+              <Lines n={2} />
+            ) : tags.length === 0 ? (
+              <p className="text-[12px] text-faint">
+                {failed ? t("browse.detail.failed") : t("browse.detail.noTags")}
+              </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {tags.map((tag) => (
@@ -496,7 +673,18 @@ function ModelDetail({
   maxNsfw,
   onAdd,
   onClose,
-}: Omit<CivitaiDetailProps, "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext"> & {
+}: Omit<
+  CivitaiDetailProps,
+  | "target"
+  | "onPrev"
+  | "onNext"
+  | "hasPrev"
+  | "hasNext"
+  | "myReaction"
+  | "heartDelta"
+  | "reactionBusy"
+  | "onReact"
+> & {
   item: BrowseModel;
 }) {
   const { t, formatDate } = useI18n();
@@ -731,6 +919,10 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           domain={props.domain}
           addState={props.addState}
           maxNsfw={props.maxNsfw}
+          myReaction={props.myReaction}
+          heartDelta={props.heartDelta}
+          reactionBusy={props.reactionBusy}
+          onReact={props.onReact}
           onAdd={props.onAdd}
           onClose={props.onClose}
           onPrev={props.onPrev}
@@ -755,6 +947,10 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.domain,
     props.addState,
     props.maxNsfw,
+    props.myReaction,
+    props.heartDelta,
+    props.reactionBusy,
+    props.onReact,
     props.onAdd,
     props.onPrev,
     props.onNext,

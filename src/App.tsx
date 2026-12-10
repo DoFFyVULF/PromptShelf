@@ -294,7 +294,7 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Which settings section to reveal when the dialog opens (the card's
   // "translation isn't set up" bubble lands on the translation row).
-  const [settingsFocus, setSettingsFocus] = useState<"translation" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"translation" | "civitai" | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // ---------------------------------------------------------------- updates
@@ -2035,6 +2035,12 @@ function Shell() {
         onExit={() => setView("shelf")}
         onOpenSettings={() => {
           browseAfterSettings.current = true;
+          setSettingsOpen(true);
+          setView("shelf");
+        }}
+        onOpenKeySettings={() => {
+          browseAfterSettings.current = true;
+          setSettingsFocus("civitai");
           setSettingsOpen(true);
           setView("shelf");
         }}

@@ -1,3 +1,4 @@
+mod account;
 mod browse;
 mod cards;
 mod civitai;
@@ -100,6 +101,13 @@ pub fn run() {
             browse::civitai_browse_enums,
             browse::civitai_browse_tags,
             browse::civitai_browse_image_tags,
+            account::civitai_account,
+            account::civitai_set_local_avatar,
+            account::civitai_clear_local_avatar,
+            account::civitai_claim_daily_boost,
+            account::civitai_toggle_reaction,
+            account::civitai_auto_react,
+            account::civitai_auto_react_status,
             dedup::check_duplicates,
             store::get_settings,
             store::set_settings,

@@ -192,7 +192,8 @@ export interface AppSettings {
   dark_variant: DarkVariant;
   /** Card language for both shelves: paper cards or the Explore wall. */
   card_style: CardStyle;
-  civitai_api_key: string | null;
+  /** Whether a CivitAI key is stored — the key itself stays in the backend. */
+  civitai_api_key_set: boolean;
   /** Preview images imported per lora model page (0 = all available). */
   lora_previews: number;
   /** Check GitHub releases for a new version at startup. */

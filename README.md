@@ -167,6 +167,19 @@ region-locked content (on import it also brings the popular community tags). Eve
 Explore shows lives in the panel until you save it — nothing is written to your library
 without that click.
 
+<div align="center">
+  <img src="docs/Explore_CivitAi_Account_preview.png" alt="CivitAI account dialog: Buzz balance in three pools (blue, green, yellow), the Claim 25 Buzz button and the daily hearts run" width="100%">
+  <sub>Your CivitAI account inside Explore: the three Buzz pools, the daily 25 Buzz and a run of 50 hearts</sub>
+</div>
+
+The avatar in the Explore header opens **your CivitAI account**: the three Buzz pools (blue,
+green, yellow) with a refresh button, and below them the two daily routines that earn Buzz
+without leaving the app — **Claim 25 Buzz** once a day (resets at 00:00 GMT) and **Daily
+hearts**, which reacts to today's 50 most collected images two seconds apart. Single reactions
+work too: a Like, Heart, Laugh or Cry on any image in Explore brings 2 Buzz, up to the daily
+limit of 50. Buzz earned today is counted per pool, and the UTC date of the last claim is
+remembered — a restart never collects the same bonus twice.
+
 ## Installation
 
 ### Ready-made builds
