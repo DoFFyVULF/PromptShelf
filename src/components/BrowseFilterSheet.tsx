@@ -184,7 +184,7 @@ function CheckRow({
       <span
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
           checked
-            ? "border-action bg-action text-[#05111c]"
+            ? "border-action bg-action text-white dark:text-[#05111c]"
             : "border-hairline bg-canvas/30"
         }`}
       >
