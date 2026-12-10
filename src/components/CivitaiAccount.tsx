@@ -556,12 +556,12 @@ export function CivitaiAccountDialog({
                               />
                               {t(`account.buzz.${pool.label}`)}
                             </span>
-                            <span className="mt-1.5 flex items-baseline gap-1">
-                              <span className="truncate text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-ink">
+                            <span className="mt-1.5 flex flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                              <span className="shrink-0 text-[16px] font-semibold whitespace-nowrap tabular-nums tracking-[-0.02em] text-ink">
                                 {numberText(balance?.[pool.key] ?? 0, lang)}
                               </span>
                               {today > 0 && (
-                                <span className="text-[10.5px] font-medium tabular-nums text-leaf-icon opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                                <span className="shrink-0 text-[10.5px] font-medium whitespace-nowrap tabular-nums text-leaf-icon opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
                                   (+{numberText(today, lang)})
                                 </span>
                               )}
