@@ -637,7 +637,7 @@ export function BrowseFilterSheet({
               <button
                 type="button"
                 onClick={onClose}
-                className="press h-9 cursor-pointer rounded-full bg-action px-4 text-[12.5px] font-semibold text-[#05111c] transition-[filter] hover:brightness-110"
+                className="press h-9 cursor-pointer rounded-full bg-action px-4 text-[12.5px] text-white transition-[filter] hover:brightness-110"
               >
                 {t("browse.filter.done")}
               </button>
