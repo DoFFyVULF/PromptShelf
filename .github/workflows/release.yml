@@ -65,36 +65,38 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.0**
+            # What's new in v0.3.1
 
-            **A window to CivitAI**
+            ## Your face in the room
 
-            - The compass in the header opens Explore — a room of its own, not a dialog, so it keeps its header, filters and scroll position while you are in it. Two tabs, Images and Models, sit over one masonry wall: every tile is cropped to its own aspect ratio, images load lazily, and the prompt, tags, date, rating, image count and workflow node count arrive on hover. Videos keep their poster frame with a small Video badge on the wall and play in place, with controls, in the detail view. Like the shelf, the wall is windowed — only the tiles you can see exist in the DOM.
-            - A single Filters pill opens one sheet and carries a badge with the number of active filters: media type (everything, images only or videos only), sort, period and content rating; base models and tags are searchable lists that stay open while you tick several. On the Models tab the same sheet adds a name search, model type, technique and the three modifiers (supports generation, from platform, early access). Any clears a group, Reset appears only when something is actually set, and the whole filter state survives leaving Explore and restarting the app.
-            - Explore now wears both themes: a parchment mat by day, the near-black lightbox at night — only the surfaces change, the photo itself is never tinted.
-            - Clicking a tile opens the full detail: prompt and negative prompt, resources with real model names and weights (resolved through the API instead of raw `modelVersionId`s), generation parameters, tags, author, date, base model and stats, with a link to the post or the model page. ← and → walk the wall, and the prompt copies in one click.
-            - Add to PromptShelf / Add to LoraShelf runs the normal import pipeline — download, compression, duplicate check, temp-file cleanup — and reports added, duplicate, no prompt or error as a toast. Nothing reaches your library until that click. A CivitAI API key is optional: browsing works without one, and the key only unlocks gated or region-locked content and brings community tags along with an import.
+            - The header of Explore now carries you: a small account chip with your avatar and nickname sits beside the compass. Clicking it opens a compact dialog rather than a page of its own — the wall stays exactly where it was, and closing the dialog drops you back onto it.
+            - With no API key saved, the chip turns into a quiet profile icon. Clicking it says plainly that Civitai needs a key and offers a link straight to the field in Settings, so the first setup never sends you hunting through menus.
+            - An avatar that Civitai's CDN refuses to serve can be replaced with a local picture: it is copied into the app's own storage, so the chip keeps a face even when the network does not cooperate.
 
-            **Your shelf, two ways**
+            ## Buzz, counted three ways
 
-            - Settings → Card layout now offers two live miniatures instead of one more word: the classic paper card, or Explore — the image-first wall the browser is built on. Both shelves switch in place the moment you pick one, with no restart.
-            - In wall mode every tile takes its cover's aspect ratio (clamped so there are no sliver panoramas), columns balance themselves, and the prompt, tags and meta appear on hover.
-            - Everything else is the same shelf: opening, select mode, dragging between groups, pinning with the gold seal, group tints, LoRA family decks, and import placeholder tiles with retry and dismiss.
+            - The dialog shows the balance the way Civitai keeps it — blue, green and yellow pools — read by the Rust backend when you open it, not on a timer that would quietly spend your rate limit while the app idles.
+            - **Claim 25 Buzz** is one button. The first press of the day collects the daily boost and the balance redraws on the spot; a second press says the bonus is already collected instead of asking the server again. That memory survives quitting the app, and "already claimed" is only believed when the server says so explicitly — a failed or ambiguous answer never locks you out of a bonus you did not receive.
+            - Buzz earned during a session is tallied per pool as it arrives, so the dialog can tell you not just what you have, but what today has added to each pool.
 
-            **Choose your night**
+            ## Hearts that pay
 
-            - Appearance still offers Light, Dark and System, but hovering the moon now reveals a small palette popover with two night tones. Classic keeps the familiar slate shelf; Gallery is Explore's near-black room, with swatches so you can compare the two before choosing.
-            - Keyboard focus opens the popover just like the pointer, the choice applies instantly, and the native window chrome follows it.
+            - Every post in the detail view can be given one of four reactions — Like, Heart, Laugh, Cry. The request asks the server to wait for the points, so the toast that follows reports the Buzz the reaction actually earned rather than a guess.
+            - The little heart pill on Explore cards is no longer a label. Clicking it posts the reaction without opening the detail, keeps the count honest, and reports the Buzz earned — the same account, the same limits, whichever surface you touch.
+            - A **Daily auto-hearts** button walks today's feed on its own, pausing between calls, and paints a live progress bar fed by events from the backend, so the window keeps drawing while it runs. When it finishes it reports the Buzz earned, split by pool.
+            - Because a reaction only pays once per post, the run reads the Day feed rather than the all-time one — today's posts, not last month's.
 
-            **Saving without the hitch**
+            ## Keys stay in the kitchen
 
-            - Saving from Explore used to decode, resize and WebP-encode a full-size photo on the thread that draws the window — and a CivitAI LoRA import can stage up to 24 previews at once. Those saves now run on the blocking pool, together with card and LoRA listing, tag queries and duplicate checks, so the window keeps painting and the hover states stay live while an import finishes.
+            - The API key no longer travels to the interface. Balance, reactions and the daily boost are all requested by the Rust backend with the stored token; the frontend only ever receives the answers.
+            - The three failures that matter are translated into plain words: `401` for a bad or expired key, `403` for a key without *BuzzRead* and *SocialWrite*, `429` for too many requests — and the last one asks you to wait instead of retrying in a tight loop.
+            - All of this runs on one shared HTTP client and off the UI thread, so a slow Civitai never freezes a hover.
 
-            **Small things**
+            ## Small things
 
-            - The Safe/Full switch is gone: Explore always reads the full catalogue and sends the headers the `.red` host expects. An image whose post carries no tags now inherits them from the models it uses, and resources that arrive as bare ids are resolved to names before the panel shows them.
-            - Because the public API has no image-tag index, tag suggestions are learned from the wall itself; picking several tags narrows to images that carry all of them (models ask the server for the first tag and narrow the rest locally).
-            - Skeleton loaders now follow the light theme, video tiles use their real poster frames, and coming back from settings returns you to Explore rather than dropping you on the shelf.
+            - Explore's image filters gained a **Metadata only** modifier, so the wall can be narrowed to images that actually carry generation data.
+            - Cards on the wall now show real tags and a workflow block instead of placeholders.
+            - The account dialog scrolls on short windows rather than clipping its lower half.
 
             ---
 
@@ -102,8 +104,7 @@ jobs:
             First launch may show a SmartScreen warning: click "More info" → "Run anyway".
 
             **macOS** — `PromptShelf_*.dmg` (universal: Apple Silicon + Intel).
-            First launch: if Gatekeeper blocks an unsigned app, right-click the app
-            in /Applications → "Open" once.
+            First launch: if Gatekeeper blocks an unsigned app, right-click the app in `/Applications` → "Open" once.
           # The release itself is pre-created as a draft by DoFFyVULF (so the
           # release author is a human, not github-actions); the action finds
           # the draft by tag and only uploads the built assets to it.
