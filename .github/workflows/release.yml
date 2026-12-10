@@ -65,38 +65,24 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            # What's new in v0.3.1
+            **What's new in v0.3.2**
 
-            ## Your face in the room
+            **Tags that take you places**
 
-            - The header of Explore now carries you: a small account chip with your avatar and nickname sits beside the compass. Clicking it opens a compact dialog rather than a page of its own — the wall stays exactly where it was, and closing the dialog drops you back onto it.
-            - With no API key saved, the chip turns into a quiet profile icon. Clicking it says plainly that Civitai needs a key and offers a link straight to the field in Settings, so the first setup never sends you hunting through menus.
-            - An avatar that Civitai's CDN refuses to serve can be replaced with a local picture: it is copied into the app's own storage, so the chip keeps a face even when the network does not cooperate.
+            - A tag is no longer just a word on a card. Click one in the detail view and Explore narrows itself to the shelf of images that actually carry that tag — the same filter you could have set by hand in the Filters sheet, arriving in one click.
+            - The same is true on your own shelf: opening a card and clicking a tag now filters the shelf by it, so a card you saved months ago becomes a way back into everything that shares its vocabulary.
+            - To make that reliable, Explore learns the real id behind each tag from the detail responses it already fetches. The public API has no image-tag index, so the wall teaches itself as you browse — by the time you click, the id is usually already in hand rather than guessed.
 
-            ## Buzz, counted three ways
+            **Explore stays where you left it**
 
-            - The dialog shows the balance the way Civitai keeps it — blue, green and yellow pools — read by the Rust backend when you open it, not on a timer that would quietly spend your rate limit while the app idles.
-            - **Claim 25 Buzz** is one button. The first press of the day collects the daily boost and the balance redraws on the spot; a second press says the bonus is already collected instead of asking the server again. That memory survives quitting the app, and "already claimed" is only believed when the server says so explicitly — a failed or ambiguous answer never locks you out of a bonus you did not receive.
-            - Buzz earned during a session is tallied per pool as it arrives, so the dialog can tell you not just what you have, but what today has added to each pool.
+            - Opening Settings used to unmount Explore and rebuild it on the way back, throwing away the loaded wall, the scroll position and any detail you had open. It now stays mounted behind the dialog: close Settings and you are exactly where you were, with nothing re-fetched.
+            - This also means a filter you set, a page you scrolled to, or a post you were reading survives a trip into the settings — the room is no longer torn down and rebuilt for a change of theme.
 
-            ## Hearts that pay
+            **Small things**
 
-            - Every post in the detail view can be given one of four reactions — Like, Heart, Laugh, Cry. The request asks the server to wait for the points, so the toast that follows reports the Buzz the reaction actually earned rather than a guess.
-            - The little heart pill on Explore cards is no longer a label. Clicking it posts the reaction without opening the detail, keeps the count honest, and reports the Buzz earned — the same account, the same limits, whichever surface you touch.
-            - A **Daily auto-hearts** button walks today's feed on its own, pausing between calls, and paints a live progress bar fed by events from the backend, so the window keeps drawing while it runs. When it finishes it reports the Buzz earned, split by pool.
-            - Because a reaction only pays once per post, the run reads the Day feed rather than the all-time one — today's posts, not last month's.
-
-            ## Keys stay in the kitchen
-
-            - The API key no longer travels to the interface. Balance, reactions and the daily boost are all requested by the Rust backend with the stored token; the frontend only ever receives the answers.
-            - The three failures that matter are translated into plain words: `401` for a bad or expired key, `403` for a key without *BuzzRead* and *SocialWrite*, `429` for too many requests — and the last one asks you to wait instead of retrying in a tight loop.
-            - All of this runs on one shared HTTP client and off the UI thread, so a slow Civitai never freezes a hover.
-
-            ## Small things
-
-            - Explore's image filters gained a **Metadata only** modifier, so the wall can be narrowed to images that actually carry generation data.
-            - Cards on the wall now show real tags and a workflow block instead of placeholders.
-            - The account dialog scrolls on short windows rather than clipping its lower half.
+            - The Buzz dialog now shows the full balance. Large numbers were being clipped by a fixed width; they read in full now, however many digits the pools hold.
+            - The checkmark inside the light-theme filter sheet is white again — it had gone dark-on-dark against the parchment surface and was easy to miss.
+            - Detail cards in Explore share the same clickable-tag behaviour as the shelf, so the two surfaces agree on what a tag does no matter which one you are reading.
 
             ---
 
@@ -104,7 +90,8 @@ jobs:
             First launch may show a SmartScreen warning: click "More info" → "Run anyway".
 
             **macOS** — `PromptShelf_*.dmg` (universal: Apple Silicon + Intel).
-            First launch: if Gatekeeper blocks an unsigned app, right-click the app in `/Applications` → "Open" once.
+            First launch: if Gatekeeper blocks an unsigned app, right-click the app
+            in /Applications → "Open" once.
           # The release itself is pre-created as a draft by DoFFyVULF (so the
           # release author is a human, not github-actions); the action finds
           # the draft by tag and only uploads the built assets to it.
