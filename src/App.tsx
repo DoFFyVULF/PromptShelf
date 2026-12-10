@@ -260,9 +260,6 @@ function Shell() {
   const [view, setView] = useState<"shelf" | "browse">(() =>
     window.localStorage.getItem("ps-view") === "browse" ? "browse" : "shelf",
   );
-  // Settings can be opened from Explore; closing it returns to the room the
-  // user came from instead of dropping them on the shelf.
-  const browseAfterSettings = useRef(false);
 
   const [importOpen, setImportOpen] = useState(false);
   // duplicate warning state for the CivitAI import flow; pendingDup keeps the
@@ -2029,24 +2026,67 @@ function Shell() {
   const detailPinned = cards.find((c) => c.id === detailId)?.pinned ?? false;
   const loraDetailPinned = loras.find((l) => l.id === loraDetailId)?.pinned ?? false;
 
+  // Settings (and the update dialog it can raise) are overlays over whichever
+  // room is showing — never a reason to switch rooms. Rendering them over
+  // Explore too keeps CivitaiBrowser mounted, so its scroll position, loaded
+  // pages, filters and open detail survive a trip into Settings instead of
+  // the user being dropped back on the shelf and starting the browse over.
+  const settingsDialog = settings && (
+    <SettingsDialog
+      open={settingsOpen}
+      settings={settings}
+      paths={paths}
+      lang={lang}
+      onLang={switchLang}
+      theme={theme}
+      onTheme={switchTheme}
+      darkVariant={darkVariant}
+      onDarkVariant={switchDarkVariant}
+      cardStyle={cardStyle}
+      onCardStyle={switchCardStyle}
+      onClose={() => {
+        setSettingsOpen(false);
+        setSettingsFocus(null);
+      }}
+      onSaved={setSettings}
+      onImported={onImported}
+      focusSection={settingsFocus}
+      updateVersion={update.hasUpdate ? update.version : null}
+      onUpdateOpen={() => setUpdateOpen(true)}
+      onUpdateDismissed={update.dismiss}
+      onUpdateFound={update.adoptFound}
+    />
+  );
+
+  // logo-badge entry: opens instantly with the already-resolved
+  // availability; after a dismissal the settings note still opens it
+  // via `pending`, falling back to a fresh check when unknown
+  const updateDialog = (
+    <UpdateDialog
+      open={updateOpen}
+      onClose={() => setUpdateOpen(false)}
+      known={update.available ?? update.pending}
+      onDismissed={update.dismiss}
+      onFound={update.adoptFound}
+    />
+  );
+
   if (view === "browse") {
     return (
-      <CivitaiBrowser
-        onExit={() => setView("shelf")}
-        onOpenSettings={() => {
-          browseAfterSettings.current = true;
-          setSettingsOpen(true);
-          setView("shelf");
-        }}
-        onOpenKeySettings={() => {
-          browseAfterSettings.current = true;
-          setSettingsFocus("civitai");
-          setSettingsOpen(true);
-          setView("shelf");
-        }}
-        onAddImage={addImageFromBrowse}
-        onAddModel={addModelFromBrowse}
-      />
+      <>
+        <CivitaiBrowser
+          onExit={() => setView("shelf")}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenKeySettings={() => {
+            setSettingsFocus("civitai");
+            setSettingsOpen(true);
+          }}
+          onAddImage={addImageFromBrowse}
+          onAddModel={addModelFromBrowse}
+        />
+        {settingsDialog}
+        {updateDialog}
+      </>
     );
   }
 
@@ -2383,47 +2423,9 @@ function Shell() {
         />
       )}
 
-      {settings && (
-        <SettingsDialog
-          open={settingsOpen}
-          settings={settings}
-          paths={paths}
-          lang={lang}
-          onLang={switchLang}
-          theme={theme}
-          onTheme={switchTheme}
-          darkVariant={darkVariant}
-          onDarkVariant={switchDarkVariant}
-          cardStyle={cardStyle}
-          onCardStyle={switchCardStyle}
-          onClose={() => {
-            setSettingsOpen(false);
-            setSettingsFocus(null);
-            if (browseAfterSettings.current) {
-              browseAfterSettings.current = false;
-              setView("browse");
-            }
-          }}
-          onSaved={setSettings}
-          onImported={onImported}
-          focusSection={settingsFocus}
-          updateVersion={update.hasUpdate ? update.version : null}
-          onUpdateOpen={() => setUpdateOpen(true)}
-          onUpdateDismissed={update.dismiss}
-          onUpdateFound={update.adoptFound}
-        />
-      )}
+      {settingsDialog}
 
-      {/* logo-badge entry: opens instantly with the already-resolved
-          availability; after a dismissal the settings note still opens it
-          via `pending`, falling back to a fresh check when unknown */}
-      <UpdateDialog
-        open={updateOpen}
-        onClose={() => setUpdateOpen(false)}
-        known={update.available ?? update.pending}
-        onDismissed={update.dismiss}
-        onFound={update.adoptFound}
-      />
+      {updateDialog}
 
       <ImportDialog
         open={importOpen}

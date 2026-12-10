@@ -1114,14 +1114,17 @@ export function CivitaiBrowser({
   // Esc leaves the room when no detail panel is open. Open filter menus stop
   // the event in the capture phase, so they close first. Because the room's
   // listener was registered before the menu opened, it has to stand down
-  // while any popover reports itself expanded.
+  // while any popover reports itself expanded — and likewise while a modal
+  // dialog is open over the room (Settings, the account dialog, the filter
+  // sheet): that dialog's own Esc handler closes it, and the room stays put
+  // instead of treating the same keypress as "leave".
   useEffect(() => {
     if (selectedIndex >= 0) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (
         document.querySelector(
-          '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls]',
+          '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls], [role="dialog"][aria-modal="true"]',
         )
       ) {
         return;
