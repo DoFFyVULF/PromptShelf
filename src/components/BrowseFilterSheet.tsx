@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Check,
   Factory,
+  FileJson,
   Images,
   Loader2,
   Rocket,
@@ -29,7 +30,8 @@ export type BrowseFilterKey =
   | "technique"
   | "generation"
   | "platform"
-  | "early";
+  | "early"
+  | "metaOnly";
 
 export interface BrowseFilterValues {
   sort: string;
@@ -43,6 +45,8 @@ export interface BrowseFilterValues {
   generation: boolean;
   platform: boolean;
   early: boolean;
+  /** Images-tab "Metadata only" modifier; always false on the models tab. */
+  metaOnly: boolean;
 }
 
 export interface BrowseFilterOptions {
@@ -465,6 +469,21 @@ export function BrowseFilterSheet({
                       onChange={(value) => onChange("period", value)}
                     />
                   </Section>
+
+                  {tab === "images" && (
+                    <Section title={t("browse.filter.modifiers")}>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Chip
+                          active={values.metaOnly}
+                          onClick={() => onChange("metaOnly", !values.metaOnly)}
+                          icon={<FileJson size={12} />}
+                          title={t("browse.mod.metaOnly.hint")}
+                        >
+                          {t("browse.mod.metaOnly")}
+                        </Chip>
+                      </div>
+                    </Section>
+                  )}
 
                   <Section title={t("browse.filter.content")}>
                     <ChoiceGroup

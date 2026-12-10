@@ -430,6 +430,8 @@ export const en = {
   "browse.mod.platform.hint": "Only models trained on the platform",
   "browse.mod.early": "Early access",
   "browse.mod.early.hint": "Include early-access versions",
+  "browse.mod.metaOnly": "Metadata only",
+  "browse.mod.metaOnly.hint": "Only images published with generation parameters",
   "browse.technique.trained": "Trained",
   "browse.technique.merge": "Merge",
 

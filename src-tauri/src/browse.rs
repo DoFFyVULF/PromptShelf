@@ -181,6 +181,10 @@ pub struct ImageQuery {
     pub tag: Option<String>,
     pub media_type: Option<String>,
     pub username: Option<String>,
+    /// "Metadata only" modifier from the site's filter popover. The public
+    /// API cannot apply it server-side (`withMeta` only embeds the object),
+    /// so `images_page` filters on the returned meta instead.
+    pub meta_only: Option<bool>,
     pub domain: Option<String>,
 }
 
@@ -411,6 +415,16 @@ fn meta_view(item: &Value) -> Option<&Value> {
     } else {
         Some(m)
     }
+}
+
+/// Whether an image row carries generation metadata at all. The public API
+/// omits `meta` entirely when the uploader published none, and returns an
+/// empty object for a bare placeholder, so a non-empty meta object is the
+/// "Metadata only" modifier's whole test.
+fn has_metadata(item: &Value) -> bool {
+    meta_view(item)
+        .and_then(|m| m.as_object())
+        .is_some_and(|obj| !obj.is_empty())
 }
 
 fn pick(meta: &Value, keys: &[&str]) -> Option<String> {
@@ -815,7 +829,12 @@ fn merge_tag(tags: &mut Vec<String>, name: Option<&str>, cap: usize) {
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let domain = q.domain.as_deref();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
-    let mut params = vec![format!("limit={limit}"), "withMeta=true".to_string()];
+    // "Metadata only" drops rows without meta after the fetch, so ask for a
+    // full page and let the local filter thin it down; the cursor still
+    // advances past everything fetched.
+    let meta_only = q.meta_only.unwrap_or(false);
+    let api_limit = if meta_only { 100 } else { limit };
+    let mut params = vec![format!("limit={api_limit}"), "withMeta=true".to_string()];
     param(&mut params, "sort", q.sort.as_deref());
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
@@ -850,7 +869,12 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let items = v
         .get("items")
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(image_from_value).collect())
+        .map(|a| {
+            a.iter()
+                .filter(|item| !meta_only || has_metadata(item))
+                .filter_map(image_from_value)
+                .collect()
+        })
         .unwrap_or_default();
     Ok(BrowseImagePage {
         items,
@@ -1631,6 +1655,20 @@ mod tests {
         // no graph, no card
         assert!(workflow_of(&json!({})).is_none());
         assert!(workflow_of(&json!({ "comfy": "not json" })).is_none());
+    }
+
+    #[test]
+    fn metadata_only_keeps_rows_with_generation_meta() {
+        // direct meta as the feed returns it
+        assert!(has_metadata(&json!({ "meta": { "prompt": "a cat", "seed": 1 } })));
+        // seed-only meta still counts as published metadata
+        assert!(has_metadata(&json!({ "meta": { "seed": 42 } })));
+        // wrapped shape (`meta: { id, meta: { … } }`)
+        assert!(has_metadata(&json!({ "meta": { "id": 5, "meta": { "steps": 20 } } })));
+        // no meta key, empty placeholder, and wrapped-but-empty carry none
+        assert!(!has_metadata(&json!({ "id": 5 })));
+        assert!(!has_metadata(&json!({ "meta": {} })));
+        assert!(!has_metadata(&json!({ "meta": { "id": 5, "meta": {} } })));
     }
 
     /// Live check: the detail call must bring back the image's own tags (the

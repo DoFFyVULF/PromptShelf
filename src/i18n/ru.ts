@@ -430,6 +430,8 @@ export const ru: Record<DictKey, string> = {
   "browse.mod.platform.hint": "Только модели, обученные на платформе",
   "browse.mod.early": "Ранний доступ",
   "browse.mod.early.hint": "Включать версии раннего доступа",
+  "browse.mod.metaOnly": "Только с метаданными",
+  "browse.mod.metaOnly.hint": "Только изображения с параметрами генерации",
   "browse.technique.trained": "Обученная",
   "browse.technique.merge": "Слияние",
 

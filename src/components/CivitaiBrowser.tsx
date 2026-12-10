@@ -117,6 +117,7 @@ const IMAGE_DEFAULTS = {
   tag: "",
   media: "",
   nsfw: "None",
+  metaOnly: false,
 };
 const MODEL_DEFAULTS = {
   sort: "Most Downloaded",
@@ -140,6 +141,7 @@ type ImageFilters = {
   tag: string;
   media: string;
   nsfw: string;
+  metaOnly: boolean;
 };
 type ModelFilters = {
   sort: string;
@@ -207,6 +209,7 @@ function readBrowseFilters(): BrowseFilterState {
         tag: stringOr(images.tag, IMAGE_DEFAULTS.tag),
         media: stringOr(images.media, IMAGE_DEFAULTS.media),
         nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
+        metaOnly: boolOr(images.metaOnly, IMAGE_DEFAULTS.metaOnly),
       },
       models: {
         sort: stringOr(models.sort, MODEL_DEFAULTS.sort),
@@ -673,6 +676,9 @@ export function CivitaiBrowser({
   const [imageTag, setImageTag] = useState(initialFilters.images.tag);
   const [imageMedia, setImageMedia] = useState(initialFilters.images.media);
   const [imageNsfw, setImageNsfw] = useState(initialFilters.images.nsfw);
+  const [imageMetaOnly, setImageMetaOnly] = useState(
+    initialFilters.images.metaOnly,
+  );
 
   const [modelSort, setModelSort] = useState(initialFilters.models.sort);
   const [modelPeriod, setModelPeriod] = useState(initialFilters.models.period);
@@ -827,6 +833,7 @@ export function CivitaiBrowser({
         tag: imageTag,
         media: imageMedia,
         nsfw: imageNsfw,
+        metaOnly: imageMetaOnly,
       },
       models: {
         sort: modelSort,
@@ -850,6 +857,7 @@ export function CivitaiBrowser({
     imageTag,
     imageMedia,
     imageNsfw,
+    imageMetaOnly,
     modelSort,
     modelPeriod,
     modelBase,
@@ -891,9 +899,10 @@ export function CivitaiBrowser({
         base_model: imageBase || null,
         tag: imageTag || null,
         media_type: imageMedia || null,
+        meta_only: imageMetaOnly || null,
         domain,
       }),
-    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, imageMedia, domain],
+    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, imageMedia, imageMetaOnly, domain],
   );
 
   const fetchModels = useCallback(
@@ -1132,7 +1141,8 @@ export function CivitaiBrowser({
     imageBase !== IMAGE_DEFAULTS.base ||
     imageTag !== IMAGE_DEFAULTS.tag ||
     imageMedia !== IMAGE_DEFAULTS.media ||
-    imageNsfw !== IMAGE_DEFAULTS.nsfw;
+    imageNsfw !== IMAGE_DEFAULTS.nsfw ||
+    imageMetaOnly !== IMAGE_DEFAULTS.metaOnly;
   const modelDirty =
     modelSort !== MODEL_DEFAULTS.sort ||
     modelPeriod !== MODEL_DEFAULTS.period ||
@@ -1154,6 +1164,7 @@ export function CivitaiBrowser({
       setImageTag(IMAGE_DEFAULTS.tag);
       setImageMedia(IMAGE_DEFAULTS.media);
       setImageNsfw(IMAGE_DEFAULTS.nsfw);
+      setImageMetaOnly(IMAGE_DEFAULTS.metaOnly);
     } else {
       setModelSort(MODEL_DEFAULTS.sort);
       setModelPeriod(MODEL_DEFAULTS.period);
@@ -1226,6 +1237,7 @@ export function CivitaiBrowser({
           generation: false,
           platform: false,
           early: false,
+          metaOnly: imageMetaOnly,
         }
       : {
           sort: modelSort,
@@ -1239,6 +1251,7 @@ export function CivitaiBrowser({
           generation: modelGeneration,
           platform: modelPlatform,
           early: modelEarly,
+          metaOnly: false,
         };
 
   const filterOptions: BrowseFilterOptions = {
@@ -1271,6 +1284,9 @@ export function CivitaiBrowser({
           break;
         case "media":
           setImageMedia(text);
+          break;
+        case "metaOnly":
+          setImageMetaOnly(Boolean(value));
           break;
         default:
           break;
@@ -1322,6 +1338,7 @@ export function CivitaiBrowser({
           imageTag !== "",
           imageNsfw !== IMAGE_DEFAULTS.nsfw,
           imageMedia !== "",
+          imageMetaOnly,
         ].filter(Boolean).length
       : [
           modelSort !== MODEL_DEFAULTS.sort,

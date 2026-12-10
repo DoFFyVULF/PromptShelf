@@ -141,6 +141,9 @@ export interface BrowseImageQuery {
   tag?: string | null;
   media_type?: string | null;
   username?: string | null;
+  /** "Metadata only" modifier: enforced locally in Rust, because the public
+   *  API has no server-side equivalent (its `withMeta` only embeds meta). */
+  meta_only?: boolean | null;
   domain?: BrowseDomain;
 }
 
