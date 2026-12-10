@@ -46,6 +46,8 @@ interface LoraDetailProps {
   onClose: () => void;
   onChanged: (lora: LoraDetailData) => void;
   onDeleted: () => void;
+  /** A tag chip was clicked: close the page and search the shelf by it. */
+  onSelectTag?: (tag: string) => void;
   /** A declined family this lora still belongs to — grouping stays reachable
    *  from the page itself even though the header offer was dismissed. */
   groupOffer?: FamilyOffer | null;
@@ -64,6 +66,7 @@ export function LoraDetail({
   onClose,
   onChanged,
   onDeleted,
+  onSelectTag,
   groupOffer,
   onGroupFamily
 }: LoraDetailProps) {
@@ -753,11 +756,24 @@ export function LoraDetail({
 
                 {lora.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {lora.tags.map((tag) => (
-                      <span key={tag} className="rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted">
-                        {tag}
-                      </span>
-                    ))}
+                    {lora.tags.map((tag) =>
+                      onSelectTag ? (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => onSelectTag(tag)}
+                          title={t("browse.tag.pick", { tag })}
+                          aria-label={t("browse.tag.pick", { tag })}
+                          className="press cursor-pointer rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted transition-colors hover:border-action/50 hover:bg-action/10 hover:text-action"
+                        >
+                          {tag}
+                        </button>
+                      ) : (
+                        <span key={tag} className="rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted">
+                          {tag}
+                        </span>
+                      ),
+                    )}
                   </div>
                 )}
 

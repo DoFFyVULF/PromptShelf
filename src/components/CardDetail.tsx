@@ -62,9 +62,11 @@ interface CardDetailProps {
   onClose: () => void;
   onChanged: (card: CardDetailType) => void;
   onDeleted: () => void;
+  /** A tag chip was clicked: close the card and search the shelf by it. */
+  onSelectTag?: (tag: string) => void;
 }
 
-export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted }: CardDetailProps) {
+export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const [mainIdx, setMainIdx] = useState(0);
@@ -863,11 +865,24 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
 
                 {card.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {card.tags.map((tag) => (
-                      <span key={tag} className="rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted">
-                        {tag}
-                      </span>
-                    ))}
+                    {card.tags.map((tag) =>
+                      onSelectTag ? (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => onSelectTag(tag)}
+                          title={t("browse.tag.pick", { tag })}
+                          aria-label={t("browse.tag.pick", { tag })}
+                          className="press cursor-pointer rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted transition-colors hover:border-action/50 hover:bg-action/10 hover:text-action"
+                        >
+                          {tag}
+                        </button>
+                      ) : (
+                        <span key={tag} className="rounded-full border border-hairline bg-card px-2.5 py-0.5 text-[11.5px] text-muted">
+                          {tag}
+                        </span>
+                      ),
+                    )}
                   </div>
                 )}
               </>

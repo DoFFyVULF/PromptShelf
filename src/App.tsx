@@ -789,6 +789,16 @@ function Shell() {
 
   const openDetail = useCallback((id: string) => setDetailId(id), []);
 
+  // A tag clicked inside the card becomes the shelf's tag filter: close the
+  // card, drop any text query and refill the grid from the top with that tag.
+  const searchCardsByTag = useCallback((tag: string) => {
+    setSelectedTags([tag]);
+    setQuery("");
+    setDebouncedQ("");
+    setDetailId(null);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
+
   const navDetail = useCallback((dir: 1 | -1) => {
     const list = cardsRef.current;
     const idx = list.findIndex((c) => c.id === detailIdRef.current);
@@ -819,6 +829,16 @@ function Shell() {
   }, [loraDetailId]);
 
   const openLoraDetail = useCallback((id: string) => setLoraDetailId(id), []);
+
+  // A tag clicked inside the lora page becomes the shelf's tag filter: close
+  // the page, drop any text query and refill the grid from the top.
+  const searchLorasByTag = useCallback((tag: string) => {
+    setSelectedTags([tag]);
+    setQuery("");
+    setDebouncedQ("");
+    setLoraDetailId(null);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   const navLoraDetail = useCallback(
     (dir: 1 | -1) => {
@@ -2369,6 +2389,7 @@ function Shell() {
           onClose={() => setDetailId(null)}
           onChanged={onDetailChanged}
           onDeleted={() => void handleDeleteCard()}
+          onSelectTag={searchCardsByTag}
         />
       )}
 
@@ -2387,6 +2408,7 @@ function Shell() {
           onClose={() => setLoraDetailId(null)}
           onChanged={onLoraDetailChanged}
           onDeleted={() => void handleDeleteLora()}
+          onSelectTag={searchLorasByTag}
           groupOffer={detailFamilyOffer}
           onGroupFamily={groupFamilyFromDetail}
         />
