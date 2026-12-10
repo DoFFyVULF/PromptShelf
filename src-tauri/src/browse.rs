@@ -805,6 +805,19 @@ fn image_tags_of(item: &Value) -> Vec<String> {
                 .get("name")
                 .and_then(scalar)
                 .or_else(|| t.as_str().map(str::to_string));
+            // Learn the name→id mapping while we have it: a tag clicked in the
+            // detail card must resolve when it comes back as a filter, even if
+            // the popular-feed cache never saw it.
+            if let (Some(id), Some(name)) =
+                (t.get("id").and_then(|n| n.as_i64()), name.as_deref())
+            {
+                let key = name.trim().to_lowercase();
+                if !key.is_empty() {
+                    if let Ok(mut cache) = tag_cache().lock() {
+                        cache.entry(key).or_insert(id);
+                    }
+                }
+            }
             merge_tag(&mut tags, name.as_deref(), 24);
         }
     }
@@ -1607,6 +1620,8 @@ mod tests {
             ]
         });
         assert_eq!(image_tags_of(&item), vec!["woman", "solo"]);
+        // ids seen here are learned, so a clicked detail tag resolves later
+        assert_eq!(tag_id("Woman"), Some(1));
         assert!(image_tags_of(&json!({})).is_empty());
     }
 
