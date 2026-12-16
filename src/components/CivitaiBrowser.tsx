@@ -294,6 +294,7 @@ function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
   }
   if (
     s.includes("CIVITAI_AUTH") ||
+    s.includes("CIVITAI_KEY_REJECTED") ||
     upper.includes("CIVITAI_NETWORK: HTTP 401") ||
     upper.includes("CIVITAI_NETWORK: HTTP 403")
   ) {

@@ -327,6 +327,9 @@ fn get_trpc_json(
 /// Rate limiting can arrive as a 429 or as a JSON error body, so check both.
 fn trpc_status_error(code: u16, body: &str) -> String {
     let upper = body.to_ascii_uppercase();
+    if upper.contains("FAILED AUTHENTICATION") {
+        return "CIVITAI_KEY_REJECTED".to_string();
+    }
     if code == 429 || upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
         return "CIVITAI_RATE_LIMIT".to_string();
     }
@@ -346,6 +349,9 @@ fn trpc_payload_error(v: &Value) -> Option<String> {
         .or_else(|| error.get("json").and_then(Value::as_str))
         .unwrap_or("unexpected search response");
     let upper = message.to_ascii_uppercase();
+    if upper.contains("FAILED AUTHENTICATION") {
+        return Some("CIVITAI_KEY_REJECTED".to_string());
+    }
     if upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
         return Some("CIVITAI_RATE_LIMIT".to_string());
     }
@@ -1191,7 +1197,18 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
         "/api/trpc/semanticImageSearch.search?input={}",
         enc(&input.to_string())
     );
-    let v = get_trpc_json_with_retry(&semantic_agent(), domain, &path, &api_key(dir))?;
+    let key = api_key(dir);
+    let agent = semantic_agent();
+    let v = match get_trpc_json_with_retry(&agent, domain, &path, &key) {
+        Ok(v) => v,
+        // A stored key that Civitai no longer accepts turns semantic search
+        // into repeated 429s. The public index works signed out, so drop the
+        // rejected key for this request rather than failing the wall.
+        Err(err) if err == "CIVITAI_KEY_REJECTED" && !key.is_empty() => {
+            get_trpc_json_with_retry(&agent, domain, &path, "")?
+        }
+        Err(err) => return Err(err),
+    };
     let result = v
         .pointer("/result/data/json")
         .filter(|j| j.is_object())
@@ -1934,6 +1951,13 @@ mod tests {
         );
         assert_eq!(trpc_status_error(401, ""), "CIVITAI_AUTH");
         assert_eq!(trpc_status_error(404, ""), "CIVITAI_NOT_FOUND");
+        assert_eq!(
+            trpc_status_error(
+                429,
+                r#"{"message":"Too many failed authentication attempts. Try again later."}"#
+            ),
+            "CIVITAI_KEY_REJECTED"
+        );
         assert!(trpc_status_error(502, "bad gateway").starts_with("CIVITAI_NETWORK: HTTP 502"));
 
         assert_eq!(
