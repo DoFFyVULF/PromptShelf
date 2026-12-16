@@ -314,17 +314,82 @@ fn get_trpc_json(
                 .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
             serde_json::from_str(&body).map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))
         }
-        Err(ureq::Error::Status(429, _)) => Err("CIVITAI_RATE_LIMIT".to_string()),
-        Err(ureq::Error::Status(401, _)) | Err(ureq::Error::Status(403, _)) => {
-            Err("CIVITAI_AUTH".to_string())
-        }
-        Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
         Err(ureq::Error::Status(code, resp)) => {
             let mut body = String::new();
             let _ = resp.into_reader().take(2_000).read_to_string(&mut body);
-            Err(format!("CIVITAI_NETWORK: HTTP {code}: {body}"))
+            Err(trpc_status_error(code, &body))
         }
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+/// Fold tRPC's HTTP status and error body into the app's stable error codes.
+/// Rate limiting can arrive as a 429 or as a JSON error body, so check both.
+fn trpc_status_error(code: u16, body: &str) -> String {
+    let upper = body.to_ascii_uppercase();
+    if code == 429 || upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
+        return "CIVITAI_RATE_LIMIT".to_string();
+    }
+    match code {
+        401 | 403 => "CIVITAI_AUTH".to_string(),
+        404 => "CIVITAI_NOT_FOUND".to_string(),
+        _ => format!("CIVITAI_NETWORK: HTTP {code}: {body}"),
+    }
+}
+
+/// A tRPC error delivered inside an otherwise successful JSON envelope.
+fn trpc_payload_error(v: &Value) -> Option<String> {
+    let error = v.get("error")?;
+    let message = error
+        .as_str()
+        .or_else(|| error.get("message").and_then(Value::as_str))
+        .or_else(|| error.get("json").and_then(Value::as_str))
+        .unwrap_or("unexpected search response");
+    let upper = message.to_ascii_uppercase();
+    if upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
+        return Some("CIVITAI_RATE_LIMIT".to_string());
+    }
+    Some(format!("CIVITAI_NETWORK: {message}"))
+}
+
+/// Retry only hiccups: rate-limit bursts, transport failures, bad JSON and
+/// 5xx. Validation errors and auth refusals are answered immediately.
+fn transient_semantic_error(err: &str) -> bool {
+    if err == "CIVITAI_RATE_LIMIT" {
+        return true;
+    }
+    if !err.starts_with("CIVITAI_NETWORK:") {
+        return false;
+    }
+    !err.starts_with("CIVITAI_NETWORK: HTTP 4")
+}
+
+fn get_trpc_json_with_retry(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    path: &str,
+    api_key: &str,
+) -> Result<Value, String> {
+    let backoff = [500_u64, 1_500];
+    let mut attempt = 0;
+    loop {
+        let outcome = match get_trpc_json(agent, domain, path, api_key) {
+            Ok(v) => match trpc_payload_error(&v) {
+                Some(err) => Err(err),
+                None => Ok(v),
+            },
+            Err(err) => Err(err),
+        };
+        match outcome {
+            Ok(v) => return Ok(v),
+            Err(err) => {
+                if attempt >= backoff.len() || !transient_semantic_error(&err) {
+                    return Err(err);
+                }
+                std::thread::sleep(StdDuration::from_millis(backoff[attempt]));
+                attempt += 1;
+            }
+        }
     }
 }
 
@@ -1126,7 +1191,7 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
         "/api/trpc/semanticImageSearch.search?input={}",
         enc(&input.to_string())
     );
-    let v = get_trpc_json(&semantic_agent(), domain, &path, &api_key(dir))?;
+    let v = get_trpc_json_with_retry(&semantic_agent(), domain, &path, &api_key(dir))?;
     let result = v
         .pointer("/result/data/json")
         .filter(|j| j.is_object())
@@ -1855,6 +1920,39 @@ mod tests {
         assert_eq!(img.stats.comments, 4);
         assert!(img.url.starts_with("https://image.civitai.com/"));
         assert!(img.url.contains("/width=450,optimized=true/"));
+    }
+
+    #[test]
+    fn trpc_errors_classify_rate_limit_and_transient_failures() {
+        assert_eq!(
+            trpc_status_error(429, "Too Many Requests"),
+            "CIVITAI_RATE_LIMIT"
+        );
+        assert_eq!(
+            trpc_status_error(400, r#"{"error":"TOO_MANY_REQUESTS"}"#),
+            "CIVITAI_RATE_LIMIT"
+        );
+        assert_eq!(trpc_status_error(401, ""), "CIVITAI_AUTH");
+        assert_eq!(trpc_status_error(404, ""), "CIVITAI_NOT_FOUND");
+        assert!(trpc_status_error(502, "bad gateway").starts_with("CIVITAI_NETWORK: HTTP 502"));
+
+        assert_eq!(
+            trpc_payload_error(&json!({ "error": { "message": "TOO_MANY_REQUESTS" } })).as_deref(),
+            Some("CIVITAI_RATE_LIMIT")
+        );
+        assert!(trpc_payload_error(&json!({ "result": {} })).is_none());
+
+        assert!(transient_semantic_error("CIVITAI_RATE_LIMIT"));
+        assert!(transient_semantic_error(
+            "CIVITAI_NETWORK: HTTP 503: unavailable"
+        ));
+        assert!(transient_semantic_error(
+            "CIVITAI_NETWORK: connection refused"
+        ));
+        assert!(!transient_semantic_error(
+            "CIVITAI_NETWORK: HTTP 400: BAD_REQUEST"
+        ));
+        assert!(!transient_semantic_error("CIVITAI_AUTH"));
     }
 
     #[test]

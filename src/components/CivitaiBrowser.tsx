@@ -288,9 +288,23 @@ const TECHNIQUE_KEYS: Record<string, DictKey> = {
 
 function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
   const s = String(error);
-  if (s.includes("CIVITAI_AUTH")) return "auth";
-  if (s.includes("CIVITAI_RATE_LIMIT")) return "rate";
-  if (s.includes("CIVITAI_NOT_FOUND")) return "notFound";
+  const upper = s.toUpperCase();
+  if (upper.includes("CIVITAI_RATE_LIMIT") || upper.includes("TOO_MANY_REQUESTS")) {
+    return "rate";
+  }
+  if (
+    s.includes("CIVITAI_AUTH") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 401") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 403")
+  ) {
+    return "auth";
+  }
+  if (
+    s.includes("CIVITAI_NOT_FOUND") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 404")
+  ) {
+    return "notFound";
+  }
   return "generic";
 }
 
@@ -756,7 +770,7 @@ export function CivitaiBrowser({
   // Seed the debounced value too, so the first request already carries a
   // restored search instead of flashing the unfiltered wall.
   const [debouncedImageQuery, setDebouncedImageQuery] = useState(
-    initialFilters.images.query,
+    initialFilters.images.query.trim(),
   );
 
   const [modelSort, setModelSort] = useState(initialFilters.models.sort);
@@ -779,7 +793,7 @@ export function CivitaiBrowser({
   // Seed the debounced value too, so the first request already uses the
   // restored search instead of briefly showing an unfiltered wall.
   const [debouncedQuery, setDebouncedQuery] = useState(
-    initialFilters.models.query,
+    initialFilters.models.query.trim(),
   );
 
   const [enums, setEnums] = useState<BrowseEnums | null>(null);
@@ -1109,12 +1123,15 @@ export function CivitaiBrowser({
   }, [loadMore, loading, images.length, models.length]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(modelQuery), 260);
+    const id = window.setTimeout(() => setDebouncedQuery(modelQuery.trim()), 380);
     return () => window.clearTimeout(id);
   }, [modelQuery]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedImageQuery(imageQuery), 260);
+    const id = window.setTimeout(
+      () => setDebouncedImageQuery(imageQuery.trim()),
+      380,
+    );
     return () => window.clearTimeout(id);
   }, [imageQuery]);
 
