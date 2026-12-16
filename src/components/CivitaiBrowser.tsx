@@ -288,10 +288,11 @@ const TECHNIQUE_KEYS: Record<string, DictKey> = {
 
 function errorKind(
   error: unknown,
-): "auth" | "keyRejected" | "rate" | "notFound" | "generic" {
+): "auth" | "keyRejected" | "rate" | "refused" | "notFound" | "generic" {
   const s = String(error);
   const upper = s.toUpperCase();
   if (upper.includes("CIVITAI_KEY_REJECTED")) return "keyRejected";
+  if (upper.includes("CIVITAI_SEARCH_REFUSED")) return "refused";
   if (upper.includes("CIVITAI_RATE_LIMIT") || upper.includes("TOO_MANY_REQUESTS")) {
     return "rate";
   }
@@ -1540,7 +1541,9 @@ export function CivitaiBrowser({
       ? t("browse.error.auth")
       : error === "keyRejected"
         ? t("browse.error.keyRejected")
-        : error === "rate"
+        : error === "refused"
+          ? t("browse.error.refused")
+          : error === "rate"
           ? t("browse.error.rate")
           : error === "notFound"
             ? t("browse.error.notFound")

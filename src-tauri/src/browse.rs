@@ -325,10 +325,20 @@ fn get_trpc_json(
 
 /// Fold tRPC's HTTP status and error body into the app's stable error codes.
 /// Rate limiting can arrive as a 429 or as a JSON error body, so check both.
+/// Error bodies can also arrive in the devalue encoding (see `decode_devalue`).
 fn trpc_status_error(code: u16, body: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        let error = parsed.get("error").unwrap_or(&parsed);
+        if let Some(message) = trpc_error_message(error).or_else(|| trpc_error_message(&parsed)) {
+            return classify_trpc_error_message(&message);
+        }
+    }
     let upper = body.to_ascii_uppercase();
     if upper.contains("FAILED AUTHENTICATION") {
         return "CIVITAI_KEY_REJECTED".to_string();
+    }
+    if upper.contains("SEARCH_REFUSED") {
+        return "CIVITAI_SEARCH_REFUSED".to_string();
     }
     if code == 429 || upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
         return "CIVITAI_RATE_LIMIT".to_string();
@@ -340,22 +350,218 @@ fn trpc_status_error(code: u16, body: &str) -> String {
     }
 }
 
+fn classify_trpc_error_message(message: &str) -> String {
+    let upper = message.to_ascii_uppercase();
+    if upper.contains("FAILED AUTHENTICATION") {
+        return "CIVITAI_KEY_REJECTED".to_string();
+    }
+    if message.eq_ignore_ascii_case("search_refused") || upper.contains("SEARCH_REFUSED") {
+        return "CIVITAI_SEARCH_REFUSED".to_string();
+    }
+    if upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
+        return "CIVITAI_RATE_LIMIT".to_string();
+    }
+    if upper.contains("FORBIDDEN") || upper.contains("UNAUTHORIZED") {
+        return "CIVITAI_AUTH".to_string();
+    }
+    format!("CIVITAI_NETWORK: {message}")
+}
+
+/// tRPC error payloads come in a few shapes: a plain string, an object with
+/// `message`/`json`, or — for authenticated requests — a devalue-encoded
+/// string. Normalise them to the message text.
+fn trpc_error_message(error: &Value) -> Option<String> {
+    let decoded = match error {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('[') || trimmed.starts_with('{') {
+                match serde_json::from_str::<Value>(trimmed) {
+                    Ok(Value::Array(arr)) => decode_devalue_array(&arr),
+                    Ok(other) => other,
+                    Err(_) => Value::String(s.clone()),
+                }
+            } else {
+                Value::String(s.clone())
+            }
+        }
+        Value::Array(arr) => decode_devalue_array(arr),
+        other => other.clone(),
+    };
+    match decoded {
+        Value::String(s) if !s.trim().is_empty() => Some(s),
+        Value::Object(map) => {
+            for key in ["message", "json"] {
+                match map.get(key) {
+                    Some(Value::String(s)) if !s.trim().is_empty() => return Some(s.clone()),
+                    Some(Value::Object(inner)) => {
+                        if let Some(s) = inner.get("message").and_then(Value::as_str) {
+                            if !s.trim().is_empty() {
+                                return Some(s.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            map.get("data")
+                .and_then(|d| d.get("code"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }
+        _ => None,
+    }
+}
+
 /// A tRPC error delivered inside an otherwise successful JSON envelope.
 fn trpc_payload_error(v: &Value) -> Option<String> {
     let error = v.get("error")?;
-    let message = error
-        .as_str()
-        .or_else(|| error.get("message").and_then(Value::as_str))
-        .or_else(|| error.get("json").and_then(Value::as_str))
-        .unwrap_or("unexpected search response");
-    let upper = message.to_ascii_uppercase();
-    if upper.contains("FAILED AUTHENTICATION") {
-        return Some("CIVITAI_KEY_REJECTED".to_string());
+    let message = trpc_error_message(error)?;
+    Some(classify_trpc_error_message(&message))
+}
+
+const DEVALUE_MAX_DEPTH: usize = 96;
+
+/// The site's tRPC endpoint answers with devalue (`[root, ...values]`) once a
+/// request is authenticated with an API key, while anonymous requests get the
+/// plain `{json: …}` envelope. Decode both into ordinary JSON values.
+fn decode_devalue_array(arr: &[Value]) -> Value {
+    let mut memo = HashMap::new();
+    decode_devalue_at(arr, 0, 0, &mut memo)
+}
+
+fn decode_devalue_at(
+    arr: &[Value],
+    idx: usize,
+    depth: usize,
+    memo: &mut HashMap<usize, Value>,
+) -> Value {
+    if let Some(v) = memo.get(&idx) {
+        return v.clone();
     }
-    if upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
-        return Some("CIVITAI_RATE_LIMIT".to_string());
+    if depth > DEVALUE_MAX_DEPTH {
+        return Value::Null;
     }
-    Some(format!("CIVITAI_NETWORK: {message}"))
+    let Some(entry) = arr.get(idx) else {
+        return Value::Null;
+    };
+    let out = match entry {
+        Value::Array(list) => {
+            if list.len() >= 2 {
+                if let Some(tag) = list[0].as_str() {
+                    match tag {
+                        "Date" | "BigInt" => list[1].clone(),
+                        "RegExp" => Value::String(
+                            list.get(1).and_then(Value::as_str).unwrap_or("").to_string(),
+                        ),
+                        "Set" => Value::Array(
+                            list[1..]
+                                .iter()
+                                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                                .collect(),
+                        ),
+                        _ => Value::Array(
+                            list.iter()
+                                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                                .collect(),
+                        ),
+                    }
+                } else {
+                    Value::Array(
+                        list.iter()
+                            .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                            .collect(),
+                    )
+                }
+            } else {
+                Value::Array(
+                    list.iter()
+                        .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                        .collect(),
+                )
+            }
+        }
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                let resolved = match v.as_i64() {
+                    Some(n) if n < 0 => Value::Null,
+                    Some(n) => decode_devalue_at(arr, n as usize, depth + 1, memo),
+                    None => decode_devalue_inline(arr, v, depth + 1, memo),
+                };
+                out.insert(k.clone(), resolved);
+            }
+            Value::Object(out)
+        }
+        Value::Number(n) if n.as_i64().is_some_and(|i| i < 0) => Value::Null,
+        other => other.clone(),
+    };
+    memo.insert(idx, out.clone());
+    out
+}
+
+fn decode_devalue_inline(
+    arr: &[Value],
+    value: &Value,
+    depth: usize,
+    memo: &mut HashMap<usize, Value>,
+) -> Value {
+    match value {
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i < 0 => Value::Null,
+            Some(i) => decode_devalue_at(arr, i as usize, depth, memo),
+            None => Value::Number(n.clone()),
+        },
+        Value::Array(list) => Value::Array(
+            list.iter()
+                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(k.clone(), decode_devalue_inline(arr, v, depth + 1, memo));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Unwrap a tRPC success payload. Anonymous requests return
+/// `result.data.json`; authenticated ones return a devalue string in
+/// `result.data` (or a raw JSON string with the same shape).
+fn trpc_result_payload(v: &Value) -> Result<Value, String> {
+    let data = v
+        .pointer("/result/data")
+        .ok_or_else(|| "CIVITAI_NETWORK: unexpected search response".to_string())?;
+    match data {
+        Value::Object(map) => {
+            if let Some(json) = map.get("json") {
+                return match json {
+                    Value::String(s) => decode_trpc_data_string(s),
+                    other if other.is_object() || other.is_array() => Ok(other.clone()),
+                    _ => Err("CIVITAI_NETWORK: unexpected search response".to_string()),
+                };
+            }
+            Ok(data.clone())
+        }
+        Value::String(s) => decode_trpc_data_string(s),
+        Value::Array(arr) => Ok(decode_devalue_array(arr)),
+        _ => Err("CIVITAI_NETWORK: unexpected search response".to_string()),
+    }
+}
+
+fn decode_trpc_data_string(s: &str) -> Result<Value, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Err("CIVITAI_NETWORK: unexpected search response".to_string());
+    }
+    let parsed: Value = serde_json::from_str(trimmed)
+        .map_err(|e| format!("CIVITAI_NETWORK: bad search json: {e}"))?;
+    if let Some(arr) = parsed.as_array() {
+        return Ok(decode_devalue_array(arr));
+    }
+    Ok(parsed)
 }
 
 /// Retry only hiccups: rate-limit bursts, transport failures, bad JSON and
@@ -1203,10 +1409,10 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
     // signed-out search to SFW, so silently dropping auth would make a
     // Mature/X filter look like it returned nothing. Surface the auth failure.
     let v = get_trpc_json_with_retry(&agent, domain, &path, &key)?;
-    let result = v
-        .pointer("/result/data/json")
-        .filter(|j| j.is_object())
-        .ok_or_else(|| "CIVITAI_NETWORK: unexpected search response".to_string())?;
+    let result = trpc_result_payload(&v)?;
+    if !result.is_object() {
+        return Err("CIVITAI_NETWORK: unexpected search response".to_string());
+    }
     let meta_only = q.meta_only.unwrap_or(false);
     let mut items: Vec<Value> = result
         .get("items")
@@ -1975,6 +2181,78 @@ mod tests {
     }
 
     #[test]
+    fn decodes_authenticated_devalue_search_payload() {
+        // Shape the tRPC endpoint returns when the request carries the API
+        // key: `result.data` is a devalue-encoded string instead of `{json}`.
+        let arr: Value = serde_json::from_str(
+            r#"[
+              {"items":1,"nextCursor":2,"refused":3},
+              [4],
+              2,
+              true,
+              {"id":5,"nsfwLevel":6,"url":7,"createdAt":8,"hasMeta":9,"baseModel":10,"meta":11,"stats":12},
+              44059930,
+              1,
+              "50767cd3-8bee-4328-a736-11897aef441f",
+              ["Date","2024-12-06T22:11:38.454Z"],
+              false,
+              -1,
+              null,
+              {"likeCountAllTime":13,"heartCountAllTime":14},
+              2,
+              3
+            ]"#,
+        )
+        .unwrap();
+        let decoded = decode_devalue_array(arr.as_array().unwrap());
+        assert_eq!(decoded["nextCursor"], 2);
+        assert_eq!(decoded["refused"], true);
+        let item = &decoded["items"][0];
+        assert_eq!(item["id"], 44059930);
+        assert_eq!(item["createdAt"], "2024-12-06T22:11:38.454Z");
+        assert_eq!(item["baseModel"], Value::Null);
+        assert_eq!(item["stats"]["heartCountAllTime"], 3);
+        let img = search_image_from_value(item).unwrap();
+        assert_eq!(img.id, 44059930);
+        assert_eq!(img.stats.hearts, 3);
+        assert_eq!(img.created_at, "2024-12-06T22:11:38.454Z");
+        assert!(img.url.starts_with("https://image.civitai.com/"));
+    }
+
+    #[test]
+    fn unwraps_anonymous_and_authenticated_trpc_payloads() {
+        let anon = json!({ "result": { "data": { "json": { "items": [], "nextCursor": null } } } });
+        assert!(trpc_result_payload(&anon).unwrap()["items"].is_array());
+
+        let devalue = json!([{ "items": 1 }, []]);
+        let auth = json!({ "result": { "data": devalue.to_string() } });
+        assert_eq!(trpc_result_payload(&auth).unwrap()["items"], json!([]));
+
+        // A devalue error body must classify too, not fall back to generic.
+        let refused = json!({
+            "error": r#"[{"message":1,"code":2,"data":3},"search_refused",-32022,{"code":4,"httpStatus":5,"path":6},"UNPROCESSABLE_CONTENT",422,"semanticImageSearch.search"]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&refused).as_deref(),
+            Some("CIVITAI_SEARCH_REFUSED")
+        );
+        let forbidden = json!({
+            "error": r#"[{"message":1,"code":2,"data":3},"FORBIDDEN",-32003,{"code":1,"httpStatus":4,"path":5},403,"semanticImageSearch.searchVideos"]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&forbidden).as_deref(),
+            Some("CIVITAI_AUTH")
+        );
+        let rate = json!({
+            "error": r#"[{"message":1},"TOO_MANY_REQUESTS",-32000]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&rate).as_deref(),
+            Some("CIVITAI_RATE_LIMIT")
+        );
+    }
+
+    #[test]
     fn semantic_filter_caps_and_period_cutoffs() {
         assert!(nsfw_permits(1, Some("None")));
         assert!(!nsfw_permits(2, Some("None")));
@@ -2226,6 +2504,67 @@ mod tests {
         assert!(!has_metadata(&json!({ "id": 5 })));
         assert!(!has_metadata(&json!({ "meta": {} })));
         assert!(!has_metadata(&json!({ "meta": { "id": 5, "meta": {} } })));
+    }
+
+    /// Live check: semantic search with a stored API key returns the
+    /// devalue-encoded payload, and the selected filters still apply.
+    #[test]
+    #[ignore = "needs network and CIVITAI_TEST_KEY"]
+    fn live_semantic_search_with_api_key_and_filters() {
+        let key = std::env::var("CIVITAI_TEST_KEY").expect("CIVITAI_TEST_KEY");
+        let dir = std::env::temp_dir().join("promptshelf-browse-live-key");
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::store::open(&dir).unwrap();
+        crate::store::put_setting(&conn, "civitai_api_key", &key).unwrap();
+        drop(conn);
+
+        let base = ImageQuery {
+            query: Some("red".into()),
+            nsfw: Some("X".into()),
+            limit: Some(10),
+            ..ImageQuery::default()
+        };
+        let page = images_page(&dir, &base).expect("search with key");
+        assert!(!page.items.is_empty());
+        assert!(page.next_cursor.is_some());
+
+        let newest = images_page(
+            &dir,
+            &ImageQuery {
+                sort: Some("Newest".into()),
+                ..base.clone()
+            },
+        )
+        .expect("newest search");
+        assert!(newest.items[0].created_at >= newest.items[1].created_at);
+
+        for (label, patch) in [
+            ("base", ImageQuery { base_model: Some("SDXL 1.0".into()), ..base.clone() }),
+            ("tag", ImageQuery { tag: Some("anime".into()), ..base.clone() }),
+            ("period", ImageQuery { period: Some("Day".into()), ..base.clone() }),
+            ("media", ImageQuery { media_type: Some("image".into()), ..base.clone() }),
+            ("meta", ImageQuery { meta_only: Some(true), ..base.clone() }),
+            ("soft", ImageQuery { nsfw: Some("Soft".into()), ..base.clone() }),
+        ] {
+            let filtered = images_page(&dir, &patch).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(!filtered.items.is_empty(), "{label} filter returned nothing");
+            if label == "soft" {
+                assert!(filtered.items.iter().all(|i| i.nsfw_level <= 2));
+            }
+        }
+
+        let refused = match images_page(
+            &dir,
+            &ImageQuery {
+                query: Some("nude".into()),
+                nsfw: Some("X".into()),
+                ..ImageQuery::default()
+            },
+        ) {
+            Ok(_) => panic!("profane query should be refused"),
+            Err(e) => e,
+        };
+        assert_eq!(refused, "CIVITAI_SEARCH_REFUSED");
     }
 
     /// Live check: the detail call must bring back the image's own tags (the
