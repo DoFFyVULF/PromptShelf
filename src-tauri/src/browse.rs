@@ -11,13 +11,15 @@
 //! client, which sidesteps the webview's CORS restrictions entirely.
 
 use crate::models::{MetaItem, WorkflowNode};
+use chrono::{DateTime, Duration, Months, SecondsFormat, Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
 const IMAGE_LIMIT: u32 = 36;
 const MODEL_LIMIT: u32 = 24;
@@ -169,7 +171,7 @@ pub struct BrowseEnums {
 
 // ---------------------------------------------------------------- queries
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct ImageQuery {
     pub cursor: Option<String>,
@@ -181,6 +183,10 @@ pub struct ImageQuery {
     pub tag: Option<String>,
     pub media_type: Option<String>,
     pub username: Option<String>,
+    /// Free-text site search (`/images?query=…`). The public feed API ignores
+    /// `query`, so this uses the site's semantic image search with the rest of
+    /// the selected filters. Empty means the plain feed.
+    pub query: Option<String>,
     /// "Metadata only" modifier from the site's filter popover. The public
     /// API cannot apply it server-side (`withMeta` only embeds the object),
     /// so `images_page` filters on the returned meta instead.
@@ -219,9 +225,19 @@ fn host(domain: Option<&str>) -> &'static str {
 fn agent(domain: Option<&str>) -> ureq::Agent {
     let full = host(domain).ends_with(".red");
     ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(45))
+        .timeout_connect(StdDuration::from_secs(8))
+        .timeout_read(StdDuration::from_secs(45))
         .user_agent(if full { BROWSER_UA } else { "PromptShelf/0.2" })
+        .build()
+}
+
+/// The semantic search endpoint is a site tRPC call, not the public REST API;
+/// it also sits behind the `.red` bot gate, so it always sends the browser UA.
+fn semantic_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(StdDuration::from_secs(8))
+        .timeout_read(StdDuration::from_secs(45))
+        .user_agent(BROWSER_UA)
         .build()
 }
 
@@ -260,6 +276,54 @@ fn get_json(
             Err("CIVITAI_AUTH".to_string())
         }
         Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+/// Site tRPC calls expect the same origin/referer and client headers the web
+/// app sends; `x-client-date` is a fresh millisecond timestamp per request.
+fn get_trpc_json(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    path: &str,
+    api_key: &str,
+) -> Result<Value, String> {
+    let host = host(domain);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut req = agent
+        .get(&format!("{host}{path}"))
+        .set("Origin", host)
+        .set("Referer", &format!("{host}/images"))
+        .set("Accept", "application/json")
+        .set("x-client", "web")
+        .set("x-client-version", "5.1.668")
+        .set("x-client-date", &now.to_string())
+        .set("x-page-route", "/images");
+    if !api_key.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {api_key}"));
+    }
+    match req.call() {
+        Ok(resp) => {
+            let mut body = String::new();
+            resp.into_reader()
+                .take(MAX_BODY)
+                .read_to_string(&mut body)
+                .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+            serde_json::from_str(&body).map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))
+        }
+        Err(ureq::Error::Status(429, _)) => Err("CIVITAI_RATE_LIMIT".to_string()),
+        Err(ureq::Error::Status(401, _)) | Err(ureq::Error::Status(403, _)) => {
+            Err("CIVITAI_AUTH".to_string())
+        }
+        Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
+        Err(ureq::Error::Status(code, resp)) => {
+            let mut body = String::new();
+            let _ = resp.into_reader().take(2_000).read_to_string(&mut body);
+            Err(format!("CIVITAI_NETWORK: HTTP {code}: {body}"))
+        }
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
     }
 }
@@ -398,11 +462,20 @@ fn nsfw_label(level: i64) -> &'static str {
 
 fn stats_of(v: &Value) -> BrowseStats {
     let s = v.get("stats").unwrap_or(&Value::Null);
+    // Feed rows use `likeCount`; the semantic search rows use `…AllTime`.
+    let metric = |key: &str| {
+        let all = format!("{key}AllTime");
+        if s.get(&all).is_some() {
+            int(s, &all)
+        } else {
+            int(s, key)
+        }
+    };
     BrowseStats {
-        likes: int(s, "likeCount").max(int(s, "thumbsUpCount")),
-        hearts: int(s, "heartCount"),
-        comments: int(s, "commentCount"),
-        downloads: int(s, "downloadCount"),
+        likes: metric("likeCount").max(int(s, "thumbsUpCount")),
+        hearts: metric("heartCount"),
+        comments: metric("commentCount"),
+        downloads: metric("downloadCount"),
     }
 }
 
@@ -502,7 +575,16 @@ fn image_from_value(v: &Value) -> Option<BrowseImage> {
         height: int(v, "height"),
         nsfw: nsfw_label(nsfw_level).to_string(),
         nsfw_level,
-        username: text(v, "username"),
+        username: {
+            let direct = text(v, "username");
+            if direct.is_empty() {
+                v.pointer("/user/username")
+                    .and_then(scalar)
+                    .unwrap_or_default()
+            } else {
+                direct
+            }
+        },
         created_at: text(v, "createdAt"),
         base_model: {
             let b = text(v, "baseModel");
@@ -839,7 +921,249 @@ fn merge_tag(tags: &mut Vec<String>, name: Option<&str>, cap: usize) {
     tags.push(name.to_string());
 }
 
+// ------------------------------------------------------- semantic image search
+
+/// Allowed browsing-level bits for the Explore NSFW filter. `None` is PG,
+/// `Soft` adds PG-13, `Mature` adds R and `X` adds X/XXX — the same cumulative
+/// scale the feed exposes.
+fn browsing_level_of(nsfw: Option<&str>) -> u64 {
+    match nsfw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("soft") => 1 | 2,
+        Some("mature") => 1 | 2 | 4,
+        Some("x") => 1 | 2 | 4 | 8 | 16,
+        _ => 1,
+    }
+}
+
+fn nsfw_limit_of(nsfw: Option<&str>) -> i64 {
+    match nsfw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("soft") => 2,
+        Some("mature") => 4,
+        Some("x") => 8,
+        _ => 1,
+    }
+}
+
+/// The search endpoint can clamp results to the safe levels for some viewers;
+/// keep the selected filter honest by dropping anything above its cap.
+fn nsfw_permits(level: i64, nsfw: Option<&str>) -> bool {
+    canonical_nsfw(level) <= nsfw_limit_of(nsfw)
+}
+
+/// Lower bound for the chosen period, matching the site's search mapping
+/// (`periodStart`: start of the hour minus one day/week/month/year).
+fn period_cutoff(period: Option<&str>, now: DateTime<Utc>) -> Option<String> {
+    let period = period?.trim();
+    if period.is_empty() || period.eq_ignore_ascii_case("AllTime") {
+        return None;
+    }
+    let base = now
+        .with_minute(0)?
+        .with_second(0)?
+        .with_nanosecond(0)?;
+    let cutoff = match period.to_ascii_lowercase().as_str() {
+        "day" => base - Duration::days(1),
+        "week" => base - Duration::weeks(1),
+        "month" => base.checked_sub_months(Months::new(1))?,
+        "year" => base.checked_sub_months(Months::new(12))?,
+        _ => return None,
+    };
+    Some(cutoff.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+/// tRPC input for `semanticImageSearch.search`: every selected Explore filter
+/// that the index knows about, sent together with the query. Feed sorts other
+/// than Newest are applied to the returned page locally because the semantic
+/// endpoint only supports relevance and `newest`.
+fn semantic_search_payload(q: &ImageQuery) -> Value {
+    let query: String = q
+        .query
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(500)
+        .collect();
+    let mut body = serde_json::Map::new();
+    body.insert("query".into(), Value::String(query));
+    body.insert(
+        "browsingLevel".into(),
+        Value::from(browsing_level_of(q.nsfw.as_deref())),
+    );
+    body.insert(
+        "limit".into(),
+        Value::from(q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100)),
+    );
+    if let Some(cursor) = q
+        .cursor
+        .as_deref()
+        .and_then(|c| c.trim().parse::<u64>().ok())
+    {
+        body.insert("cursor".into(), Value::from(cursor));
+    }
+    if q.sort.as_deref().map(str::trim) == Some("Newest") {
+        body.insert("sort".into(), Value::String("newest".into()));
+    }
+    match q.media_type.as_deref().map(str::trim) {
+        Some("image") => {
+            body.insert("types".into(), json!(["image"]));
+        }
+        Some("video") => {
+            body.insert("types".into(), json!(["video"]));
+        }
+        _ => {}
+    }
+    if let Some(base) = q
+        .base_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.insert("baseModels".into(), json!([base]));
+    }
+    let tags: Vec<&str> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .take(20)
+        .collect();
+    if !tags.is_empty() {
+        body.insert("tagNames".into(), json!(tags));
+    }
+    if let Some(username) = q
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.insert("usernames".into(), json!([username]));
+    }
+    if let Some(posted_after) = period_cutoff(q.period.as_deref(), Utc::now()) {
+        body.insert("postedAfter".into(), Value::String(posted_after));
+    }
+    if q.meta_only == Some(true) {
+        body.insert("withMeta".into(), Value::Bool(true));
+    }
+    Value::Object(body)
+}
+
+fn search_stat(item: &Value, key: &str) -> i64 {
+    let stats = item.get("stats").unwrap_or(&Value::Null);
+    let all = format!("{key}AllTime");
+    if stats.get(&all).is_some() {
+        int(stats, &all)
+    } else {
+        int(stats, key)
+    }
+}
+
+fn sort_semantic_items(items: &mut [Value], sort: Option<&str>) {
+    match sort.map(str::trim).unwrap_or("") {
+        "Newest" => items.sort_by(|a, b| text(b, "createdAt").cmp(&text(a, "createdAt"))),
+        "Oldest" => items.sort_by(|a, b| text(a, "createdAt").cmp(&text(b, "createdAt"))),
+        "Most Reactions" => {
+            let reactions = |v: &Value| {
+                search_stat(v, "likeCount")
+                    + search_stat(v, "heartCount")
+                    + search_stat(v, "laughCount")
+                    + search_stat(v, "cryCount")
+            };
+            items.sort_by(|a, b| reactions(b).cmp(&reactions(a)));
+        }
+        "Most Comments" => {
+            items.sort_by(|a, b| search_stat(b, "commentCount").cmp(&search_stat(a, "commentCount")));
+        }
+        "Most Collected" => {
+            items.sort_by(|a, b| {
+                search_stat(b, "collectedCount").cmp(&search_stat(a, "collectedCount"))
+            });
+        }
+        "Random" => {
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            items.sort_by_key(|v| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                seed.hash(&mut h);
+                v.get("id").and_then(Value::as_i64).unwrap_or(0).hash(&mut h);
+                h.finish()
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Search rows carry the CDN object key in `url`; the feed API returns the
+/// full resizable URL, which is what the tile sizing helper expects.
+fn search_image_from_value(v: &Value) -> Option<BrowseImage> {
+    let mut item = v.clone();
+    if let Some(uuid) = v
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !u.starts_with("http://") && !u.starts_with("https://"))
+    {
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert(
+                "url".into(),
+                Value::String(format!(
+                    "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/{uuid}/original=true/{uuid}.jpeg"
+                )),
+            );
+        }
+    }
+    image_from_value(&item)
+}
+
+fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    let domain = q.domain.as_deref();
+    let input = json!({ "json": semantic_search_payload(q) });
+    let path = format!(
+        "/api/trpc/semanticImageSearch.search?input={}",
+        enc(&input.to_string())
+    );
+    let v = get_trpc_json(&semantic_agent(), domain, &path, &api_key(dir))?;
+    let result = v
+        .pointer("/result/data/json")
+        .filter(|j| j.is_object())
+        .ok_or_else(|| "CIVITAI_NETWORK: unexpected search response".to_string())?;
+    let meta_only = q.meta_only.unwrap_or(false);
+    let mut items: Vec<Value> = result
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    items.retain(|item| {
+        nsfw_permits(nsfw_level_of(item), q.nsfw.as_deref())
+            && (!meta_only
+                || item
+                    .get("hasMeta")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| has_metadata(item)))
+    });
+    sort_semantic_items(&mut items, q.sort.as_deref());
+    let items = items
+        .iter()
+        .filter_map(search_image_from_value)
+        .collect();
+    Ok(BrowseImagePage {
+        items,
+        next_cursor: result.get("nextCursor").and_then(scalar),
+    })
+}
+
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    if q.query
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|query| !query.is_empty())
+    {
+        return semantic_images_page(dir, q);
+    }
     let domain = q.domain.as_deref();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
     // "Metadata only" drops rows without meta after the fetch, so ask for a
@@ -1461,6 +1785,107 @@ pub async fn civitai_browse_image_tags(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn semantic_payload_carries_the_selected_filters() {
+        let q = ImageQuery {
+            query: Some("  woman  ".into()),
+            sort: Some("Newest".into()),
+            period: Some("Month".into()),
+            nsfw: Some("Mature".into()),
+            base_model: Some("SDXL 1.0".into()),
+            tag: Some("anime, portrait".into()),
+            media_type: Some("image".into()),
+            meta_only: Some(true),
+            cursor: Some("36".into()),
+            limit: Some(36),
+            domain: Some("red".into()),
+            ..ImageQuery::default()
+        };
+        let p = semantic_search_payload(&q);
+        assert_eq!(p["query"], "woman");
+        assert_eq!(p["browsingLevel"], 7);
+        assert_eq!(p["limit"], 36);
+        assert_eq!(p["cursor"], 36);
+        assert_eq!(p["sort"], "newest");
+        assert_eq!(p["types"], json!(["image"]));
+        assert_eq!(p["baseModels"], json!(["SDXL 1.0"]));
+        assert_eq!(p["tagNames"], json!(["anime", "portrait"]));
+        assert_eq!(p["withMeta"], true);
+        assert!(p["postedAfter"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn semantic_feed_sorts_fall_back_to_the_local_page_order() {
+        let q = ImageQuery {
+            query: Some("woman".into()),
+            sort: Some("Most Reactions".into()),
+            ..ImageQuery::default()
+        };
+        let p = semantic_search_payload(&q);
+        assert!(p.get("sort").is_none());
+        let mut items = vec![
+            json!({ "id": 1, "stats": { "likeCountAllTime": 2 } }),
+            json!({ "id": 2, "stats": { "likeCountAllTime": 5 } }),
+        ];
+        sort_semantic_items(&mut items, Some("Most Reactions"));
+        assert_eq!(items[0]["id"], 2);
+    }
+
+    #[test]
+    fn semantic_rows_become_tiles_with_cdn_urls() {
+        let item = json!({
+            "id": 44059930,
+            "url": "50767cd3-8bee-4328-a736-11897aef441f",
+            "nsfwLevel": 1,
+            "width": 512,
+            "height": 720,
+            "type": "image",
+            "createdAt": "2024-12-06T22:11:38.454Z",
+            "postId": 10002451,
+            "hasMeta": false,
+            "baseModel": null,
+            "user": { "username": "nkdksk" },
+            "stats": { "likeCountAllTime": 2, "heartCountAllTime": 3, "commentCountAllTime": 4 }
+        });
+        let img = search_image_from_value(&item).unwrap();
+        assert_eq!(img.id, 44059930);
+        assert_eq!(img.username, "nkdksk");
+        assert_eq!(img.stats.hearts, 3);
+        assert_eq!(img.stats.comments, 4);
+        assert!(img.url.starts_with("https://image.civitai.com/"));
+        assert!(img.url.contains("/width=450,optimized=true/"));
+    }
+
+    #[test]
+    fn semantic_filter_caps_and_period_cutoffs() {
+        assert!(nsfw_permits(1, Some("None")));
+        assert!(!nsfw_permits(2, Some("None")));
+        assert!(nsfw_permits(2, Some("Soft")));
+        assert!(!nsfw_permits(4, Some("Soft")));
+        assert!(nsfw_permits(4, Some("Mature")));
+        assert!(nsfw_permits(16, Some("X")));
+        assert_eq!(browsing_level_of(Some("None")), 1);
+        assert_eq!(browsing_level_of(Some("Soft")), 3);
+        assert_eq!(browsing_level_of(Some("X")), 31);
+
+        let now = DateTime::parse_from_rfc3339("2026-12-16T12:34:56Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(
+            period_cutoff(Some("Month"), now).as_deref(),
+            Some("2026-11-16T12:00:00.000Z")
+        );
+        assert_eq!(
+            period_cutoff(Some("Day"), now).as_deref(),
+            Some("2026-12-15T12:00:00.000Z")
+        );
+        assert_eq!(
+            period_cutoff(Some("Year"), now).as_deref(),
+            Some("2025-12-16T12:00:00.000Z")
+        );
+        assert_eq!(period_cutoff(Some("AllTime"), now), None);
+    }
 
     #[test]
     fn auto_react_uses_the_daily_most_collected_feed() {
