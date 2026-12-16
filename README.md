@@ -154,7 +154,10 @@ images load lazily, and the prompt, author and stats appear on hover.
 
 The filter sheet collects media type (images and videos), sort, period, content rating, base
 models and tags — both searchable and multi-select — plus model type, technique and modifiers.
-Filters survive leaving the room, so coming back does not mean starting over.
+Filters survive leaving the room, so coming back does not mean starting over. The search pill
+next to **Filters** works on both tabs: image queries go through CivitAI's semantic image
+search and model queries through model search, always together with the selected filters
+rather than replacing them.
 
 Clicking a tile opens the photo with its prompt, negative prompt, resources (names resolved
 through the model API instead of raw ids), generation parameters and tags, with ← / → to walk
