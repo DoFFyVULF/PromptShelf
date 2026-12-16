@@ -514,6 +514,7 @@ export const en = {
   "browse.error.title": "Couldn't reach Civitai",
   "browse.error.hint": "Check your connection and try again.",
   "browse.error.auth": "Civitai needs an API key for this content. Add one in Settings, or switch to the Full host.",
+  "browse.error.keyRejected": "Civitai rejected this API key or temporarily paused sign-ins. Check the key in Settings and try again shortly.",
   "browse.error.rate": "Civitai is rate-limiting requests. Give it a moment and try again.",
   "browse.error.notFound": "This page is no longer available.",
   "browse.toast.added": "Added to your shelf",

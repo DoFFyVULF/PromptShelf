@@ -286,15 +286,17 @@ const TECHNIQUE_KEYS: Record<string, DictKey> = {
   Merge: "browse.technique.merge",
 };
 
-function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
+function errorKind(
+  error: unknown,
+): "auth" | "keyRejected" | "rate" | "notFound" | "generic" {
   const s = String(error);
   const upper = s.toUpperCase();
+  if (upper.includes("CIVITAI_KEY_REJECTED")) return "keyRejected";
   if (upper.includes("CIVITAI_RATE_LIMIT") || upper.includes("TOO_MANY_REQUESTS")) {
     return "rate";
   }
   if (
     s.includes("CIVITAI_AUTH") ||
-    s.includes("CIVITAI_KEY_REJECTED") ||
     upper.includes("CIVITAI_NETWORK: HTTP 401") ||
     upper.includes("CIVITAI_NETWORK: HTTP 403")
   ) {
@@ -1536,11 +1538,13 @@ export function CivitaiBrowser({
   const errorText =
     error === "auth"
       ? t("browse.error.auth")
-      : error === "rate"
-        ? t("browse.error.rate")
-        : error === "notFound"
-          ? t("browse.error.notFound")
-          : t("browse.error.hint");
+      : error === "keyRejected"
+        ? t("browse.error.keyRejected")
+        : error === "rate"
+          ? t("browse.error.rate")
+          : error === "notFound"
+            ? t("browse.error.notFound")
+            : t("browse.error.hint");
 
   const addStateOf = (kind: Tab, id: number): BrowseAddState =>
     addStates[`${kind}:${id}`] ?? "idle";

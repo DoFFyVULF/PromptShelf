@@ -1199,16 +1199,10 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
     );
     let key = api_key(dir);
     let agent = semantic_agent();
-    let v = match get_trpc_json_with_retry(&agent, domain, &path, &key) {
-        Ok(v) => v,
-        // A stored key that Civitai no longer accepts turns semantic search
-        // into repeated 429s. The public index works signed out, so drop the
-        // rejected key for this request rather than failing the wall.
-        Err(err) if err == "CIVITAI_KEY_REJECTED" && !key.is_empty() => {
-            get_trpc_json_with_retry(&agent, domain, &path, "")?
-        }
-        Err(err) => return Err(err),
-    };
+    // Never retry this request without the stored key: Civitai clamps
+    // signed-out search to SFW, so silently dropping auth would make a
+    // Mature/X filter look like it returned nothing. Surface the auth failure.
+    let v = get_trpc_json_with_retry(&agent, domain, &path, &key)?;
     let result = v
         .pointer("/result/data/json")
         .filter(|j| j.is_object())
@@ -1977,6 +1971,7 @@ mod tests {
             "CIVITAI_NETWORK: HTTP 400: BAD_REQUEST"
         ));
         assert!(!transient_semantic_error("CIVITAI_AUTH"));
+        assert!(!transient_semantic_error("CIVITAI_KEY_REJECTED"));
     }
 
     #[test]
