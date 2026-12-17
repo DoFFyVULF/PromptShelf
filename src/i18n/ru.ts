@@ -244,7 +244,7 @@ export const ru: Record<DictKey, string> = {
   "detail.lora.copyTag": "Копировать тег",
   "detail.lora.import": "Импортировать в LoraShelf",
   "detail.lora.openInApp": "Открыть в приложении",
-  "detail.lora.openInApp.hint": "Карточка и галерея в Explore",
+  "detail.lora.openInApp.hint": "Карточка модели и галерея",
   "detail.lora.openInBrowser": "Открыть в браузере",
   "detail.lora.openInBrowser.hint": "civitai.com",
   "detail.lora.noLink": "Нет ссылки CivitAI",

@@ -242,7 +242,7 @@ export const en = {
   "detail.lora.copyTag": "Copy tag",
   "detail.lora.import": "Import to LoraShelf",
   "detail.lora.openInApp": "Open in app",
-  "detail.lora.openInApp.hint": "Model card and gallery in Explore",
+  "detail.lora.openInApp.hint": "Model card and gallery",
   "detail.lora.openInBrowser": "Open in browser",
   "detail.lora.openInBrowser.hint": "civitai.com",
   "detail.lora.noLink": "No CivitAI link",

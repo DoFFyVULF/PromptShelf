@@ -32,11 +32,10 @@ import {
 } from "../lib/civitaiBrowse";
 import {
   accountApi,
-  accountErrorKind,
   type AccountSnapshot,
   type BuzzReaction,
-  type ReactionEntity,
 } from "../lib/civitaiAccount";
+import { useCivitaiReactions } from "../lib/useCivitaiReactions";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
 import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
@@ -53,8 +52,8 @@ import {
 } from "./CivitaiDetail";
 
 interface CivitaiBrowserProps {
-  /** Model page to open as soon as the room mounts (from a shelf link). */
-  initialModel?: { modelId: number; versionId: number | null } | null;
+  /** Tag search to start with when handed over from a card's tag chip. */
+  initialTag?: string | null;
   onExit: () => void;
   onOpenSettings: () => void;
   /** Opens settings already scrolled to the Civitai API-key row — the
@@ -747,7 +746,7 @@ function BrowseSearch({
 // ---------------------------------------------------------------- browser
 
 export function CivitaiBrowser({
-  initialModel,
+  initialTag,
   onExit,
   onOpenSettings,
   onOpenKeySettings,
@@ -761,15 +760,8 @@ export function CivitaiBrowser({
   // Read once per mount so every filter starts from the last session's values.
   const [initialFilters] = useState(readBrowseFilters);
 
-  // A model handed over from the shelf is independent of the feed list, so it
-  // stays open until dismissed even when its row isn't among the loaded cards.
-  const [focusedModel, setFocusedModel] = useState<{
-    modelId: number;
-    versionId: number | null;
-  } | null>(initialModel ?? null);
-
   const [tab, setTab] = useState<Tab>(
-    initialModel ? "models" : initialFilters.tab,
+    initialTag ? "models" : initialFilters.tab,
   );
   const domain = BROWSE_DOMAIN;
 
@@ -793,7 +785,9 @@ export function CivitaiBrowser({
   const [modelPeriod, setModelPeriod] = useState(initialFilters.models.period);
   const [modelBase, setModelBase] = useState(initialFilters.models.base);
   const [modelType, setModelType] = useState(initialFilters.models.type);
-  const [modelTag, setModelTag] = useState(initialFilters.models.tag);
+  const [modelTag, setModelTag] = useState(
+    initialTag ?? initialFilters.models.tag,
+  );
   const [modelTechnique, setModelTechnique] = useState(
     initialFilters.models.technique,
   );
@@ -833,9 +827,8 @@ export function CivitaiBrowser({
   const [account, setAccount] = useState<AccountSnapshot | null>(null);
   const [accountLoading, setAccountLoading] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [reactions, setReactions] = useState<Record<string, BuzzReaction | null>>({});
-  const [reactionBusy, setReactionBusy] = useState<Record<string, boolean>>({});
-  const [heartDeltas, setHeartDeltas] = useState<Record<string, number>>({});
+  const { reactions, reactionBusy, heartDeltas, react } =
+    useCivitaiReactions(domain);
 
   const seq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -873,65 +866,6 @@ export function CivitaiBrowser({
   useEffect(() => {
     void refreshAccount();
   }, [refreshAccount]);
-
-  const react = useCallback(
-    async (entityType: ReactionEntity, entityId: number, reaction: BuzzReaction) => {
-      const key = `${entityType}:${entityId}`;
-      if (reactionBusy[key]) return;
-      const previous = reactions[key] ?? null;
-      setReactionBusy((prev) => ({ ...prev, [key]: true }));
-      try {
-        const result = await accountApi.toggleReaction(
-          domain,
-          entityId,
-          entityType,
-          reaction,
-        );
-        const next: BuzzReaction | null =
-          result.active != null
-            ? result.active
-              ? reaction
-              : null
-            : previous === reaction
-              ? null
-              : reaction;
-        setReactions((prev) => ({ ...prev, [key]: next }));
-        if (next !== previous) {
-          setHeartDeltas((prev) => {
-            const diff =
-              (next === "Heart" ? 1 : 0) - (previous === "Heart" ? 1 : 0);
-            if (diff === 0) return prev;
-            return { ...prev, [key]: (prev[key] ?? 0) + diff };
-          });
-        }
-        if (result.buzz != null && result.buzz > 0) {
-          toast(t("account.reaction.earned", { n: result.buzz }));
-        } else if (next === null) {
-          toast(t("account.reaction.removed"), "info");
-        } else {
-          toast(t("account.reaction.done"));
-        }
-      } catch (e) {
-        const kind = accountErrorKind(e);
-        const text =
-          kind === "noToken"
-            ? t("account.reaction.noToken")
-            : kind === "scope"
-              ? t("account.reaction.scope")
-              : kind === "rate"
-                ? t("account.reaction.rate")
-                : t("account.reaction.error");
-        toast(text, "error");
-      } finally {
-        setReactionBusy((prev) => {
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
-      }
-    },
-    [domain, reactionBusy, reactions, t, toast],
-  );
 
   // Save after every change, so leaving Explore — or quitting the app while
   // it is open — cannot drop the last adjustment.
@@ -1226,51 +1160,12 @@ export function CivitaiBrowser({
   const selectedIndex = selectedId
     ? list.findIndex((item) => item.id === selectedId)
     : -1;
-  // The placeholder only carries the ids; ModelDetail loads the real card and
-  // swaps in the fetched model before painting its details.
-  const focusedTarget = useMemo<BrowseTarget | null>(() => {
-    if (!focusedModel) return null;
-    return {
-      kind: "model",
-      item: {
-        id: focusedModel.modelId,
-        name: "",
-        kind: "",
-        base_models: [],
-        username: "",
-        created_at: "",
-        stats: {
-          likes: 0,
-          hearts: 0,
-          laughs: 0,
-          cries: 0,
-          comments: 0,
-          downloads: 0,
-          buzz: 0,
-        },
-        tags: [],
-        nsfw: false,
-        supports_generation: false,
-        cover_url: "",
-        cover_display_url: "",
-        cover_width: 0,
-        cover_height: 0,
-        version_id: focusedModel.versionId,
-        version_name: "",
-        version_count: 0,
-        description: "",
-        page_url: "",
-      },
-    };
-  }, [focusedModel]);
   const selected: BrowseTarget | null =
-    focusedTarget ??
-    (selectedIndex >= 0
+    selectedIndex >= 0
       ? tab === "images"
         ? { kind: "image", item: images[selectedIndex] }
         : { kind: "model", item: models[selectedIndex] }
-      : null);
-  const detailOpen = selected !== null || openedImage !== null;
+      : null;
 
   const nav = useCallback(
     (dir: 1 | -1) => {
@@ -1281,15 +1176,12 @@ export function CivitaiBrowser({
   );
 
   useEffect(() => {
-    if (!detailOpen) return;
+    if (selectedIndex < 0 && !openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         if (openedImage) setOpenedImage(null);
-        else {
-          setSelectedId(null);
-          setFocusedModel(null);
-        }
+        else setSelectedId(null);
       } else if (
         tab === "images" &&
         !openedImage &&
@@ -1301,7 +1193,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [detailOpen, tab, nav, openedImage]);
+  }, [selectedIndex, tab, nav, openedImage]);
 
   // Esc leaves the room when no detail panel is open. Open filter menus stop
   // the event in the capture phase, so they close first. Because the room's
@@ -1311,7 +1203,7 @@ export function CivitaiBrowser({
   // sheet): that dialog's own Esc handler closes it, and the room stays put
   // instead of treating the same keypress as "leave".
   useEffect(() => {
-    if (detailOpen) return;
+    if (selectedIndex >= 0 || openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // A search box with text keeps Esc for itself: the field clears the
@@ -1339,7 +1231,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [detailOpen, onExit]);
+  }, [selectedIndex, openedImage, onExit]);
 
   // ------------------------------------------------------------ filters
 
@@ -1397,7 +1289,6 @@ export function CivitaiBrowser({
     else setModelTag(tag);
     setOpenedImage(null);
     setSelectedId(null);
-    setFocusedModel(null);
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
@@ -1962,7 +1853,6 @@ export function CivitaiBrowser({
               onClose={() => {
                 setOpenedImage(null);
                 setSelectedId(null);
-                setFocusedModel(null);
               }}
               onSelectTag={searchByTag}
               onPrev={() => nav(-1)}
