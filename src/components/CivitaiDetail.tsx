@@ -20,7 +20,6 @@ import {
   ThumbsUp,
   Workflow,
   X,
-  Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -854,16 +853,6 @@ function GallerySlide({
           )}
 
           <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">
-            <span
-              title={t("browse.detail.buzz")}
-              className="browse-stage-tag inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold tabular-nums"
-              style={{ color: "var(--color-gold)" }}
-            >
-              <Zap size={12.5} strokeWidth={2.4} fill="currentColor" aria-hidden />
-              {image.stats.buzz > 0
-                ? compactCount(image.stats.buzz)
-                : t("browse.detail.buzzShort")}
-            </span>
             <button
               type="button"
               onClick={onToggleInfo}

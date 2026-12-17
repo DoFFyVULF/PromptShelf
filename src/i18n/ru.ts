@@ -499,8 +499,6 @@ export const ru: Record<DictKey, string> = {
   "browse.detail.failed": "Не удалось загрузить подробности.",
   "browse.detail.versionLabel": "Версия",
   "browse.detail.aboutVersion": "Об этой версии",
-  "browse.detail.buzz": "Buzz-чаевые за это изображение",
-  "browse.detail.buzzShort": "Buzz",
   "browse.detail.info": "Об изображении",
   "browse.detail.reaction": "Реакция: {name}",
   "browse.detail.noImages": "У этой версии пока нет превью.",

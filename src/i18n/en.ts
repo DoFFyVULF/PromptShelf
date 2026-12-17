@@ -499,8 +499,6 @@ export const en = {
   "browse.detail.failed": "Couldn't load the details.",
   "browse.detail.versionLabel": "Version",
   "browse.detail.aboutVersion": "About this version",
-  "browse.detail.buzz": "Buzz tipped to this image",
-  "browse.detail.buzzShort": "Buzz",
   "browse.detail.info": "Image info",
   "browse.detail.reaction": "{name} reaction",
   "browse.detail.noImages": "No previews for this version yet.",
