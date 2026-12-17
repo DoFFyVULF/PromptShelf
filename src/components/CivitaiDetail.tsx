@@ -780,6 +780,7 @@ function GallerySlide({
   image,
   domain,
   eager,
+  rich,
   boxWidth,
   boxHeight,
   myReaction,
@@ -792,6 +793,8 @@ function GallerySlide({
   image: BrowseImage;
   domain: BrowseDomain;
   eager: boolean;
+  /** True when the row came from the image feed (real id + reaction stats). */
+  rich: boolean;
   boxWidth?: number;
   boxHeight?: number;
   myReaction: BuzzReaction | null;
@@ -898,19 +901,21 @@ function GallerySlide({
                       {image.username ? ` · ${image.username}` : ""}
                       {image.created_at ? ` · ${formatDate(image.created_at)}` : ""}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void api.openUrl(
-                          `https://civitai.${domain}/images/${image.id}`,
-                        )
-                      }
-                      className="press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-hairline px-2 py-1 text-[10.5px] font-medium transition-colors"
-                      style={{ color: "var(--color-body)" }}
-                    >
-                      <ArrowUpRight size={11.5} />
-                      {t("browse.detail.open")}
-                    </button>
+                    {rich && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void api.openUrl(
+                            `https://civitai.${domain}/images/${image.id}`,
+                          )
+                        }
+                        className="press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-hairline px-2 py-1 text-[10.5px] font-medium transition-colors"
+                        style={{ color: "var(--color-body)" }}
+                      >
+                        <ArrowUpRight size={11.5} />
+                        {t("browse.detail.open")}
+                      </button>
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -932,7 +937,7 @@ function GallerySlide({
               key={value}
               type="button"
               onClick={() => onReact(value)}
-              disabled={busy}
+              disabled={busy || !rich}
               aria-pressed={active}
               aria-label={t("browse.detail.reaction", { name: label })}
               title={label}
@@ -1214,6 +1219,20 @@ function ModelDetail({
     return () => window.removeEventListener("keydown", onKey);
   }, [go]);
 
+  // Esc closes the open version list before the modal's own Esc handler can
+  // dismiss the whole card.
+  useEffect(() => {
+    if (!versionOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setVersionOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [versionOpen]);
+
   const pickVersion = (id: number) => {
     setVersionId(id);
     setVersionOpen(false);
@@ -1224,8 +1243,9 @@ function ModelDetail({
     setIndex(0);
   };
 
-  const pageUrl =
-    model.page_url || `https://civitai.${domain}/models/${item.id}`;
+  const pageUrl = activeVersion
+    ? `https://civitai.${domain}/models/${item.id}?modelVersionId=${activeVersion.id}`
+    : model.page_url || `https://civitai.${domain}/models/${item.id}`;
   const description = detail?.description ?? model.description;
   const hasPrev = start > 0;
   const hasNext = start < maxStart;
@@ -1258,6 +1278,7 @@ function ModelDetail({
                     image={img}
                     domain={domain}
                     eager={i < perView + 1}
+                    rich={images.length > 0}
                     boxWidth={box.width}
                     boxHeight={box.height}
                     myReaction={reactions[`image:${img.id}`] ?? null}
@@ -1279,7 +1300,7 @@ function ModelDetail({
               onClick={() => go(-1)}
               disabled={!hasPrev}
               aria-label={t("browse.detail.prev")}
-              className="browse-stage-pill absolute top-1/2 left-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+              className="browse-stage-pill absolute top-1/2 left-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
             >
               <ChevronLeft size={24} />
             </button>
@@ -1288,7 +1309,7 @@ function ModelDetail({
               onClick={() => go(1)}
               disabled={!hasNext}
               aria-label={t("browse.detail.next")}
-              className="browse-stage-pill absolute top-1/2 right-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+              className="browse-stage-pill absolute top-1/2 right-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
             >
               <ChevronRight size={24} />
             </button>
