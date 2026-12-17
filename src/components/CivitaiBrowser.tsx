@@ -53,6 +53,8 @@ import {
 } from "./CivitaiDetail";
 
 interface CivitaiBrowserProps {
+  /** Model page to open as soon as the room mounts (from a shelf link). */
+  initialModel?: { modelId: number; versionId: number | null } | null;
   onExit: () => void;
   onOpenSettings: () => void;
   /** Opens settings already scrolled to the Civitai API-key row — the
@@ -745,6 +747,7 @@ function BrowseSearch({
 // ---------------------------------------------------------------- browser
 
 export function CivitaiBrowser({
+  initialModel,
   onExit,
   onOpenSettings,
   onOpenKeySettings,
@@ -758,7 +761,16 @@ export function CivitaiBrowser({
   // Read once per mount so every filter starts from the last session's values.
   const [initialFilters] = useState(readBrowseFilters);
 
-  const [tab, setTab] = useState<Tab>(initialFilters.tab);
+  // A model handed over from the shelf is independent of the feed list, so it
+  // stays open until dismissed even when its row isn't among the loaded cards.
+  const [focusedModel, setFocusedModel] = useState<{
+    modelId: number;
+    versionId: number | null;
+  } | null>(initialModel ?? null);
+
+  const [tab, setTab] = useState<Tab>(
+    initialModel ? "models" : initialFilters.tab,
+  );
   const domain = BROWSE_DOMAIN;
 
   const [imageSort, setImageSort] = useState(initialFilters.images.sort);
@@ -1214,12 +1226,51 @@ export function CivitaiBrowser({
   const selectedIndex = selectedId
     ? list.findIndex((item) => item.id === selectedId)
     : -1;
+  // The placeholder only carries the ids; ModelDetail loads the real card and
+  // swaps in the fetched model before painting its details.
+  const focusedTarget = useMemo<BrowseTarget | null>(() => {
+    if (!focusedModel) return null;
+    return {
+      kind: "model",
+      item: {
+        id: focusedModel.modelId,
+        name: "",
+        kind: "",
+        base_models: [],
+        username: "",
+        created_at: "",
+        stats: {
+          likes: 0,
+          hearts: 0,
+          laughs: 0,
+          cries: 0,
+          comments: 0,
+          downloads: 0,
+          buzz: 0,
+        },
+        tags: [],
+        nsfw: false,
+        supports_generation: false,
+        cover_url: "",
+        cover_display_url: "",
+        cover_width: 0,
+        cover_height: 0,
+        version_id: focusedModel.versionId,
+        version_name: "",
+        version_count: 0,
+        description: "",
+        page_url: "",
+      },
+    };
+  }, [focusedModel]);
   const selected: BrowseTarget | null =
-    selectedIndex >= 0
+    focusedTarget ??
+    (selectedIndex >= 0
       ? tab === "images"
         ? { kind: "image", item: images[selectedIndex] }
         : { kind: "model", item: models[selectedIndex] }
-      : null;
+      : null);
+  const detailOpen = selected !== null || openedImage !== null;
 
   const nav = useCallback(
     (dir: 1 | -1) => {
@@ -1230,12 +1281,15 @@ export function CivitaiBrowser({
   );
 
   useEffect(() => {
-    if (selectedIndex < 0 && !openedImage) return;
+    if (!detailOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         if (openedImage) setOpenedImage(null);
-        else setSelectedId(null);
+        else {
+          setSelectedId(null);
+          setFocusedModel(null);
+        }
       } else if (
         tab === "images" &&
         !openedImage &&
@@ -1247,7 +1301,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIndex, tab, nav, openedImage]);
+  }, [detailOpen, tab, nav, openedImage]);
 
   // Esc leaves the room when no detail panel is open. Open filter menus stop
   // the event in the capture phase, so they close first. Because the room's
@@ -1257,7 +1311,7 @@ export function CivitaiBrowser({
   // sheet): that dialog's own Esc handler closes it, and the room stays put
   // instead of treating the same keypress as "leave".
   useEffect(() => {
-    if (selectedIndex >= 0 || openedImage) return;
+    if (detailOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // A search box with text keeps Esc for itself: the field clears the
@@ -1285,7 +1339,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selectedIndex, openedImage, onExit]);
+  }, [detailOpen, onExit]);
 
   // ------------------------------------------------------------ filters
 
@@ -1343,6 +1397,7 @@ export function CivitaiBrowser({
     else setModelTag(tag);
     setOpenedImage(null);
     setSelectedId(null);
+    setFocusedModel(null);
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
@@ -1907,6 +1962,7 @@ export function CivitaiBrowser({
               onClose={() => {
                 setOpenedImage(null);
                 setSelectedId(null);
+                setFocusedModel(null);
               }}
               onSelectTag={searchByTag}
               onPrev={() => nav(-1)}

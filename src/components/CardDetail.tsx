@@ -55,6 +55,8 @@ interface CardDetailProps {
   suggestions: TagCount[];
   /** Starts a background CivitAI lora import from a model page link. */
   onImportLora: (url: string) => void;
+  /** Opens a CivitAI model page in Explore's in-app model card. */
+  onOpenModelInApp: (url: string) => void;
   hasPrev: boolean;
   hasNext: boolean;
   onPrev: () => void;
@@ -66,7 +68,7 @@ interface CardDetailProps {
   onSelectTag?: (tag: string) => void;
 }
 
-export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
+export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, onOpenModelInApp, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const [mainIdx, setMainIdx] = useState(0);
@@ -963,6 +965,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
           onImportLora(url);
           toast(t("toast.importStarted"));
         }}
+        onOpenInApp={onOpenModelInApp}
         onOpenPage={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
       />
 

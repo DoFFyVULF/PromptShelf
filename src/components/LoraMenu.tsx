@@ -2,12 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Copy, Download, ExternalLink, Link2Off } from "lucide-react";
+import { Check, Compass, Copy, Download, ExternalLink, Link2Off } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import { isLoraKind, type LoraItem } from "../lib/types";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
-const MENU_W = 240;
+const MENU_W = 256;
 
 /** Human label for a non-lora CivitAI resource kind ("upscaler" → "Upscaler",
  * "textualinversion" → "Embedding"); unknown kinds fall back to the raw type. */
@@ -36,6 +36,7 @@ interface LoraMenuProps {
   onClose: () => void;
   onCopy: (lora: LoraItem) => void;
   onImport: (url: string) => void;
+  onOpenInApp: (url: string) => void;
   onOpenPage: (url: string) => void;
 }
 
@@ -45,7 +46,7 @@ interface LoraMenuProps {
  * <body> and anchored to the chip — flips above when the panel leaves no
  * room below, so it is never clipped by the dialog's scroll area.
  */
-export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenPage }: LoraMenuProps) {
+export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenInApp, onOpenPage }: LoraMenuProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion();
   const open = menu !== null;
@@ -67,7 +68,7 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenPage }: LoraMe
       left: Math.max(8, Math.min(r.left, window.innerWidth - MENU_W - 8)),
       top: r.bottom + 7,
       bottom: window.innerHeight - r.top + 7,
-      up: below < 170 && above > below
+      up: below < 264 && above > below
     });
   }, [menu, onClose]);
 
@@ -165,9 +166,18 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenPage }: LoraMe
                   label={t("detail.lora.import")}
                   onClick={() => act(() => onImport(menu.lora.url as string))}
                 />
+                <div className="mx-2.5 my-1 h-px bg-line-soft" aria-hidden />
+                <MenuRow
+                  icon={<Compass size={13.5} />}
+                  label={t("detail.lora.openInApp")}
+                  hint={t("detail.lora.openInApp.hint")}
+                  accent
+                  onClick={() => act(() => onOpenInApp(menu.lora.url as string))}
+                />
                 <MenuRow
                   icon={<ExternalLink size={13.5} />}
-                  label={t("detail.lora.openPage")}
+                  label={t("detail.lora.openInBrowser")}
+                  hint={t("detail.lora.openInBrowser.hint")}
                   onClick={() => act(() => onOpenPage(menu.lora.url as string))}
                 />
               </>
@@ -185,16 +195,45 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenPage }: LoraMe
   );
 }
 
-function MenuRow({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function MenuRow({
+  icon,
+  label,
+  hint,
+  accent,
+  onClick
+}: {
+  icon: ReactNode;
+  label: string;
+  hint?: string;
+  accent?: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="press flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] text-body transition-colors duration-150 hover:bg-parchment hover:text-ink"
+      className={`press group/row flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left transition-colors duration-150 ${
+        hint ? "min-h-[52px] py-2" : "h-11"
+      } ${accent ? "text-action hover:bg-action/[0.07]" : "text-body hover:bg-parchment hover:text-ink"}`}
     >
-      <span className="shrink-0 text-faint">{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] transition-colors duration-150 ${
+          accent
+            ? "bg-action/10 text-action group-hover/row:bg-action/15"
+            : "bg-parchment text-faint group-hover/row:bg-card group-hover/row:text-muted"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-medium">{label}</span>
+        {hint && (
+          <span className={`mt-0.5 block truncate text-[10.5px] ${accent ? "text-action/70" : "text-faint"}`}>
+            {hint}
+          </span>
+        )}
+      </span>
     </button>
   );
 }

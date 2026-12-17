@@ -228,3 +228,24 @@ export function compactCount(n: number): string {
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K`;
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
+
+/** Reads a CivitAI model page URL (`/models/<id>?modelVersionId=<v>`) into
+ *  the ids Explore's model card needs. Returns null for any other link. */
+export function parseCivitaiModelUrl(
+  url: string,
+): { modelId: number; versionId: number | null } | null {
+  const match =
+    /^https?:\/\/(?:www\.)?civitai\.(?:com|red)\/models\/(\d+)(?:[/?#]|$)/i.exec(
+      url.trim(),
+    );
+  if (!match) return null;
+  const modelId = Number(match[1]);
+  if (!Number.isSafeInteger(modelId)) return null;
+  const versionMatch = /[?&]modelVersionId=(\d+)(?:&|$)/i.exec(url);
+  const versionId = versionMatch ? Number(versionMatch[1]) : null;
+  return {
+    modelId,
+    versionId:
+      versionId !== null && Number.isSafeInteger(versionId) ? versionId : null,
+  };
+}

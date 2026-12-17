@@ -62,9 +62,10 @@ import { ScrollTopButton } from "./components/ScrollTopButton";
 import { DuplicateDialog } from "./components/DuplicateDialog";
 import { MissingPromptDialog } from "./components/MissingPromptDialog";
 import { CivitaiBrowser } from "./components/CivitaiBrowser";
-import type {
-  BrowseDomain,
-  BrowseImportOutcome,
+import {
+  parseCivitaiModelUrl,
+  type BrowseDomain,
+  type BrowseImportOutcome,
 } from "./lib/civitaiBrowse";
 import { CornerDownRight, ListChecks, X } from "lucide-react";
 import {
@@ -260,6 +261,12 @@ function Shell() {
   const [view, setView] = useState<"shelf" | "browse">(() =>
     window.localStorage.getItem("ps-view") === "browse" ? "browse" : "shelf",
   );
+  // A model handed over from the shelf opens its Explore card as soon as the
+  // browse room mounts, pinned to the requested version when the link has one.
+  const [browseModelFocus, setBrowseModelFocus] = useState<{
+    modelId: number;
+    versionId: number | null;
+  } | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
   // duplicate warning state for the CivitAI import flow; pendingDup keeps the
@@ -1250,6 +1257,23 @@ function Shell() {
     setLoraDetailId(id);
   }, []);
 
+  /** Opens a CivitAI model link in Explore's in-app model card. Links that
+   *  don't point at a model page still fall back to the system browser. */
+  const openModelInBrowse = useCallback(
+    (url: string) => {
+      const link = parseCivitaiModelUrl(url);
+      if (!link) {
+        void api.openUrl(url).catch(() => toast(t("toast.error"), "error"));
+        return;
+      }
+      // Leave the shelf's open card in place: coming back from Explore drops
+      // the user right where they left off.
+      setBrowseModelFocus(link);
+      setView("browse");
+    },
+    [t, toast],
+  );
+
   // CivitAI import flow: the link is resolved to its origin key and checked
   // against the library BEFORE anything is downloaded; if clean, the result is
   // saved as a card immediately (no editor popup) and a floating receipt
@@ -2095,7 +2119,11 @@ function Shell() {
     return (
       <>
         <CivitaiBrowser
-          onExit={() => setView("shelf")}
+          initialModel={browseModelFocus}
+          onExit={() => {
+            setBrowseModelFocus(null);
+            setView("shelf");
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenKeySettings={() => {
             setSettingsFocus("civitai");
@@ -2382,6 +2410,7 @@ function Shell() {
             window.localStorage.setItem("ps-mode", "lora");
             void startLoraImport(url);
           }}
+          onOpenModelInApp={openModelInBrowse}
           hasPrev={cards.findIndex((c) => c.id === detailId) > 0}
           hasNext={cards.findIndex((c) => c.id === detailId) < cards.length - 1}
           onPrev={() => navDetail(-1)}

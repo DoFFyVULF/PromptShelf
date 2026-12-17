@@ -1245,6 +1245,9 @@ function ModelDetail({
   const hasPrev = start > 0;
   const hasNext = start < maxStart;
   const modelPending = !detail && !failed;
+  // A card opened from a shelf link starts as an id-only placeholder until
+  // the model request lands; keep its header in a quiet loading state.
+  const loadingStub = modelPending && !model.name;
 
   return (
     <>
@@ -1349,15 +1352,26 @@ function ModelDetail({
                 </span>
               ))}
             </div>
-            <h2 className="truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">
-              {model.name}
+            <h2
+              className={`truncate text-[17px] font-semibold tracking-[-0.02em] ${
+                loadingStub ? "animate-pulse text-muted" : "text-ink"
+              }`}
+            >
+              {loadingStub ? t("browse.detail.loading") : model.name}
             </h2>
-            <p className="mt-0.5 truncate text-[11.5px] text-faint">
-              {model.username
-                ? t("browse.detail.by", { name: model.username })
-                : ""}
-              {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
-            </p>
+            {loadingStub ? (
+              <div
+                className="mt-1.5 h-3 w-28 animate-pulse rounded-full bg-parchment"
+                aria-hidden
+              />
+            ) : (
+              <p className="mt-0.5 truncate text-[11.5px] text-faint">
+                {model.username
+                  ? t("browse.detail.by", { name: model.username })
+                  : ""}
+                {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -1369,18 +1383,31 @@ function ModelDetail({
           </button>
         </header>
 
-        <div className="flex shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
-          <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
-          <Stat
-            icon={MessageCircle}
-            value={model.stats.comments}
-            label={t("browse.stat.comments")}
-          />
-          {model.version_count > 0 && (
-            <span className="ml-auto text-[11.5px] text-faint">
-              {t("browse.detail.versions", { n: model.version_count })}
-            </span>
+        <div className="flex h-[42px] shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
+          {loadingStub ? (
+            <div className="flex items-center gap-4" aria-hidden>
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="h-3 w-12 animate-pulse rounded-full bg-parchment"
+                />
+              ))}
+            </div>
+          ) : (
+            <>
+              <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
+              <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
+              <Stat
+                icon={MessageCircle}
+                value={model.stats.comments}
+                label={t("browse.stat.comments")}
+              />
+              {model.version_count > 0 && (
+                <span className="ml-auto text-[11.5px] text-faint">
+                  {t("browse.detail.versions", { n: model.version_count })}
+                </span>
+              )}
+            </>
           )}
         </div>
 
