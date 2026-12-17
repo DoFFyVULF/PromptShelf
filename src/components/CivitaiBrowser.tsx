@@ -1873,27 +1873,13 @@ export function CivitaiBrowser({
               domain={domain}
               addState={targetAddState}
               maxNsfw={nsfwLimitOf(tab === "images" ? imageNsfw : modelNsfw)}
-              myReaction={
-                selected.kind === "image"
-                  ? reactions[`image:${selected.item.id}`] ?? null
-                  : null
+              reactions={reactions}
+              reactionBusy={reactionBusy}
+              heartDeltas={heartDeltas}
+              onReactImage={(imageId, reaction) =>
+                void react("image", imageId, reaction)
               }
-              heartDelta={
-                selected.kind === "image"
-                  ? heartDeltas[`image:${selected.item.id}`] ?? 0
-                  : 0
-              }
-              reactionBusy={
-                selected.kind === "image"
-                  ? Boolean(reactionBusy[`image:${selected.item.id}`])
-                  : false
-              }
-              onReact={(reaction) => {
-                if (selected.kind === "image") {
-                  void react("image", selected.item.id, reaction);
-                }
-              }}
-              onAdd={() => {
+              onAdd={(versionId) => {
                 if (selected.kind === "image") {
                   void add("images", selected.item.id, () =>
                     onAddImage(selected.item.id, domain),
@@ -1902,7 +1888,7 @@ export function CivitaiBrowser({
                   void add("models", selected.item.id, () =>
                     onAddModel(
                       selected.item.id,
-                      selected.item.version_id,
+                      versionId ?? selected.item.version_id,
                       domain,
                     ),
                   );
