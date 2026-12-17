@@ -18,6 +18,7 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import {
@@ -31,11 +32,10 @@ import {
 } from "../lib/civitaiBrowse";
 import {
   accountApi,
-  accountErrorKind,
   type AccountSnapshot,
   type BuzzReaction,
-  type ReactionEntity,
 } from "../lib/civitaiAccount";
+import { useCivitaiReactions } from "../lib/useCivitaiReactions";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
 import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
@@ -52,6 +52,8 @@ import {
 } from "./CivitaiDetail";
 
 interface CivitaiBrowserProps {
+  /** Tag search to start with when handed over from a card's tag chip. */
+  initialTag?: string | null;
   onExit: () => void;
   onOpenSettings: () => void;
   /** Opens settings already scrolled to the Civitai API-key row — the
@@ -118,6 +120,7 @@ const IMAGE_DEFAULTS = {
   media: "",
   nsfw: "None",
   metaOnly: false,
+  query: "",
 };
 const MODEL_DEFAULTS = {
   sort: "Most Downloaded",
@@ -142,6 +145,7 @@ type ImageFilters = {
   media: string;
   nsfw: string;
   metaOnly: boolean;
+  query: string;
 };
 type ModelFilters = {
   sort: string;
@@ -210,6 +214,7 @@ function readBrowseFilters(): BrowseFilterState {
         media: stringOr(images.media, IMAGE_DEFAULTS.media),
         nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
         metaOnly: boolOr(images.metaOnly, IMAGE_DEFAULTS.metaOnly),
+        query: stringOr(images.query, IMAGE_DEFAULTS.query),
       },
       models: {
         sort: stringOr(models.sort, MODEL_DEFAULTS.sort),
@@ -282,11 +287,29 @@ const TECHNIQUE_KEYS: Record<string, DictKey> = {
   Merge: "browse.technique.merge",
 };
 
-function errorKind(error: unknown): "auth" | "rate" | "notFound" | "generic" {
+function errorKind(
+  error: unknown,
+): "auth" | "keyRejected" | "rate" | "refused" | "notFound" | "generic" {
   const s = String(error);
-  if (s.includes("CIVITAI_AUTH")) return "auth";
-  if (s.includes("CIVITAI_RATE_LIMIT")) return "rate";
-  if (s.includes("CIVITAI_NOT_FOUND")) return "notFound";
+  const upper = s.toUpperCase();
+  if (upper.includes("CIVITAI_KEY_REJECTED")) return "keyRejected";
+  if (upper.includes("CIVITAI_SEARCH_REFUSED")) return "refused";
+  if (upper.includes("CIVITAI_RATE_LIMIT") || upper.includes("TOO_MANY_REQUESTS")) {
+    return "rate";
+  }
+  if (
+    s.includes("CIVITAI_AUTH") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 401") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 403")
+  ) {
+    return "auth";
+  }
+  if (
+    s.includes("CIVITAI_NOT_FOUND") ||
+    upper.includes("CIVITAI_NETWORK: HTTP 404")
+  ) {
+    return "notFound";
+  }
   return "generic";
 }
 
@@ -651,9 +674,79 @@ function useWallColumns() {
   return { setEl, count };
 }
 
+/** The toolbar search pill. Shared by both tabs so the Images wall gets the
+ *  same site-wide prompt search as Models, and every keystroke keeps the
+ *  selected filters in place — the query is one more parameter on the feed,
+ *  never a replacement for it. */
+function BrowseSearch({
+  value,
+  onChange,
+  placeholder,
+  busy,
+  className = "",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  busy?: boolean;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const reduce = useReducedMotion() ?? false;
+
+  return (
+    <div className={`group relative shrink-0 ${className}`}>
+      <span
+        className={`pointer-events-none absolute top-1/2 left-3 flex -translate-y-1/2 items-center transition-colors duration-200 ${
+          busy ? "text-action" : "text-faint group-focus-within:text-action"
+        }`}
+        aria-hidden
+      >
+        {busy ? <Loader2 size={13} className="spin" /> : <Search size={13} />}
+      </span>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.preventDefault();
+            e.stopPropagation();
+            onChange("");
+          }
+        }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        className="h-8 w-full rounded-full border border-hairline bg-card/55 pr-8 pl-8 text-[12.5px] text-ink transition-[border-color,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] placeholder:text-faint hover:border-line-hover focus:border-line-active focus:bg-card focus:shadow-focus focus:outline-none"
+      />
+      <AnimatePresence initial={false}>
+        {value.length > 0 && (
+          <motion.button
+            key="clear-search"
+            type="button"
+            onClick={() => onChange("")}
+            aria-label={t("browse.search.clear")}
+            title={t("browse.search.clear")}
+            initial={reduce ? false : { opacity: 0, scale: 0.72 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+            transition={{ duration: reduce ? 0 : 0.16, ease: EASE }}
+            className="absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-parchment hover:text-ink active:scale-95"
+          >
+            <X size={11.5} strokeWidth={2.7} />
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- browser
 
 export function CivitaiBrowser({
+  initialTag,
   onExit,
   onOpenSettings,
   onOpenKeySettings,
@@ -667,7 +760,9 @@ export function CivitaiBrowser({
   // Read once per mount so every filter starts from the last session's values.
   const [initialFilters] = useState(readBrowseFilters);
 
-  const [tab, setTab] = useState<Tab>(initialFilters.tab);
+  const [tab, setTab] = useState<Tab>(
+    initialTag ? "models" : initialFilters.tab,
+  );
   const domain = BROWSE_DOMAIN;
 
   const [imageSort, setImageSort] = useState(initialFilters.images.sort);
@@ -679,12 +774,20 @@ export function CivitaiBrowser({
   const [imageMetaOnly, setImageMetaOnly] = useState(
     initialFilters.images.metaOnly,
   );
+  const [imageQuery, setImageQuery] = useState(initialFilters.images.query);
+  // Seed the debounced value too, so the first request already carries a
+  // restored search instead of flashing the unfiltered wall.
+  const [debouncedImageQuery, setDebouncedImageQuery] = useState(
+    initialFilters.images.query.trim(),
+  );
 
   const [modelSort, setModelSort] = useState(initialFilters.models.sort);
   const [modelPeriod, setModelPeriod] = useState(initialFilters.models.period);
   const [modelBase, setModelBase] = useState(initialFilters.models.base);
   const [modelType, setModelType] = useState(initialFilters.models.type);
-  const [modelTag, setModelTag] = useState(initialFilters.models.tag);
+  const [modelTag, setModelTag] = useState(
+    initialTag ?? initialFilters.models.tag,
+  );
   const [modelTechnique, setModelTechnique] = useState(
     initialFilters.models.technique,
   );
@@ -700,7 +803,7 @@ export function CivitaiBrowser({
   // Seed the debounced value too, so the first request already uses the
   // restored search instead of briefly showing an unfiltered wall.
   const [debouncedQuery, setDebouncedQuery] = useState(
-    initialFilters.models.query,
+    initialFilters.models.query.trim(),
   );
 
   const [enums, setEnums] = useState<BrowseEnums | null>(null);
@@ -713,6 +816,9 @@ export function CivitaiBrowser({
   const [error, setError] = useState<string | null>(null);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // An image opened from a model's gallery is stacked above the model card so
+  // closing it returns to the model exactly where the user left off.
+  const [openedImage, setOpenedImage] = useState<BrowseImage | null>(null);
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -721,9 +827,8 @@ export function CivitaiBrowser({
   const [account, setAccount] = useState<AccountSnapshot | null>(null);
   const [accountLoading, setAccountLoading] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [reactions, setReactions] = useState<Record<string, BuzzReaction | null>>({});
-  const [reactionBusy, setReactionBusy] = useState<Record<string, boolean>>({});
-  const [heartDeltas, setHeartDeltas] = useState<Record<string, number>>({});
+  const { reactions, reactionBusy, heartDeltas, react } =
+    useCivitaiReactions(domain);
 
   const seq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -762,65 +867,6 @@ export function CivitaiBrowser({
     void refreshAccount();
   }, [refreshAccount]);
 
-  const react = useCallback(
-    async (entityType: ReactionEntity, entityId: number, reaction: BuzzReaction) => {
-      const key = `${entityType}:${entityId}`;
-      if (reactionBusy[key]) return;
-      const previous = reactions[key] ?? null;
-      setReactionBusy((prev) => ({ ...prev, [key]: true }));
-      try {
-        const result = await accountApi.toggleReaction(
-          domain,
-          entityId,
-          entityType,
-          reaction,
-        );
-        const next: BuzzReaction | null =
-          result.active != null
-            ? result.active
-              ? reaction
-              : null
-            : previous === reaction
-              ? null
-              : reaction;
-        setReactions((prev) => ({ ...prev, [key]: next }));
-        if (next !== previous) {
-          setHeartDeltas((prev) => {
-            const diff =
-              (next === "Heart" ? 1 : 0) - (previous === "Heart" ? 1 : 0);
-            if (diff === 0) return prev;
-            return { ...prev, [key]: (prev[key] ?? 0) + diff };
-          });
-        }
-        if (result.buzz != null && result.buzz > 0) {
-          toast(t("account.reaction.earned", { n: result.buzz }));
-        } else if (next === null) {
-          toast(t("account.reaction.removed"), "info");
-        } else {
-          toast(t("account.reaction.done"));
-        }
-      } catch (e) {
-        const kind = accountErrorKind(e);
-        const text =
-          kind === "noToken"
-            ? t("account.reaction.noToken")
-            : kind === "scope"
-              ? t("account.reaction.scope")
-              : kind === "rate"
-                ? t("account.reaction.rate")
-                : t("account.reaction.error");
-        toast(text, "error");
-      } finally {
-        setReactionBusy((prev) => {
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
-      }
-    },
-    [domain, reactionBusy, reactions, t, toast],
-  );
-
   // Save after every change, so leaving Explore — or quitting the app while
   // it is open — cannot drop the last adjustment.
   useEffect(() => {
@@ -834,6 +880,7 @@ export function CivitaiBrowser({
         media: imageMedia,
         nsfw: imageNsfw,
         metaOnly: imageMetaOnly,
+        query: imageQuery,
       },
       models: {
         sort: modelSort,
@@ -858,6 +905,7 @@ export function CivitaiBrowser({
     imageMedia,
     imageNsfw,
     imageMetaOnly,
+    imageQuery,
     modelSort,
     modelPeriod,
     modelBase,
@@ -899,10 +947,21 @@ export function CivitaiBrowser({
         base_model: imageBase || null,
         tag: imageTag || null,
         media_type: imageMedia || null,
+        query: debouncedImageQuery.trim() || null,
         meta_only: imageMetaOnly || null,
         domain,
       }),
-    [imageSort, imagePeriod, imageNsfw, imageBase, imageTag, imageMedia, imageMetaOnly, domain],
+    [
+      imageSort,
+      imagePeriod,
+      imageNsfw,
+      imageBase,
+      imageTag,
+      imageMedia,
+      debouncedImageQuery,
+      imageMetaOnly,
+      domain,
+    ],
   );
 
   const fetchModels = useCallback(
@@ -948,6 +1007,7 @@ export function CivitaiBrowser({
       setMoreError(false);
       setCursor(null);
       setSelectedId(null);
+      setOpenedImage(null);
       if (clear) {
         setImages([]);
         setModels([]);
@@ -1017,9 +1077,31 @@ export function CivitaiBrowser({
   }, [loadMore, loading, images.length, models.length]);
 
   useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQuery(modelQuery), 260);
+    const id = window.setTimeout(() => setDebouncedQuery(modelQuery.trim()), 380);
     return () => window.clearTimeout(id);
   }, [modelQuery]);
+
+  useEffect(() => {
+    const id = window.setTimeout(
+      () => setDebouncedImageQuery(imageQuery.trim()),
+      380,
+    );
+    return () => window.clearTimeout(id);
+  }, [imageQuery]);
+
+  // A fresh query is a new feed: bring the wall back to the first row, the
+  // same way clicking a tag does. Successive keystrokes land in one jump.
+  const lastImageQuery = useRef(initialFilters.images.query);
+  useEffect(() => {
+    if (lastImageQuery.current === debouncedImageQuery) return;
+    lastImageQuery.current = debouncedImageQuery;
+    if (tab === "images") {
+      scrollRef.current?.scrollTo({
+        top: 0,
+        behavior: reduce ? "auto" : "smooth",
+      });
+    }
+  }, [debouncedImageQuery, tab, reduce]);
 
   // ------------------------------------------------------------ add flow
 
@@ -1094,13 +1176,15 @@ export function CivitaiBrowser({
   );
 
   useEffect(() => {
-    if (selectedIndex < 0) return;
+    if (selectedIndex < 0 && !openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setSelectedId(null);
+        if (openedImage) setOpenedImage(null);
+        else setSelectedId(null);
       } else if (
         tab === "images" &&
+        !openedImage &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight")
       ) {
         e.preventDefault();
@@ -1109,7 +1193,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIndex, tab, nav]);
+  }, [selectedIndex, tab, nav, openedImage]);
 
   // Esc leaves the room when no detail panel is open. Open filter menus stop
   // the event in the capture phase, so they close first. Because the room's
@@ -1119,9 +1203,22 @@ export function CivitaiBrowser({
   // sheet): that dialog's own Esc handler closes it, and the room stays put
   // instead of treating the same keypress as "leave".
   useEffect(() => {
-    if (selectedIndex >= 0) return;
+    if (selectedIndex >= 0 || openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // A search box with text keeps Esc for itself: the field clears the
+      // query first, and only an empty field lets the press leave the room.
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const text =
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement
+            ? target.value
+            : target.isContentEditable
+              ? target.textContent ?? ""
+              : "";
+        if (text !== "") return;
+      }
       if (
         document.querySelector(
           '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls], [role="dialog"][aria-modal="true"]',
@@ -1134,7 +1231,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selectedIndex, onExit]);
+  }, [selectedIndex, openedImage, onExit]);
 
   // ------------------------------------------------------------ filters
 
@@ -1145,7 +1242,8 @@ export function CivitaiBrowser({
     imageTag !== IMAGE_DEFAULTS.tag ||
     imageMedia !== IMAGE_DEFAULTS.media ||
     imageNsfw !== IMAGE_DEFAULTS.nsfw ||
-    imageMetaOnly !== IMAGE_DEFAULTS.metaOnly;
+    imageMetaOnly !== IMAGE_DEFAULTS.metaOnly ||
+    imageQuery.trim() !== "";
   const modelDirty =
     modelSort !== MODEL_DEFAULTS.sort ||
     modelPeriod !== MODEL_DEFAULTS.period ||
@@ -1168,6 +1266,7 @@ export function CivitaiBrowser({
       setImageMedia(IMAGE_DEFAULTS.media);
       setImageNsfw(IMAGE_DEFAULTS.nsfw);
       setImageMetaOnly(IMAGE_DEFAULTS.metaOnly);
+      setImageQuery(IMAGE_DEFAULTS.query);
     } else {
       setModelSort(MODEL_DEFAULTS.sort);
       setModelPeriod(MODEL_DEFAULTS.period);
@@ -1188,6 +1287,7 @@ export function CivitaiBrowser({
   const searchByTag = (tag: string) => {
     if (tab === "images") setImageTag(tag);
     else setModelTag(tag);
+    setOpenedImage(null);
     setSelectedId(null);
     scrollRef.current?.scrollTo({ top: 0 });
   };
@@ -1234,6 +1334,8 @@ export function CivitaiBrowser({
     tab === "images"
       ? t("browse.count.images", { n: `${count}${cursor ? "+" : ""}` })
       : t("browse.count.models", { n: `${count}${cursor ? "+" : ""}` });
+  const activeQuery =
+    (tab === "images" ? debouncedImageQuery : debouncedQuery).trim();
 
   const filterValues: BrowseFilterValues =
     tab === "images"
@@ -1351,6 +1453,7 @@ export function CivitaiBrowser({
           imageNsfw !== IMAGE_DEFAULTS.nsfw,
           imageMedia !== "",
           imageMetaOnly,
+          imageQuery.trim() !== "",
         ].filter(Boolean).length
       : [
           modelSort !== MODEL_DEFAULTS.sort,
@@ -1389,11 +1492,15 @@ export function CivitaiBrowser({
   const errorText =
     error === "auth"
       ? t("browse.error.auth")
-      : error === "rate"
-        ? t("browse.error.rate")
-        : error === "notFound"
-          ? t("browse.error.notFound")
-          : t("browse.error.hint");
+      : error === "keyRejected"
+        ? t("browse.error.keyRejected")
+        : error === "refused"
+          ? t("browse.error.refused")
+          : error === "rate"
+          ? t("browse.error.rate")
+          : error === "notFound"
+            ? t("browse.error.notFound")
+            : t("browse.error.hint");
 
   const addStateOf = (kind: Tab, id: number): BrowseAddState =>
     addStates[`${kind}:${id}`] ?? "idle";
@@ -1508,22 +1615,22 @@ export function CivitaiBrowser({
         </div>
 
         <div className="flex h-12 items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {tab === "models" && (
-            <div className="relative w-[210px] shrink-0">
-              <Search
-                size={13}
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"
-              />
-              <input
-                type="text"
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder={t("browse.filter.searchModels")}
-                spellCheck={false}
-                className="h-8 w-full rounded-full border border-hairline bg-card/55 pr-3 pl-8 text-[12.5px] text-ink placeholder:text-faint transition-[border-color,box-shadow] duration-200 hover:border-line-hover focus:border-line-active focus:shadow-focus focus:outline-none"
-              />
-            </div>
-          )}
+          <BrowseSearch
+            value={tab === "images" ? imageQuery : modelQuery}
+            onChange={tab === "images" ? setImageQuery : setModelQuery}
+            placeholder={
+              tab === "images"
+                ? t("browse.filter.searchImages")
+                : t("browse.filter.searchModels")
+            }
+            busy={
+              loading &&
+              (tab === "images"
+                ? imageQuery.trim() !== ""
+                : modelQuery.trim() !== "")
+            }
+            className="w-[180px] sm:w-[230px]"
+          />
 
           <button
             type="button"
@@ -1608,10 +1715,19 @@ export function CivitaiBrowser({
                 {tab === "images" ? <Images size={20} /> : <Boxes size={20} />}
               </span>
               <p className="text-[14px] font-semibold text-ink">
-                {t("browse.empty")}
+                {activeQuery
+                  ? t(
+                      tab === "images"
+                        ? "browse.empty.searchImages"
+                        : "browse.empty.searchModels",
+                      { q: activeQuery },
+                    )
+                  : t("browse.empty")}
               </p>
               <p className="max-w-[340px] text-[12.5px] text-muted">
-                {t("browse.empty.hint")}
+                {activeQuery
+                  ? t("browse.empty.searchHint")
+                  : t("browse.empty.hint")}
               </p>
               <button
                 type="button"
@@ -1706,31 +1822,18 @@ export function CivitaiBrowser({
         <AnimatePresence>
           {selected && (
             <CivitaiDetail
+              key="detail"
               target={selected}
               domain={domain}
               addState={targetAddState}
               maxNsfw={nsfwLimitOf(tab === "images" ? imageNsfw : modelNsfw)}
-              myReaction={
-                selected.kind === "image"
-                  ? reactions[`image:${selected.item.id}`] ?? null
-                  : null
+              reactions={reactions}
+              reactionBusy={reactionBusy}
+              heartDeltas={heartDeltas}
+              onReactImage={(imageId, reaction) =>
+                void react("image", imageId, reaction)
               }
-              heartDelta={
-                selected.kind === "image"
-                  ? heartDeltas[`image:${selected.item.id}`] ?? 0
-                  : 0
-              }
-              reactionBusy={
-                selected.kind === "image"
-                  ? Boolean(reactionBusy[`image:${selected.item.id}`])
-                  : false
-              }
-              onReact={(reaction) => {
-                if (selected.kind === "image") {
-                  void react("image", selected.item.id, reaction);
-                }
-              }}
-              onAdd={() => {
+              onAdd={(versionId) => {
                 if (selected.kind === "image") {
                   void add("images", selected.item.id, () =>
                     onAddImage(selected.item.id, domain),
@@ -1739,13 +1842,18 @@ export function CivitaiBrowser({
                   void add("models", selected.item.id, () =>
                     onAddModel(
                       selected.item.id,
-                      selected.item.version_id,
+                      versionId ?? selected.item.version_id,
                       domain,
                     ),
                   );
                 }
               }}
-              onClose={() => setSelectedId(null)}
+              onOpenImage={setOpenedImage}
+              suspended={openedImage !== null}
+              onClose={() => {
+                setOpenedImage(null);
+                setSelectedId(null);
+              }}
               onSelectTag={searchByTag}
               onPrev={() => nav(-1)}
               onNext={() => nav(1)}
@@ -1755,6 +1863,33 @@ export function CivitaiBrowser({
                 selectedIndex >= 0 &&
                 selectedIndex < list.length - 1
               }
+            />
+          )}
+          {openedImage && (
+            <CivitaiDetail
+              key="opened-image"
+              target={{ kind: "image", item: openedImage }}
+              domain={domain}
+              addState={addStateOf("images", openedImage.id)}
+              maxNsfw={nsfwLimitOf(imageNsfw)}
+              reactions={reactions}
+              reactionBusy={reactionBusy}
+              heartDeltas={heartDeltas}
+              onReactImage={(imageId, reaction) =>
+                void react("image", imageId, reaction)
+              }
+              onAdd={() => {
+                void add("images", openedImage.id, () =>
+                  onAddImage(openedImage.id, domain),
+                );
+              }}
+              onOpenImage={setOpenedImage}
+              onClose={() => setOpenedImage(null)}
+              onSelectTag={searchByTag}
+              onPrev={() => undefined}
+              onNext={() => undefined}
+              hasPrev={false}
+              hasNext={false}
             />
           )}
         </AnimatePresence>

@@ -11,13 +11,15 @@
 //! client, which sidesteps the webview's CORS restrictions entirely.
 
 use crate::models::{MetaItem, WorkflowNode};
+use chrono::{DateTime, Duration, Months, SecondsFormat, Timelike, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
 const IMAGE_LIMIT: u32 = 36;
 const MODEL_LIMIT: u32 = 24;
@@ -31,8 +33,12 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct BrowseStats {
     pub likes: i64,
     pub hearts: i64,
+    pub laughs: i64,
+    pub cries: i64,
     pub comments: i64,
     pub downloads: i64,
+    /// Buzz tipped to the uploader (the API only exposes this on some rows).
+    pub buzz: i64,
 }
 
 #[derive(Serialize, Clone)]
@@ -145,6 +151,13 @@ pub struct BrowseModelVersion {
     pub base_model: String,
     pub published_at: String,
     pub downloads: i64,
+    pub likes: i64,
+    /// Size of the primary downloadable file in KiB.
+    pub size_kb: Option<f64>,
+    /// File container format reported by the uploader (e.g. SafeTensor).
+    pub format: String,
+    /// The version's own changelog/notes (plain text, capped).
+    pub description: String,
     pub images: Vec<BrowseImage>,
 }
 
@@ -169,7 +182,7 @@ pub struct BrowseEnums {
 
 // ---------------------------------------------------------------- queries
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct ImageQuery {
     pub cursor: Option<String>,
@@ -181,6 +194,13 @@ pub struct ImageQuery {
     pub tag: Option<String>,
     pub media_type: Option<String>,
     pub username: Option<String>,
+    /// Restrict the feed to the previews of one model version (used by the
+    /// model modal's gallery carousel).
+    pub model_version_id: Option<i64>,
+    /// Free-text site search (`/images?query=…`). The public feed API ignores
+    /// `query`, so this uses the site's semantic image search with the rest of
+    /// the selected filters. Empty means the plain feed.
+    pub query: Option<String>,
     /// "Metadata only" modifier from the site's filter popover. The public
     /// API cannot apply it server-side (`withMeta` only embeds the object),
     /// so `images_page` filters on the returned meta instead.
@@ -219,9 +239,19 @@ fn host(domain: Option<&str>) -> &'static str {
 fn agent(domain: Option<&str>) -> ureq::Agent {
     let full = host(domain).ends_with(".red");
     ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(45))
+        .timeout_connect(StdDuration::from_secs(8))
+        .timeout_read(StdDuration::from_secs(45))
         .user_agent(if full { BROWSER_UA } else { "PromptShelf/0.2" })
+        .build()
+}
+
+/// The semantic search endpoint is a site tRPC call, not the public REST API;
+/// it also sits behind the `.red` bot gate, so it always sends the browser UA.
+fn semantic_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(StdDuration::from_secs(8))
+        .timeout_read(StdDuration::from_secs(45))
+        .user_agent(BROWSER_UA)
         .build()
 }
 
@@ -261,6 +291,331 @@ fn get_json(
         }
         Err(ureq::Error::Status(404, _)) => Err("CIVITAI_NOT_FOUND".to_string()),
         Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+/// Site tRPC calls expect the same origin/referer and client headers the web
+/// app sends; `x-client-date` is a fresh millisecond timestamp per request.
+fn get_trpc_json(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    path: &str,
+    api_key: &str,
+) -> Result<Value, String> {
+    let host = host(domain);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut req = agent
+        .get(&format!("{host}{path}"))
+        .set("Origin", host)
+        .set("Referer", &format!("{host}/images"))
+        .set("Accept", "application/json")
+        .set("x-client", "web")
+        .set("x-client-version", "5.1.668")
+        .set("x-client-date", &now.to_string())
+        .set("x-page-route", "/images");
+    if !api_key.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {api_key}"));
+    }
+    match req.call() {
+        Ok(resp) => {
+            let mut body = String::new();
+            resp.into_reader()
+                .take(MAX_BODY)
+                .read_to_string(&mut body)
+                .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+            serde_json::from_str(&body).map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let mut body = String::new();
+            let _ = resp.into_reader().take(2_000).read_to_string(&mut body);
+            Err(trpc_status_error(code, &body))
+        }
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
+
+/// Fold tRPC's HTTP status and error body into the app's stable error codes.
+/// Rate limiting can arrive as a 429 or as a JSON error body, so check both.
+/// Error bodies can also arrive in the devalue encoding (see `decode_devalue`).
+fn trpc_status_error(code: u16, body: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        let error = parsed.get("error").unwrap_or(&parsed);
+        if let Some(message) = trpc_error_message(error).or_else(|| trpc_error_message(&parsed)) {
+            return classify_trpc_error_message(&message);
+        }
+    }
+    let upper = body.to_ascii_uppercase();
+    if upper.contains("FAILED AUTHENTICATION") {
+        return "CIVITAI_KEY_REJECTED".to_string();
+    }
+    if upper.contains("SEARCH_REFUSED") {
+        return "CIVITAI_SEARCH_REFUSED".to_string();
+    }
+    if code == 429 || upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
+        return "CIVITAI_RATE_LIMIT".to_string();
+    }
+    match code {
+        401 | 403 => "CIVITAI_AUTH".to_string(),
+        404 => "CIVITAI_NOT_FOUND".to_string(),
+        _ => format!("CIVITAI_NETWORK: HTTP {code}: {body}"),
+    }
+}
+
+fn classify_trpc_error_message(message: &str) -> String {
+    let upper = message.to_ascii_uppercase();
+    if upper.contains("FAILED AUTHENTICATION") {
+        return "CIVITAI_KEY_REJECTED".to_string();
+    }
+    if message.eq_ignore_ascii_case("search_refused") || upper.contains("SEARCH_REFUSED") {
+        return "CIVITAI_SEARCH_REFUSED".to_string();
+    }
+    if upper.contains("TOO_MANY_REQUESTS") || upper.contains("RATE_LIMIT") {
+        return "CIVITAI_RATE_LIMIT".to_string();
+    }
+    if upper.contains("FORBIDDEN") || upper.contains("UNAUTHORIZED") {
+        return "CIVITAI_AUTH".to_string();
+    }
+    format!("CIVITAI_NETWORK: {message}")
+}
+
+/// tRPC error payloads come in a few shapes: a plain string, an object with
+/// `message`/`json`, or — for authenticated requests — a devalue-encoded
+/// string. Normalise them to the message text.
+fn trpc_error_message(error: &Value) -> Option<String> {
+    let decoded = match error {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('[') || trimmed.starts_with('{') {
+                match serde_json::from_str::<Value>(trimmed) {
+                    Ok(Value::Array(arr)) => decode_devalue_array(&arr),
+                    Ok(other) => other,
+                    Err(_) => Value::String(s.clone()),
+                }
+            } else {
+                Value::String(s.clone())
+            }
+        }
+        Value::Array(arr) => decode_devalue_array(arr),
+        other => other.clone(),
+    };
+    match decoded {
+        Value::String(s) if !s.trim().is_empty() => Some(s),
+        Value::Object(map) => {
+            for key in ["message", "json"] {
+                match map.get(key) {
+                    Some(Value::String(s)) if !s.trim().is_empty() => return Some(s.clone()),
+                    Some(Value::Object(inner)) => {
+                        if let Some(s) = inner.get("message").and_then(Value::as_str) {
+                            if !s.trim().is_empty() {
+                                return Some(s.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            map.get("data")
+                .and_then(|d| d.get("code"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }
+        _ => None,
+    }
+}
+
+/// A tRPC error delivered inside an otherwise successful JSON envelope.
+fn trpc_payload_error(v: &Value) -> Option<String> {
+    let error = v.get("error")?;
+    let message = trpc_error_message(error)?;
+    Some(classify_trpc_error_message(&message))
+}
+
+const DEVALUE_MAX_DEPTH: usize = 96;
+
+/// The site's tRPC endpoint answers with devalue (`[root, ...values]`) once a
+/// request is authenticated with an API key, while anonymous requests get the
+/// plain `{json: …}` envelope. Decode both into ordinary JSON values.
+fn decode_devalue_array(arr: &[Value]) -> Value {
+    let mut memo = HashMap::new();
+    decode_devalue_at(arr, 0, 0, &mut memo)
+}
+
+fn decode_devalue_at(
+    arr: &[Value],
+    idx: usize,
+    depth: usize,
+    memo: &mut HashMap<usize, Value>,
+) -> Value {
+    if let Some(v) = memo.get(&idx) {
+        return v.clone();
+    }
+    if depth > DEVALUE_MAX_DEPTH {
+        return Value::Null;
+    }
+    let Some(entry) = arr.get(idx) else {
+        return Value::Null;
+    };
+    let out = match entry {
+        Value::Array(list) => {
+            if list.len() >= 2 {
+                if let Some(tag) = list[0].as_str() {
+                    match tag {
+                        "Date" | "BigInt" => list[1].clone(),
+                        "RegExp" => Value::String(
+                            list.get(1).and_then(Value::as_str).unwrap_or("").to_string(),
+                        ),
+                        "Set" => Value::Array(
+                            list[1..]
+                                .iter()
+                                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                                .collect(),
+                        ),
+                        _ => Value::Array(
+                            list.iter()
+                                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                                .collect(),
+                        ),
+                    }
+                } else {
+                    Value::Array(
+                        list.iter()
+                            .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                            .collect(),
+                    )
+                }
+            } else {
+                Value::Array(
+                    list.iter()
+                        .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                        .collect(),
+                )
+            }
+        }
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                let resolved = match v.as_i64() {
+                    Some(n) if n < 0 => Value::Null,
+                    Some(n) => decode_devalue_at(arr, n as usize, depth + 1, memo),
+                    None => decode_devalue_inline(arr, v, depth + 1, memo),
+                };
+                out.insert(k.clone(), resolved);
+            }
+            Value::Object(out)
+        }
+        Value::Number(n) if n.as_i64().is_some_and(|i| i < 0) => Value::Null,
+        other => other.clone(),
+    };
+    memo.insert(idx, out.clone());
+    out
+}
+
+fn decode_devalue_inline(
+    arr: &[Value],
+    value: &Value,
+    depth: usize,
+    memo: &mut HashMap<usize, Value>,
+) -> Value {
+    match value {
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i < 0 => Value::Null,
+            Some(i) => decode_devalue_at(arr, i as usize, depth, memo),
+            None => Value::Number(n.clone()),
+        },
+        Value::Array(list) => Value::Array(
+            list.iter()
+                .map(|e| decode_devalue_inline(arr, e, depth + 1, memo))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(k.clone(), decode_devalue_inline(arr, v, depth + 1, memo));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Unwrap a tRPC success payload. Anonymous requests return
+/// `result.data.json`; authenticated ones return a devalue string in
+/// `result.data` (or a raw JSON string with the same shape).
+fn trpc_result_payload(v: &Value) -> Result<Value, String> {
+    let data = v
+        .pointer("/result/data")
+        .ok_or_else(|| "CIVITAI_NETWORK: unexpected search response".to_string())?;
+    match data {
+        Value::Object(map) => {
+            if let Some(json) = map.get("json") {
+                return match json {
+                    Value::String(s) => decode_trpc_data_string(s),
+                    other if other.is_object() || other.is_array() => Ok(other.clone()),
+                    _ => Err("CIVITAI_NETWORK: unexpected search response".to_string()),
+                };
+            }
+            Ok(data.clone())
+        }
+        Value::String(s) => decode_trpc_data_string(s),
+        Value::Array(arr) => Ok(decode_devalue_array(arr)),
+        _ => Err("CIVITAI_NETWORK: unexpected search response".to_string()),
+    }
+}
+
+fn decode_trpc_data_string(s: &str) -> Result<Value, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Err("CIVITAI_NETWORK: unexpected search response".to_string());
+    }
+    let parsed: Value = serde_json::from_str(trimmed)
+        .map_err(|e| format!("CIVITAI_NETWORK: bad search json: {e}"))?;
+    if let Some(arr) = parsed.as_array() {
+        return Ok(decode_devalue_array(arr));
+    }
+    Ok(parsed)
+}
+
+/// Retry only hiccups: rate-limit bursts, transport failures, bad JSON and
+/// 5xx. Validation errors and auth refusals are answered immediately.
+fn transient_semantic_error(err: &str) -> bool {
+    if err == "CIVITAI_RATE_LIMIT" {
+        return true;
+    }
+    if !err.starts_with("CIVITAI_NETWORK:") {
+        return false;
+    }
+    !err.starts_with("CIVITAI_NETWORK: HTTP 4")
+}
+
+fn get_trpc_json_with_retry(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    path: &str,
+    api_key: &str,
+) -> Result<Value, String> {
+    let backoff = [500_u64, 1_500];
+    let mut attempt = 0;
+    loop {
+        let outcome = match get_trpc_json(agent, domain, path, api_key) {
+            Ok(v) => match trpc_payload_error(&v) {
+                Some(err) => Err(err),
+                None => Ok(v),
+            },
+            Err(err) => Err(err),
+        };
+        match outcome {
+            Ok(v) => return Ok(v),
+            Err(err) => {
+                if attempt >= backoff.len() || !transient_semantic_error(&err) {
+                    return Err(err);
+                }
+                std::thread::sleep(StdDuration::from_millis(backoff[attempt]));
+                attempt += 1;
+            }
+        }
     }
 }
 
@@ -398,11 +753,23 @@ fn nsfw_label(level: i64) -> &'static str {
 
 fn stats_of(v: &Value) -> BrowseStats {
     let s = v.get("stats").unwrap_or(&Value::Null);
+    // Feed rows use `likeCount`; the semantic search rows use `…AllTime`.
+    let metric = |key: &str| {
+        let all = format!("{key}AllTime");
+        if s.get(&all).is_some() {
+            int(s, &all)
+        } else {
+            int(s, key)
+        }
+    };
     BrowseStats {
-        likes: int(s, "likeCount").max(int(s, "thumbsUpCount")),
-        hearts: int(s, "heartCount"),
-        comments: int(s, "commentCount"),
-        downloads: int(s, "downloadCount"),
+        likes: metric("likeCount").max(int(s, "thumbsUpCount")),
+        hearts: metric("heartCount"),
+        laughs: metric("laughCount"),
+        cries: metric("cryCount"),
+        comments: metric("commentCount"),
+        downloads: metric("downloadCount"),
+        buzz: metric("tippedAmountCount"),
     }
 }
 
@@ -502,7 +869,16 @@ fn image_from_value(v: &Value) -> Option<BrowseImage> {
         height: int(v, "height"),
         nsfw: nsfw_label(nsfw_level).to_string(),
         nsfw_level,
-        username: text(v, "username"),
+        username: {
+            let direct = text(v, "username");
+            if direct.is_empty() {
+                v.pointer("/user/username")
+                    .and_then(scalar)
+                    .unwrap_or_default()
+            } else {
+                direct
+            }
+        },
         created_at: text(v, "createdAt"),
         base_model: {
             let b = text(v, "baseModel");
@@ -839,7 +1215,262 @@ fn merge_tag(tags: &mut Vec<String>, name: Option<&str>, cap: usize) {
     tags.push(name.to_string());
 }
 
+// ------------------------------------------------------- semantic image search
+
+/// Allowed browsing-level bits for the Explore NSFW filter. `None` is PG,
+/// `Soft` adds PG-13, `Mature` adds R and `X` adds X/XXX — the same cumulative
+/// scale the feed exposes.
+fn browsing_level_of(nsfw: Option<&str>) -> u64 {
+    match nsfw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("soft") => 1 | 2,
+        Some("mature") => 1 | 2 | 4,
+        Some("x") => 1 | 2 | 4 | 8 | 16,
+        _ => 1,
+    }
+}
+
+fn nsfw_limit_of(nsfw: Option<&str>) -> i64 {
+    match nsfw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("soft") => 2,
+        Some("mature") => 4,
+        Some("x") => 8,
+        _ => 1,
+    }
+}
+
+/// The search endpoint can clamp results to the safe levels for some viewers;
+/// keep the selected filter honest by dropping anything above its cap.
+fn nsfw_permits(level: i64, nsfw: Option<&str>) -> bool {
+    canonical_nsfw(level) <= nsfw_limit_of(nsfw)
+}
+
+/// Lower bound for the chosen period, matching the site's search mapping
+/// (`periodStart`: start of the hour minus one day/week/month/year).
+fn period_cutoff(period: Option<&str>, now: DateTime<Utc>) -> Option<String> {
+    let period = period?.trim();
+    if period.is_empty() || period.eq_ignore_ascii_case("AllTime") {
+        return None;
+    }
+    let base = now
+        .with_minute(0)?
+        .with_second(0)?
+        .with_nanosecond(0)?;
+    let cutoff = match period.to_ascii_lowercase().as_str() {
+        "day" => base - Duration::days(1),
+        "week" => base - Duration::weeks(1),
+        "month" => base.checked_sub_months(Months::new(1))?,
+        "year" => base.checked_sub_months(Months::new(12))?,
+        _ => return None,
+    };
+    Some(cutoff.to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+/// tRPC input for `semanticImageSearch.search`: every selected Explore filter
+/// that the index knows about, sent together with the query. Feed sorts other
+/// than Newest are applied to the returned page locally because the semantic
+/// endpoint only supports relevance and `newest`.
+fn semantic_search_payload(q: &ImageQuery) -> Value {
+    let query: String = q
+        .query
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(500)
+        .collect();
+    let mut body = serde_json::Map::new();
+    body.insert("query".into(), Value::String(query));
+    body.insert(
+        "browsingLevel".into(),
+        Value::from(browsing_level_of(q.nsfw.as_deref())),
+    );
+    body.insert(
+        "limit".into(),
+        Value::from(q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100)),
+    );
+    if let Some(cursor) = q
+        .cursor
+        .as_deref()
+        .and_then(|c| c.trim().parse::<u64>().ok())
+    {
+        body.insert("cursor".into(), Value::from(cursor));
+    }
+    if q.sort.as_deref().map(str::trim) == Some("Newest") {
+        body.insert("sort".into(), Value::String("newest".into()));
+    }
+    match q.media_type.as_deref().map(str::trim) {
+        Some("image") => {
+            body.insert("types".into(), json!(["image"]));
+        }
+        Some("video") => {
+            body.insert("types".into(), json!(["video"]));
+        }
+        _ => {}
+    }
+    if let Some(base) = q
+        .base_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.insert("baseModels".into(), json!([base]));
+    }
+    let tags: Vec<&str> = q
+        .tag
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .take(20)
+        .collect();
+    if !tags.is_empty() {
+        body.insert("tagNames".into(), json!(tags));
+    }
+    if let Some(username) = q
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        body.insert("usernames".into(), json!([username]));
+    }
+    if let Some(posted_after) = period_cutoff(q.period.as_deref(), Utc::now()) {
+        body.insert("postedAfter".into(), Value::String(posted_after));
+    }
+    if q.meta_only == Some(true) {
+        body.insert("withMeta".into(), Value::Bool(true));
+    }
+    Value::Object(body)
+}
+
+fn search_stat(item: &Value, key: &str) -> i64 {
+    let stats = item.get("stats").unwrap_or(&Value::Null);
+    let all = format!("{key}AllTime");
+    if stats.get(&all).is_some() {
+        int(stats, &all)
+    } else {
+        int(stats, key)
+    }
+}
+
+fn sort_semantic_items(items: &mut [Value], sort: Option<&str>) {
+    match sort.map(str::trim).unwrap_or("") {
+        "Newest" => items.sort_by(|a, b| text(b, "createdAt").cmp(&text(a, "createdAt"))),
+        "Oldest" => items.sort_by(|a, b| text(a, "createdAt").cmp(&text(b, "createdAt"))),
+        "Most Reactions" => {
+            let reactions = |v: &Value| {
+                search_stat(v, "likeCount")
+                    + search_stat(v, "heartCount")
+                    + search_stat(v, "laughCount")
+                    + search_stat(v, "cryCount")
+            };
+            items.sort_by(|a, b| reactions(b).cmp(&reactions(a)));
+        }
+        "Most Comments" => {
+            items.sort_by(|a, b| search_stat(b, "commentCount").cmp(&search_stat(a, "commentCount")));
+        }
+        "Most Collected" => {
+            items.sort_by(|a, b| {
+                search_stat(b, "collectedCount").cmp(&search_stat(a, "collectedCount"))
+            });
+        }
+        "Random" => {
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            items.sort_by_key(|v| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                seed.hash(&mut h);
+                v.get("id").and_then(Value::as_i64).unwrap_or(0).hash(&mut h);
+                h.finish()
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Search rows carry the CDN object key in `url`; the feed API returns the
+/// full resizable URL, which is what the tile sizing helper expects.
+fn search_image_from_value(v: &Value) -> Option<BrowseImage> {
+    let mut item = v.clone();
+    if let Some(uuid) = v
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !u.starts_with("http://") && !u.starts_with("https://"))
+    {
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert(
+                "url".into(),
+                Value::String(format!(
+                    "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/{uuid}/original=true/{uuid}.jpeg"
+                )),
+            );
+        }
+    }
+    image_from_value(&item)
+}
+
+fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    let domain = q.domain.as_deref();
+    let input = json!({ "json": semantic_search_payload(q) });
+    let path = format!(
+        "/api/trpc/semanticImageSearch.search?input={}",
+        enc(&input.to_string())
+    );
+    let key = api_key(dir);
+    let agent = semantic_agent();
+    // Never retry this request without the stored key: Civitai clamps
+    // signed-out search to SFW, so silently dropping auth would make a
+    // Mature/X filter look like it returned nothing. Surface the auth failure.
+    let v = get_trpc_json_with_retry(&agent, domain, &path, &key)?;
+    let result = trpc_result_payload(&v)?;
+    if !result.is_object() {
+        return Err("CIVITAI_NETWORK: unexpected search response".to_string());
+    }
+    let meta_only = q.meta_only.unwrap_or(false);
+    let mut items: Vec<Value> = result
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    items.retain(|item| {
+        nsfw_permits(nsfw_level_of(item), q.nsfw.as_deref())
+            && (!meta_only
+                || item
+                    .get("hasMeta")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| has_metadata(item)))
+    });
+    sort_semantic_items(&mut items, q.sort.as_deref());
+    let items = items
+        .iter()
+        .filter_map(search_image_from_value)
+        .collect();
+    Ok(BrowseImagePage {
+        items,
+        next_cursor: result.get("nextCursor").and_then(scalar),
+    })
+}
+
+/// `modelVersionId` is the public image feed's filter for one version's
+/// gallery; it is a numeric id, so it needs no escaping.
+fn model_version_filter(params: &mut Vec<String>, id: Option<i64>) {
+    if let Some(version_id) = id {
+        params.push(format!("modelVersionId={version_id}"));
+    }
+}
+
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    if q.query
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|query| !query.is_empty())
+    {
+        return semantic_images_page(dir, q);
+    }
     let domain = q.domain.as_deref();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100);
     // "Metadata only" drops rows without meta after the fetch, so ask for a
@@ -876,6 +1507,7 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
         params.push(format!("tags={}", tag_ids.join(",")));
     }
     param(&mut params, "username", q.username.as_deref());
+    model_version_filter(&mut params, q.model_version_id);
     param(&mut params, "cursor", q.cursor.as_deref());
     let path = format!("/api/v1/images?{}", params.join("&"));
     let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
@@ -1135,6 +1767,56 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     })
 }
 
+/// One entry of a model's version list: the metadata the modal's version
+/// switcher needs (base model, file summary, changelog) plus preview images
+/// that double as an instant fallback before the rich image feed arrives.
+fn version_from_value(ver: &Value) -> BrowseModelVersion {
+    let files = ver.get("files").and_then(|x| x.as_array());
+    let primary = files.and_then(|list| {
+        list.iter()
+            .find(|f| f.get("primary").and_then(Value::as_bool).unwrap_or(false))
+            .or_else(|| list.first())
+    });
+    let size_kb = primary.and_then(|f| num(f, "sizeKB")).filter(|n| *n > 0.0);
+    let format = primary
+        .and_then(|f| f.pointer("/metadata/format"))
+        .and_then(scalar)
+        .unwrap_or_default();
+    let description = strip_html(&text(ver, "description"));
+    // Safe samples first; the gallery still honours the feed's content filter
+    // on the frontend, and a mature thumbnail should not push an SFW one out
+    // of the preview strip.
+    let mut candidates: Vec<&Value> = ver
+        .get("images")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    candidates.sort_by_key(|img| nsfw_level_of(img));
+    let images: Vec<BrowseImage> = candidates
+        .into_iter()
+        .filter_map(image_from_value)
+        .take(24)
+        .collect();
+    BrowseModelVersion {
+        id: int(ver, "id"),
+        name: text(ver, "name"),
+        base_model: text(ver, "baseModel"),
+        published_at: text(ver, "publishedAt"),
+        downloads: ver
+            .pointer("/stats/downloadCount")
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0),
+        likes: ver
+            .pointer("/stats/thumbsUpCount")
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0),
+        size_kb,
+        format,
+        description: description.chars().take(1200).collect(),
+        images,
+    }
+}
+
 fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModelDetail, String> {
     let path = format!("/api/v1/models/{id}");
     let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
@@ -1145,38 +1827,15 @@ fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModel
     let mut gallery: Vec<BrowseImage> = Vec::new();
     if let Some(list) = v.get("modelVersions").and_then(|x| x.as_array()) {
         for ver in list {
-            // Safe samples first; the gallery still honours the feed's content
-            // filter on the frontend, and a mature thumbnail should not push
-            // an SFW one out of the six-preview strip.
-            let mut candidates: Vec<&Value> = ver
-                .get("images")
-                .and_then(|x| x.as_array())
-                .map(|a| a.iter().collect())
-                .unwrap_or_default();
-            candidates.sort_by_key(|img| nsfw_level_of(img));
-            let images: Vec<BrowseImage> = candidates
-                .into_iter()
-                .filter_map(image_from_value)
-                .take(24)
-                .collect();
+            let version = version_from_value(ver);
             // The detail gallery is a strip of the version's own renders; cap
             // it so a model with 200 samples does not blow up the payload.
-            for img in images.iter().take(6) {
+            for img in version.images.iter().take(6) {
                 if gallery.len() < 18 && !gallery.iter().any(|g| g.id == img.id) {
                     gallery.push(img.clone());
                 }
             }
-            versions.push(BrowseModelVersion {
-                id: int(ver, "id"),
-                name: text(ver, "name"),
-                base_model: text(ver, "baseModel"),
-                published_at: text(ver, "publishedAt"),
-                downloads: ver
-                    .pointer("/stats/downloadCount")
-                    .and_then(|n| n.as_i64())
-                    .unwrap_or(0),
-                images,
-            });
+            versions.push(version);
         }
     }
     Ok(BrowseModelDetail {
@@ -1463,6 +2122,298 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn semantic_payload_carries_the_selected_filters() {
+        let q = ImageQuery {
+            query: Some("  woman  ".into()),
+            sort: Some("Newest".into()),
+            period: Some("Month".into()),
+            nsfw: Some("Mature".into()),
+            base_model: Some("SDXL 1.0".into()),
+            tag: Some("anime, portrait".into()),
+            media_type: Some("image".into()),
+            meta_only: Some(true),
+            cursor: Some("36".into()),
+            limit: Some(36),
+            domain: Some("red".into()),
+            ..ImageQuery::default()
+        };
+        let p = semantic_search_payload(&q);
+        assert_eq!(p["query"], "woman");
+        assert_eq!(p["browsingLevel"], 7);
+        assert_eq!(p["limit"], 36);
+        assert_eq!(p["cursor"], 36);
+        assert_eq!(p["sort"], "newest");
+        assert_eq!(p["types"], json!(["image"]));
+        assert_eq!(p["baseModels"], json!(["SDXL 1.0"]));
+        assert_eq!(p["tagNames"], json!(["anime", "portrait"]));
+        assert_eq!(p["withMeta"], true);
+        assert!(p["postedAfter"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn stats_carry_all_four_reactions_and_buzz_tips() {
+        let feed = json!({
+            "stats": {
+                "likeCount": 10,
+                "heartCount": 4,
+                "laughCount": 3,
+                "cryCount": 2,
+                "commentCount": 1,
+                "tippedAmountCount": 42
+            }
+        });
+        let stats = stats_of(&feed);
+        assert_eq!(stats.likes, 10);
+        assert_eq!(stats.hearts, 4);
+        assert_eq!(stats.laughs, 3);
+        assert_eq!(stats.cries, 2);
+        assert_eq!(stats.comments, 1);
+        assert_eq!(stats.buzz, 42);
+        // Search rows carry the AllTime variants.
+        let search = json!({
+            "stats": { "likeCountAllTime": 7, "laughCountAllTime": 5, "cryCountAllTime": 6 }
+        });
+        let stats = stats_of(&search);
+        assert_eq!(stats.likes, 7);
+        assert_eq!(stats.laughs, 5);
+        assert_eq!(stats.cries, 6);
+    }
+
+    #[test]
+    fn model_version_filter_is_emitted_only_when_selected() {
+        let mut params = Vec::new();
+        model_version_filter(&mut params, None);
+        assert!(params.is_empty());
+        model_version_filter(&mut params, Some(3501136));
+        assert_eq!(params, vec!["modelVersionId=3501136"]);
+    }
+
+    #[test]
+    fn model_versions_summarise_their_primary_file() {
+        let ver = json!({
+            "id": 3501136,
+            "name": "V7 BF16",
+            "baseModel": "Flux.1 D",
+            "publishedAt": "2025-01-01T00:00:00Z",
+            "description": "<p>Better at handling <b>character</b> LoRA</p>",
+            "stats": { "downloadCount": 120, "thumbsUpCount": 9 },
+            "files": [
+                {
+                    "sizeKB": 2048.5,
+                    "primary": false,
+                    "metadata": { "format": "Other" }
+                },
+                {
+                    "sizeKB": 111649.68,
+                    "primary": true,
+                    "metadata": { "format": "SafeTensor" }
+                }
+            ],
+            "images": [{
+                "url": "https://image.civitai.com/x/a/original=true/1.jpeg",
+                "nsfwLevel": 1,
+                "width": 100,
+                "height": 200
+            }]
+        });
+        let v = version_from_value(&ver);
+        assert_eq!(v.id, 3501136);
+        assert_eq!(v.name, "V7 BF16");
+        assert_eq!(v.base_model, "Flux.1 D");
+        assert_eq!(v.downloads, 120);
+        assert_eq!(v.likes, 9);
+        assert_eq!(v.size_kb, Some(111649.68));
+        assert_eq!(v.format, "SafeTensor");
+        assert_eq!(v.description, "Better at handling character LoRA");
+        assert_eq!(v.images.len(), 1);
+    }
+
+    #[test]
+    fn semantic_feed_sorts_fall_back_to_the_local_page_order() {
+        let q = ImageQuery {
+            query: Some("woman".into()),
+            sort: Some("Most Reactions".into()),
+            ..ImageQuery::default()
+        };
+        let p = semantic_search_payload(&q);
+        assert!(p.get("sort").is_none());
+        let mut items = vec![
+            json!({ "id": 1, "stats": { "likeCountAllTime": 2 } }),
+            json!({ "id": 2, "stats": { "likeCountAllTime": 5 } }),
+        ];
+        sort_semantic_items(&mut items, Some("Most Reactions"));
+        assert_eq!(items[0]["id"], 2);
+    }
+
+    #[test]
+    fn semantic_rows_become_tiles_with_cdn_urls() {
+        let item = json!({
+            "id": 44059930,
+            "url": "50767cd3-8bee-4328-a736-11897aef441f",
+            "nsfwLevel": 1,
+            "width": 512,
+            "height": 720,
+            "type": "image",
+            "createdAt": "2024-12-06T22:11:38.454Z",
+            "postId": 10002451,
+            "hasMeta": false,
+            "baseModel": null,
+            "user": { "username": "nkdksk" },
+            "stats": { "likeCountAllTime": 2, "heartCountAllTime": 3, "commentCountAllTime": 4 }
+        });
+        let img = search_image_from_value(&item).unwrap();
+        assert_eq!(img.id, 44059930);
+        assert_eq!(img.username, "nkdksk");
+        assert_eq!(img.stats.hearts, 3);
+        assert_eq!(img.stats.comments, 4);
+        assert!(img.url.starts_with("https://image.civitai.com/"));
+        assert!(img.url.contains("/width=450,optimized=true/"));
+    }
+
+    #[test]
+    fn trpc_errors_classify_rate_limit_and_transient_failures() {
+        assert_eq!(
+            trpc_status_error(429, "Too Many Requests"),
+            "CIVITAI_RATE_LIMIT"
+        );
+        assert_eq!(
+            trpc_status_error(400, r#"{"error":"TOO_MANY_REQUESTS"}"#),
+            "CIVITAI_RATE_LIMIT"
+        );
+        assert_eq!(trpc_status_error(401, ""), "CIVITAI_AUTH");
+        assert_eq!(trpc_status_error(404, ""), "CIVITAI_NOT_FOUND");
+        assert_eq!(
+            trpc_status_error(
+                429,
+                r#"{"message":"Too many failed authentication attempts. Try again later."}"#
+            ),
+            "CIVITAI_KEY_REJECTED"
+        );
+        assert!(trpc_status_error(502, "bad gateway").starts_with("CIVITAI_NETWORK: HTTP 502"));
+
+        assert_eq!(
+            trpc_payload_error(&json!({ "error": { "message": "TOO_MANY_REQUESTS" } })).as_deref(),
+            Some("CIVITAI_RATE_LIMIT")
+        );
+        assert!(trpc_payload_error(&json!({ "result": {} })).is_none());
+
+        assert!(transient_semantic_error("CIVITAI_RATE_LIMIT"));
+        assert!(transient_semantic_error(
+            "CIVITAI_NETWORK: HTTP 503: unavailable"
+        ));
+        assert!(transient_semantic_error(
+            "CIVITAI_NETWORK: connection refused"
+        ));
+        assert!(!transient_semantic_error(
+            "CIVITAI_NETWORK: HTTP 400: BAD_REQUEST"
+        ));
+        assert!(!transient_semantic_error("CIVITAI_AUTH"));
+        assert!(!transient_semantic_error("CIVITAI_KEY_REJECTED"));
+    }
+
+    #[test]
+    fn decodes_authenticated_devalue_search_payload() {
+        // Shape the tRPC endpoint returns when the request carries the API
+        // key: `result.data` is a devalue-encoded string instead of `{json}`.
+        let arr: Value = serde_json::from_str(
+            r#"[
+              {"items":1,"nextCursor":2,"refused":3},
+              [4],
+              2,
+              true,
+              {"id":5,"nsfwLevel":6,"url":7,"createdAt":8,"hasMeta":9,"baseModel":10,"meta":11,"stats":12},
+              44059930,
+              1,
+              "50767cd3-8bee-4328-a736-11897aef441f",
+              ["Date","2024-12-06T22:11:38.454Z"],
+              false,
+              -1,
+              null,
+              {"likeCountAllTime":13,"heartCountAllTime":14},
+              2,
+              3
+            ]"#,
+        )
+        .unwrap();
+        let decoded = decode_devalue_array(arr.as_array().unwrap());
+        assert_eq!(decoded["nextCursor"], 2);
+        assert_eq!(decoded["refused"], true);
+        let item = &decoded["items"][0];
+        assert_eq!(item["id"], 44059930);
+        assert_eq!(item["createdAt"], "2024-12-06T22:11:38.454Z");
+        assert_eq!(item["baseModel"], Value::Null);
+        assert_eq!(item["stats"]["heartCountAllTime"], 3);
+        let img = search_image_from_value(item).unwrap();
+        assert_eq!(img.id, 44059930);
+        assert_eq!(img.stats.hearts, 3);
+        assert_eq!(img.created_at, "2024-12-06T22:11:38.454Z");
+        assert!(img.url.starts_with("https://image.civitai.com/"));
+    }
+
+    #[test]
+    fn unwraps_anonymous_and_authenticated_trpc_payloads() {
+        let anon = json!({ "result": { "data": { "json": { "items": [], "nextCursor": null } } } });
+        assert!(trpc_result_payload(&anon).unwrap()["items"].is_array());
+
+        let devalue = json!([{ "items": 1 }, []]);
+        let auth = json!({ "result": { "data": devalue.to_string() } });
+        assert_eq!(trpc_result_payload(&auth).unwrap()["items"], json!([]));
+
+        // A devalue error body must classify too, not fall back to generic.
+        let refused = json!({
+            "error": r#"[{"message":1,"code":2,"data":3},"search_refused",-32022,{"code":4,"httpStatus":5,"path":6},"UNPROCESSABLE_CONTENT",422,"semanticImageSearch.search"]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&refused).as_deref(),
+            Some("CIVITAI_SEARCH_REFUSED")
+        );
+        let forbidden = json!({
+            "error": r#"[{"message":1,"code":2,"data":3},"FORBIDDEN",-32003,{"code":1,"httpStatus":4,"path":5},403,"semanticImageSearch.searchVideos"]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&forbidden).as_deref(),
+            Some("CIVITAI_AUTH")
+        );
+        let rate = json!({
+            "error": r#"[{"message":1},"TOO_MANY_REQUESTS",-32000]"#
+        });
+        assert_eq!(
+            trpc_payload_error(&rate).as_deref(),
+            Some("CIVITAI_RATE_LIMIT")
+        );
+    }
+
+    #[test]
+    fn semantic_filter_caps_and_period_cutoffs() {
+        assert!(nsfw_permits(1, Some("None")));
+        assert!(!nsfw_permits(2, Some("None")));
+        assert!(nsfw_permits(2, Some("Soft")));
+        assert!(!nsfw_permits(4, Some("Soft")));
+        assert!(nsfw_permits(4, Some("Mature")));
+        assert!(nsfw_permits(16, Some("X")));
+        assert_eq!(browsing_level_of(Some("None")), 1);
+        assert_eq!(browsing_level_of(Some("Soft")), 3);
+        assert_eq!(browsing_level_of(Some("X")), 31);
+
+        let now = DateTime::parse_from_rfc3339("2026-12-16T12:34:56Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(
+            period_cutoff(Some("Month"), now).as_deref(),
+            Some("2026-11-16T12:00:00.000Z")
+        );
+        assert_eq!(
+            period_cutoff(Some("Day"), now).as_deref(),
+            Some("2026-12-15T12:00:00.000Z")
+        );
+        assert_eq!(
+            period_cutoff(Some("Year"), now).as_deref(),
+            Some("2025-12-16T12:00:00.000Z")
+        );
+        assert_eq!(period_cutoff(Some("AllTime"), now), None);
+    }
+
+    #[test]
     fn auto_react_uses_the_daily_most_collected_feed() {
         let q = auto_react_query(Some("red"), 50);
         assert_eq!(q.limit, Some(50));
@@ -1684,6 +2635,67 @@ mod tests {
         assert!(!has_metadata(&json!({ "id": 5 })));
         assert!(!has_metadata(&json!({ "meta": {} })));
         assert!(!has_metadata(&json!({ "meta": { "id": 5, "meta": {} } })));
+    }
+
+    /// Live check: semantic search with a stored API key returns the
+    /// devalue-encoded payload, and the selected filters still apply.
+    #[test]
+    #[ignore = "needs network and CIVITAI_TEST_KEY"]
+    fn live_semantic_search_with_api_key_and_filters() {
+        let key = std::env::var("CIVITAI_TEST_KEY").expect("CIVITAI_TEST_KEY");
+        let dir = std::env::temp_dir().join("promptshelf-browse-live-key");
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::store::open(&dir).unwrap();
+        crate::store::put_setting(&conn, "civitai_api_key", &key).unwrap();
+        drop(conn);
+
+        let base = ImageQuery {
+            query: Some("red".into()),
+            nsfw: Some("X".into()),
+            limit: Some(10),
+            ..ImageQuery::default()
+        };
+        let page = images_page(&dir, &base).expect("search with key");
+        assert!(!page.items.is_empty());
+        assert!(page.next_cursor.is_some());
+
+        let newest = images_page(
+            &dir,
+            &ImageQuery {
+                sort: Some("Newest".into()),
+                ..base.clone()
+            },
+        )
+        .expect("newest search");
+        assert!(newest.items[0].created_at >= newest.items[1].created_at);
+
+        for (label, patch) in [
+            ("base", ImageQuery { base_model: Some("SDXL 1.0".into()), ..base.clone() }),
+            ("tag", ImageQuery { tag: Some("anime".into()), ..base.clone() }),
+            ("period", ImageQuery { period: Some("Day".into()), ..base.clone() }),
+            ("media", ImageQuery { media_type: Some("image".into()), ..base.clone() }),
+            ("meta", ImageQuery { meta_only: Some(true), ..base.clone() }),
+            ("soft", ImageQuery { nsfw: Some("Soft".into()), ..base.clone() }),
+        ] {
+            let filtered = images_page(&dir, &patch).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(!filtered.items.is_empty(), "{label} filter returned nothing");
+            if label == "soft" {
+                assert!(filtered.items.iter().all(|i| i.nsfw_level <= 2));
+            }
+        }
+
+        let refused = match images_page(
+            &dir,
+            &ImageQuery {
+                query: Some("nude".into()),
+                nsfw: Some("X".into()),
+                ..ImageQuery::default()
+            },
+        ) {
+            Ok(_) => panic!("profane query should be refused"),
+            Err(e) => e,
+        };
+        assert_eq!(refused, "CIVITAI_SEARCH_REFUSED");
     }
 
     /// Live check: the detail call must bring back the image's own tags (the

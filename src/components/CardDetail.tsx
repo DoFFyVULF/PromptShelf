@@ -55,6 +55,10 @@ interface CardDetailProps {
   suggestions: TagCount[];
   /** Starts a background CivitAI lora import from a model page link. */
   onImportLora: (url: string) => void;
+  /** Opens a CivitAI model page in the in-app model card stacked over the shelf. */
+  onOpenModelInApp: (url: string) => void;
+  /** True while another card (the in-app model preview) sits above this one. */
+  suspended?: boolean;
   hasPrev: boolean;
   hasNext: boolean;
   onPrev: () => void;
@@ -66,7 +70,7 @@ interface CardDetailProps {
   onSelectTag?: (tag: string) => void;
 }
 
-export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
+export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, onOpenModelInApp, suspended = false, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const [mainIdx, setMainIdx] = useState(0);
@@ -145,6 +149,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   }, [card.id]);
 
   useEffect(() => {
+    if (suspended) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (loraMenu) {
@@ -178,7 +183,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [zoom, editing, loraMenu]);
+  }, [zoom, editing, loraMenu, suspended]);
 
   const startEdit = useCallback(() => {
     setPrompt(card.prompt);
@@ -405,7 +410,10 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   const main = card.images[Math.min(mainIdx, card.images.length - 1)];
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-5">
+    <div
+      aria-hidden={suspended || undefined}
+      className="fixed inset-0 z-[90] flex items-center justify-center p-5"
+    >
       <div className="anim-fade absolute inset-0 bg-zinc-950/40" onClick={onClose} aria-hidden />
 
       {hasPrev && (
@@ -963,6 +971,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
           onImportLora(url);
           toast(t("toast.importStarted"));
         }}
+        onOpenInApp={onOpenModelInApp}
         onOpenPage={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
       />
 

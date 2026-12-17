@@ -62,9 +62,14 @@ import { ScrollTopButton } from "./components/ScrollTopButton";
 import { DuplicateDialog } from "./components/DuplicateDialog";
 import { MissingPromptDialog } from "./components/MissingPromptDialog";
 import { CivitaiBrowser } from "./components/CivitaiBrowser";
-import type {
-  BrowseDomain,
-  BrowseImportOutcome,
+import {
+  CivitaiModelPreview,
+  type ModelPreviewTarget,
+} from "./components/CivitaiModelPreview";
+import {
+  parseCivitaiModelUrl,
+  type BrowseDomain,
+  type BrowseImportOutcome,
 } from "./lib/civitaiBrowse";
 import { CornerDownRight, ListChecks, X } from "lucide-react";
 import {
@@ -260,6 +265,12 @@ function Shell() {
   const [view, setView] = useState<"shelf" | "browse">(() =>
     window.localStorage.getItem("ps-view") === "browse" ? "browse" : "shelf",
   );
+  // The model card stacked over PromptShelf when a LoRA link is opened in-app.
+  const [modelPreview, setModelPreview] = useState<ModelPreviewTarget | null>(
+    null,
+  );
+  // A tag picked on that card hands over to Explore's model search.
+  const [browseTagFocus, setBrowseTagFocus] = useState<string | null>(null);
 
   const [importOpen, setImportOpen] = useState(false);
   // duplicate warning state for the CivitAI import flow; pendingDup keeps the
@@ -1250,6 +1261,27 @@ function Shell() {
     setLoraDetailId(id);
   }, []);
 
+  /** Opens a CivitAI model link in the in-app model card stacked over the
+   *  shelf. Links that aren't model pages fall back to the system browser. */
+  const openModelInApp = useCallback(
+    (url: string) => {
+      const link = parseCivitaiModelUrl(url);
+      if (!link) {
+        void api.openUrl(url).catch(() => toast(t("toast.error"), "error"));
+        return;
+      }
+      setModelPreview(link);
+    },
+    [t, toast],
+  );
+
+  /** A tag chip on the preview card opens Explore already filtered by it. */
+  const searchTagInExplore = useCallback((tag: string) => {
+    setModelPreview(null);
+    setBrowseTagFocus(tag);
+    setView("browse");
+  }, []);
+
   // CivitAI import flow: the link is resolved to its origin key and checked
   // against the library BEFORE anything is downloaded; if clean, the result is
   // saved as a card immediately (no editor popup) and a floating receipt
@@ -1732,7 +1764,7 @@ function Shell() {
   // ---------------------------------------------------------------- keyboard
 
   useEffect(() => {
-    if (view === "browse") return;
+    if (view === "browse" || modelPreview) return;
     const onKey = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       const key = shortcutKey(e);
@@ -1851,6 +1883,7 @@ function Shell() {
     detail,
     detailPromptIdx,
     loraDetail,
+    modelPreview,
     navDetail,
     navLoraDetail,
     openEditorNew,
@@ -2095,7 +2128,11 @@ function Shell() {
     return (
       <>
         <CivitaiBrowser
-          onExit={() => setView("shelf")}
+          initialTag={browseTagFocus}
+          onExit={() => {
+            setBrowseTagFocus(null);
+            setView("shelf");
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenKeySettings={() => {
             setSettingsFocus("civitai");
@@ -2382,6 +2419,8 @@ function Shell() {
             window.localStorage.setItem("ps-mode", "lora");
             void startLoraImport(url);
           }}
+          onOpenModelInApp={openModelInApp}
+          suspended={modelPreview !== null}
           hasPrev={cards.findIndex((c) => c.id === detailId) > 0}
           hasNext={cards.findIndex((c) => c.id === detailId) < cards.length - 1}
           onPrev={() => navDetail(-1)}
@@ -2392,6 +2431,14 @@ function Shell() {
           onSelectTag={searchCardsByTag}
         />
       )}
+
+      <CivitaiModelPreview
+        preview={modelPreview}
+        onClose={() => setModelPreview(null)}
+        onAddImage={addImageFromBrowse}
+        onAddModel={addModelFromBrowse}
+        onSelectTag={searchTagInExplore}
+      />
 
       {loraDetail && loraDetailId && mode === "lora" && (
         <LoraDetail

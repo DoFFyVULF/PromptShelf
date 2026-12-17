@@ -8,8 +8,12 @@ export type BrowseDomain = "com" | "red";
 export interface BrowseStats {
   likes: number;
   hearts: number;
+  laughs: number;
+  cries: number;
   comments: number;
   downloads: number;
+  /** Buzz tipped to the uploader (0 when the row doesn't report it). */
+  buzz: number;
 }
 
 export interface BrowseImage {
@@ -111,6 +115,13 @@ export interface BrowseModelVersion {
   base_model: string;
   published_at: string;
   downloads: number;
+  likes: number;
+  /** Primary file size in KiB (null when the version has no files). */
+  size_kb: number | null;
+  /** Primary file container format ("SafeTensor", "GGUF", …). */
+  format: string;
+  /** Version changelog/notes (plain text, capped). */
+  description: string;
   images: BrowseImage[];
 }
 
@@ -141,6 +152,11 @@ export interface BrowseImageQuery {
   tag?: string | null;
   media_type?: string | null;
   username?: string | null;
+  /** Restrict the feed to the previews of one model version. */
+  model_version_id?: number | null;
+  /** Free-text search for images (`/images?query=…` via semantic search) or
+   *  models, combined with every active filter. */
+  query?: string | null;
   /** "Metadata only" modifier: enforced locally in Rust, because the public
    *  API has no server-side equivalent (its `withMeta` only embeds meta). */
   meta_only?: boolean | null;
@@ -211,4 +227,25 @@ export function compactCount(n: number): string {
   if (n < 1000) return String(n);
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}K`;
   return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** Reads a CivitAI model page URL (`/models/<id>?modelVersionId=<v>`) into
+ *  the ids Explore's model card needs. Returns null for any other link. */
+export function parseCivitaiModelUrl(
+  url: string,
+): { modelId: number; versionId: number | null } | null {
+  const match =
+    /^https?:\/\/(?:www\.)?civitai\.(?:com|red)\/models\/(\d+)(?:[/?#]|$)/i.exec(
+      url.trim(),
+    );
+  if (!match) return null;
+  const modelId = Number(match[1]);
+  if (!Number.isSafeInteger(modelId)) return null;
+  const versionMatch = /[?&]modelVersionId=(\d+)(?:&|$)/i.exec(url);
+  const versionId = versionMatch ? Number(versionMatch[1]) : null;
+  return {
+    modelId,
+    versionId:
+      versionId !== null && Number.isSafeInteger(versionId) ? versionId : null,
+  };
 }

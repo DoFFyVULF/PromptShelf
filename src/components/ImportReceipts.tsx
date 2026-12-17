@@ -19,7 +19,7 @@ interface ImportReceiptsProps {
 }
 
 /** How long a receipt lives before it slides out (paused while hovered). */
-const TTL_MS = 15000;
+const TTL_MS = 5000;
 
 const ENTER_SPRING = { type: "spring", stiffness: 380, damping: 32, mass: 0.9 } as const;
 const EXIT_TWEEN = { duration: 0.18, ease: "easeIn" } as const;
