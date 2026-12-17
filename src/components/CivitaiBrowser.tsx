@@ -810,6 +810,9 @@ export function CivitaiBrowser({
   const [error, setError] = useState<string | null>(null);
 
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // An image opened from a model's gallery is stacked above the model card so
+  // closing it returns to the model exactly where the user left off.
+  const [openedImage, setOpenedImage] = useState<BrowseImage | null>(null);
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -1058,6 +1061,7 @@ export function CivitaiBrowser({
       setMoreError(false);
       setCursor(null);
       setSelectedId(null);
+      setOpenedImage(null);
       if (clear) {
         setImages([]);
         setModels([]);
@@ -1226,13 +1230,15 @@ export function CivitaiBrowser({
   );
 
   useEffect(() => {
-    if (selectedIndex < 0) return;
+    if (selectedIndex < 0 && !openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setSelectedId(null);
+        if (openedImage) setOpenedImage(null);
+        else setSelectedId(null);
       } else if (
         tab === "images" &&
+        !openedImage &&
         (e.key === "ArrowLeft" || e.key === "ArrowRight")
       ) {
         e.preventDefault();
@@ -1241,7 +1247,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedIndex, tab, nav]);
+  }, [selectedIndex, tab, nav, openedImage]);
 
   // Esc leaves the room when no detail panel is open. Open filter menus stop
   // the event in the capture phase, so they close first. Because the room's
@@ -1251,7 +1257,7 @@ export function CivitaiBrowser({
   // sheet): that dialog's own Esc handler closes it, and the room stays put
   // instead of treating the same keypress as "leave".
   useEffect(() => {
-    if (selectedIndex >= 0) return;
+    if (selectedIndex >= 0 || openedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // A search box with text keeps Esc for itself: the field clears the
@@ -1279,7 +1285,7 @@ export function CivitaiBrowser({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selectedIndex, onExit]);
+  }, [selectedIndex, openedImage, onExit]);
 
   // ------------------------------------------------------------ filters
 
@@ -1335,6 +1341,7 @@ export function CivitaiBrowser({
   const searchByTag = (tag: string) => {
     if (tab === "images") setImageTag(tag);
     else setModelTag(tag);
+    setOpenedImage(null);
     setSelectedId(null);
     scrollRef.current?.scrollTo({ top: 0 });
   };
@@ -1869,6 +1876,7 @@ export function CivitaiBrowser({
         <AnimatePresence>
           {selected && (
             <CivitaiDetail
+              key="detail"
               target={selected}
               domain={domain}
               addState={targetAddState}
@@ -1894,7 +1902,12 @@ export function CivitaiBrowser({
                   );
                 }
               }}
-              onClose={() => setSelectedId(null)}
+              onOpenImage={setOpenedImage}
+              suspended={openedImage !== null}
+              onClose={() => {
+                setOpenedImage(null);
+                setSelectedId(null);
+              }}
               onSelectTag={searchByTag}
               onPrev={() => nav(-1)}
               onNext={() => nav(1)}
@@ -1904,6 +1917,33 @@ export function CivitaiBrowser({
                 selectedIndex >= 0 &&
                 selectedIndex < list.length - 1
               }
+            />
+          )}
+          {openedImage && (
+            <CivitaiDetail
+              key="opened-image"
+              target={{ kind: "image", item: openedImage }}
+              domain={domain}
+              addState={addStateOf("images", openedImage.id)}
+              maxNsfw={nsfwLimitOf(imageNsfw)}
+              reactions={reactions}
+              reactionBusy={reactionBusy}
+              heartDeltas={heartDeltas}
+              onReactImage={(imageId, reaction) =>
+                void react("image", imageId, reaction)
+              }
+              onAdd={() => {
+                void add("images", openedImage.id, () =>
+                  onAddImage(openedImage.id, domain),
+                );
+              }}
+              onOpenImage={setOpenedImage}
+              onClose={() => setOpenedImage(null)}
+              onSelectTag={searchByTag}
+              onPrev={() => undefined}
+              onNext={() => undefined}
+              hasPrev={false}
+              hasNext={false}
             />
           )}
         </AnimatePresence>

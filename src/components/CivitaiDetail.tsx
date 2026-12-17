@@ -57,6 +57,10 @@ interface CivitaiDetailProps {
   onReactImage: (imageId: number, reaction: BuzzReaction) => void;
   /** For a model, the chosen version id overrides the feed's default. */
   onAdd: (versionId?: number | null) => void;
+  /** Opens the full in-app image detail from a model carousel slide. */
+  onOpenImage: (image: BrowseImage) => void;
+  /** True while another detail card is stacked above this one. */
+  suspended?: boolean;
   onClose: () => void;
   /** A tag chip was clicked: close the card and search the feed by it. */
   onSelectTag: (tag: string) => void;
@@ -396,7 +400,10 @@ function ImageDetail({
   onNext,
   hasPrev,
   hasNext,
-}: Omit<CivitaiDetailProps, "target" | "maxNsfw"> & { item: BrowseImage }) {
+}: Omit<
+  CivitaiDetailProps,
+  "target" | "maxNsfw" | "onOpenImage" | "suspended"
+> & { item: BrowseImage }) {
   const { t, formatDate } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const reactionKey = `image:${item.id}`;
@@ -773,11 +780,10 @@ function fitSlideBox(
   return { width, height };
 }
 
-/** One sliding photo card: aspect-ratio frame, buzz + info chips, the four
+/** One sliding photo card: aspect-ratio frame, info button, the four
  *  reaction buttons with live counts, and an expandable info sheet. */
 function GallerySlide({
   image,
-  domain,
   eager,
   rich,
   boxWidth,
@@ -787,10 +793,10 @@ function GallerySlide({
   heartDelta,
   infoOpen,
   onToggleInfo,
+  onOpen,
   onReact,
 }: {
   image: BrowseImage;
-  domain: BrowseDomain;
   eager: boolean;
   /** True when the row came from the image feed (real id + reaction stats). */
   rich: boolean;
@@ -801,6 +807,7 @@ function GallerySlide({
   heartDelta: number;
   infoOpen: boolean;
   onToggleInfo: () => void;
+  onOpen: () => void;
   onReact: (reaction: BuzzReaction) => void;
 }) {
   const { t, formatDate } = useI18n();
@@ -893,16 +900,12 @@ function GallerySlide({
                     {rich && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void api.openUrl(
-                            `https://civitai.${domain}/images/${image.id}`,
-                          )
-                        }
+                        onClick={onOpen}
                         className="press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-hairline px-2 py-1 text-[10.5px] font-medium transition-colors"
                         style={{ color: "var(--color-body)" }}
                       >
                         <ArrowUpRight size={11.5} />
-                        {t("browse.detail.open")}
+                        {t("browse.openImage")}
                       </button>
                     )}
                   </div>
@@ -962,6 +965,8 @@ function ModelDetail({
   heartDeltas,
   onReactImage,
   onAdd,
+  onOpenImage,
+  suspended = false,
   onClose,
   onSelectTag,
 }: Omit<
@@ -1189,6 +1194,7 @@ function ModelDetail({
   );
 
   useEffect(() => {
+    if (suspended) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const target = e.target as HTMLElement | null;
@@ -1206,12 +1212,12 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
+  }, [go, suspended]);
 
   // Esc closes the open version list before the modal's own Esc handler can
   // dismiss the whole card.
   useEffect(() => {
-    if (!versionOpen) return;
+    if (!versionOpen || suspended) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -1220,7 +1226,7 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [versionOpen]);
+  }, [versionOpen, suspended]);
 
   const pickVersion = (id: number) => {
     setVersionId(id);
@@ -1265,7 +1271,6 @@ function ModelDetail({
                 >
                   <GallerySlide
                     image={img}
-                    domain={domain}
                     eager={i < perView + 1}
                     rich={images.length > 0}
                     boxWidth={box.width}
@@ -1277,6 +1282,7 @@ function ModelDetail({
                     onToggleInfo={() =>
                       setInfoId((prev) => (prev === img.id ? null : img.id))
                     }
+                    onOpen={() => onOpenImage(img)}
                     onReact={(reaction) => onReactImage(img.id, reaction)}
                   />
                 </div>
@@ -1594,6 +1600,8 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
         heartDeltas={props.heartDeltas}
         onReactImage={props.onReactImage}
         onAdd={props.onAdd}
+        onOpenImage={props.onOpenImage}
+        suspended={props.suspended}
         onClose={props.onClose}
         onSelectTag={props.onSelectTag}
       />
@@ -1608,6 +1616,8 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.heartDeltas,
     props.onReactImage,
     props.onAdd,
+    props.onOpenImage,
+    props.suspended,
     props.onPrev,
     props.onNext,
     props.hasPrev,
@@ -1617,7 +1627,10 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
   ]);
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6">
+    <div
+      aria-hidden={props.suspended || undefined}
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6"
+    >
       <motion.div
         className="absolute inset-0 bg-black/72 backdrop-blur-md"
         initial={{ opacity: 0 }}
