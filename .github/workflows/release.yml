@@ -65,24 +65,36 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.2**
+            **What's new in v0.3.3**
 
-            **Tags that take you places**
+            **Search comes to Explore**
 
-            - A tag is no longer just a word on a card. Click one in the detail view and Explore narrows itself to the shelf of images that actually carry that tag — the same filter you could have set by hand in the Filters sheet, arriving in one click.
-            - The same is true on your own shelf: opening a card and clicking a tag now filters the shelf by it, so a card you saved months ago becomes a way back into everything that shares its vocabulary.
-            - To make that reliable, Explore learns the real id behind each tag from the detail responses it already fetches. The public API has no image-tag index, so the wall teaches itself as you browse — by the time you click, the id is usually already in hand rather than guessed.
+            - Explore now has a search pill beside **Filters**, and it works on both tabs. On the image wall a phrase goes through Civitai's semantic image search; on the model tab it goes through model search. Either way the query runs together with the filters you already picked rather than replacing them, so a narrow idea can be described in words instead of assembled by hand.
+            - The query is trimmed and waits a beat before it fires, so typing a sentence does not launch a request on every keystroke. A clear button empties the search without disturbing the filters.
+            - When nothing matches, Explore says so by name — “No images match …” or “No models match …” — and suggests a shorter phrase or a wider filter instead of leaving a blank wall.
 
-            **Explore stays where you left it**
+            **Search that holds up when Civitai doesn't**
 
-            - Opening Settings used to unmount Explore and rebuild it on the way back, throwing away the loaded wall, the scroll position and any detail you had open. It now stays mounted behind the dialog: close Settings and you are exactly where you were, with nothing re-fetched.
-            - This also means a filter you set, a page you scrolled to, or a post you were reading survives a trip into the settings — the room is no longer torn down and rebuilt for a change of theme.
+            - Semantic search is fussy about auth: with an API key the endpoint answers in a different encoded envelope than it does signed out. The backend now decodes both, so a saved key no longer turns a search into an empty wall.
+            - A rejected key is no longer silently dropped. The public index clamps signed-out search to SFW, so falling back would make a Mature filter look empty; instead PromptShelf explains that Civitai refused the key or paused sign-ins and points you to Settings.
+            - Rate limits and transient server hiccups are retried with a short backoff before giving up, and a query Civitai blocks outright asks you to reword it or remove a filter.
+
+            **The model card opens up**
+
+            - Opening a model in Explore now shows a gallery carousel drawn from that version's real image feed. Step through the previews with the arrows, and each slide carries its own reactions — Like, Heart, Laugh, Cry — with live counts, plus a button to expand the image's info.
+            - A version switcher sits above the carousel. Each version lists its base model, file format and size, and downloads, and shows that version's own changelog; picking one reloads the carousel with its previews. Esc closes the open version menu before it closes the card, and the arrows stay reachable at every window size.
+            - Clicking an image in the model gallery opens its full detail card in-app, stacked over the model. Closing it — or pressing Esc — drops you back on the model card exactly where you left off.
+
+            **LoRA links stay in the app**
+
+            - The LoRA chip menu now offers **Open in app** next to **Open in browser**. The in-app choice shows the model card and gallery stacked over PromptShelf itself, so the shelf and the card you were reading stay untouched underneath.
+            - Tags on that preview card are clickable and hand over to Explore already filtered by the tag. Links that are not model pages still open in your system browser.
 
             **Small things**
 
-            - The Buzz dialog now shows the full balance. Large numbers were being clipped by a fixed width; they read in full now, however many digits the pools hold.
-            - The checkmark inside the light-theme filter sheet is white again — it had gone dark-on-dark against the parchment surface and was easy to miss.
-            - Detail cards in Explore share the same clickable-tag behaviour as the shelf, so the two surfaces agree on what a tag does no matter which one you are reading.
+            - Auto-import receipts now slide away after 5 seconds instead of 15 — long enough to read, short enough not to linger over the shelf.
+            - The redundant Buzz badge is gone from model gallery slides, where it crowded the info button and repeated what the reaction row already tells you.
+            - The README, in English and Russian, documents the new Explore search.
 
             ---
 
