@@ -8,8 +8,12 @@ export type BrowseDomain = "com" | "red";
 export interface BrowseStats {
   likes: number;
   hearts: number;
+  laughs: number;
+  cries: number;
   comments: number;
   downloads: number;
+  /** Buzz tipped to the uploader (0 when the row doesn't report it). */
+  buzz: number;
 }
 
 export interface BrowseImage {
@@ -111,6 +115,13 @@ export interface BrowseModelVersion {
   base_model: string;
   published_at: string;
   downloads: number;
+  likes: number;
+  /** Primary file size in KiB (null when the version has no files). */
+  size_kb: number | null;
+  /** Primary file container format ("SafeTensor", "GGUF", …). */
+  format: string;
+  /** Version changelog/notes (plain text, capped). */
+  description: string;
   images: BrowseImage[];
 }
 
@@ -141,6 +152,8 @@ export interface BrowseImageQuery {
   tag?: string | null;
   media_type?: string | null;
   username?: string | null;
+  /** Restrict the feed to the previews of one model version. */
+  model_version_id?: number | null;
   /** Free-text search for images (`/images?query=…` via semantic search) or
    *  models, combined with every active filter. */
   query?: string | null;

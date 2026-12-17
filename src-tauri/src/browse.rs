@@ -33,8 +33,12 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub struct BrowseStats {
     pub likes: i64,
     pub hearts: i64,
+    pub laughs: i64,
+    pub cries: i64,
     pub comments: i64,
     pub downloads: i64,
+    /// Buzz tipped to the uploader (the API only exposes this on some rows).
+    pub buzz: i64,
 }
 
 #[derive(Serialize, Clone)]
@@ -147,6 +151,13 @@ pub struct BrowseModelVersion {
     pub base_model: String,
     pub published_at: String,
     pub downloads: i64,
+    pub likes: i64,
+    /// Size of the primary downloadable file in KiB.
+    pub size_kb: Option<f64>,
+    /// File container format reported by the uploader (e.g. SafeTensor).
+    pub format: String,
+    /// The version's own changelog/notes (plain text, capped).
+    pub description: String,
     pub images: Vec<BrowseImage>,
 }
 
@@ -183,6 +194,9 @@ pub struct ImageQuery {
     pub tag: Option<String>,
     pub media_type: Option<String>,
     pub username: Option<String>,
+    /// Restrict the feed to the previews of one model version (used by the
+    /// model modal's gallery carousel).
+    pub model_version_id: Option<i64>,
     /// Free-text site search (`/images?query=…`). The public feed API ignores
     /// `query`, so this uses the site's semantic image search with the rest of
     /// the selected filters. Empty means the plain feed.
@@ -751,8 +765,11 @@ fn stats_of(v: &Value) -> BrowseStats {
     BrowseStats {
         likes: metric("likeCount").max(int(s, "thumbsUpCount")),
         hearts: metric("heartCount"),
+        laughs: metric("laughCount"),
+        cries: metric("cryCount"),
         comments: metric("commentCount"),
         downloads: metric("downloadCount"),
+        buzz: metric("tippedAmountCount"),
     }
 }
 
@@ -1438,6 +1455,14 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
     })
 }
 
+/// `modelVersionId` is the public image feed's filter for one version's
+/// gallery; it is a numeric id, so it needs no escaping.
+fn model_version_filter(params: &mut Vec<String>, id: Option<i64>) {
+    if let Some(version_id) = id {
+        params.push(format!("modelVersionId={version_id}"));
+    }
+}
+
 fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     if q.query
         .as_deref()
@@ -1482,6 +1507,7 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
         params.push(format!("tags={}", tag_ids.join(",")));
     }
     param(&mut params, "username", q.username.as_deref());
+    model_version_filter(&mut params, q.model_version_id);
     param(&mut params, "cursor", q.cursor.as_deref());
     let path = format!("/api/v1/images?{}", params.join("&"));
     let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
@@ -1741,6 +1767,56 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     })
 }
 
+/// One entry of a model's version list: the metadata the modal's version
+/// switcher needs (base model, file summary, changelog) plus preview images
+/// that double as an instant fallback before the rich image feed arrives.
+fn version_from_value(ver: &Value) -> BrowseModelVersion {
+    let files = ver.get("files").and_then(|x| x.as_array());
+    let primary = files.and_then(|list| {
+        list.iter()
+            .find(|f| f.get("primary").and_then(Value::as_bool).unwrap_or(false))
+            .or_else(|| list.first())
+    });
+    let size_kb = primary.and_then(|f| num(f, "sizeKB")).filter(|n| *n > 0.0);
+    let format = primary
+        .and_then(|f| f.pointer("/metadata/format"))
+        .and_then(scalar)
+        .unwrap_or_default();
+    let description = strip_html(&text(ver, "description"));
+    // Safe samples first; the gallery still honours the feed's content filter
+    // on the frontend, and a mature thumbnail should not push an SFW one out
+    // of the preview strip.
+    let mut candidates: Vec<&Value> = ver
+        .get("images")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    candidates.sort_by_key(|img| nsfw_level_of(img));
+    let images: Vec<BrowseImage> = candidates
+        .into_iter()
+        .filter_map(image_from_value)
+        .take(24)
+        .collect();
+    BrowseModelVersion {
+        id: int(ver, "id"),
+        name: text(ver, "name"),
+        base_model: text(ver, "baseModel"),
+        published_at: text(ver, "publishedAt"),
+        downloads: ver
+            .pointer("/stats/downloadCount")
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0),
+        likes: ver
+            .pointer("/stats/thumbsUpCount")
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0),
+        size_kb,
+        format,
+        description: description.chars().take(1200).collect(),
+        images,
+    }
+}
+
 fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModelDetail, String> {
     let path = format!("/api/v1/models/{id}");
     let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
@@ -1751,38 +1827,15 @@ fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModel
     let mut gallery: Vec<BrowseImage> = Vec::new();
     if let Some(list) = v.get("modelVersions").and_then(|x| x.as_array()) {
         for ver in list {
-            // Safe samples first; the gallery still honours the feed's content
-            // filter on the frontend, and a mature thumbnail should not push
-            // an SFW one out of the six-preview strip.
-            let mut candidates: Vec<&Value> = ver
-                .get("images")
-                .and_then(|x| x.as_array())
-                .map(|a| a.iter().collect())
-                .unwrap_or_default();
-            candidates.sort_by_key(|img| nsfw_level_of(img));
-            let images: Vec<BrowseImage> = candidates
-                .into_iter()
-                .filter_map(image_from_value)
-                .take(24)
-                .collect();
+            let version = version_from_value(ver);
             // The detail gallery is a strip of the version's own renders; cap
             // it so a model with 200 samples does not blow up the payload.
-            for img in images.iter().take(6) {
+            for img in version.images.iter().take(6) {
                 if gallery.len() < 18 && !gallery.iter().any(|g| g.id == img.id) {
                     gallery.push(img.clone());
                 }
             }
-            versions.push(BrowseModelVersion {
-                id: int(ver, "id"),
-                name: text(ver, "name"),
-                base_model: text(ver, "baseModel"),
-                published_at: text(ver, "publishedAt"),
-                downloads: ver
-                    .pointer("/stats/downloadCount")
-                    .and_then(|n| n.as_i64())
-                    .unwrap_or(0),
-                images,
-            });
+            versions.push(version);
         }
     }
     Ok(BrowseModelDetail {
@@ -2095,6 +2148,84 @@ mod tests {
         assert_eq!(p["tagNames"], json!(["anime", "portrait"]));
         assert_eq!(p["withMeta"], true);
         assert!(p["postedAfter"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn stats_carry_all_four_reactions_and_buzz_tips() {
+        let feed = json!({
+            "stats": {
+                "likeCount": 10,
+                "heartCount": 4,
+                "laughCount": 3,
+                "cryCount": 2,
+                "commentCount": 1,
+                "tippedAmountCount": 42
+            }
+        });
+        let stats = stats_of(&feed);
+        assert_eq!(stats.likes, 10);
+        assert_eq!(stats.hearts, 4);
+        assert_eq!(stats.laughs, 3);
+        assert_eq!(stats.cries, 2);
+        assert_eq!(stats.comments, 1);
+        assert_eq!(stats.buzz, 42);
+        // Search rows carry the AllTime variants.
+        let search = json!({
+            "stats": { "likeCountAllTime": 7, "laughCountAllTime": 5, "cryCountAllTime": 6 }
+        });
+        let stats = stats_of(&search);
+        assert_eq!(stats.likes, 7);
+        assert_eq!(stats.laughs, 5);
+        assert_eq!(stats.cries, 6);
+    }
+
+    #[test]
+    fn model_version_filter_is_emitted_only_when_selected() {
+        let mut params = Vec::new();
+        model_version_filter(&mut params, None);
+        assert!(params.is_empty());
+        model_version_filter(&mut params, Some(3501136));
+        assert_eq!(params, vec!["modelVersionId=3501136"]);
+    }
+
+    #[test]
+    fn model_versions_summarise_their_primary_file() {
+        let ver = json!({
+            "id": 3501136,
+            "name": "V7 BF16",
+            "baseModel": "Flux.1 D",
+            "publishedAt": "2025-01-01T00:00:00Z",
+            "description": "<p>Better at handling <b>character</b> LoRA</p>",
+            "stats": { "downloadCount": 120, "thumbsUpCount": 9 },
+            "files": [
+                {
+                    "sizeKB": 2048.5,
+                    "primary": false,
+                    "metadata": { "format": "Other" }
+                },
+                {
+                    "sizeKB": 111649.68,
+                    "primary": true,
+                    "metadata": { "format": "SafeTensor" }
+                }
+            ],
+            "images": [{
+                "url": "https://image.civitai.com/x/a/original=true/1.jpeg",
+                "nsfwLevel": 1,
+                "width": 100,
+                "height": 200
+            }]
+        });
+        let v = version_from_value(&ver);
+        assert_eq!(v.id, 3501136);
+        assert_eq!(v.name, "V7 BF16");
+        assert_eq!(v.base_model, "Flux.1 D");
+        assert_eq!(v.downloads, 120);
+        assert_eq!(v.likes, 9);
+        assert_eq!(v.size_kb, Some(111649.68));
+        assert_eq!(v.format, "SafeTensor");
+        assert_eq!(v.description, "Better at handling character LoRA");
+        assert_eq!(v.images.len(), 1);
     }
 
     #[test]
