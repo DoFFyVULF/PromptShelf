@@ -1021,9 +1021,10 @@ pub fn sanitize_rich_html(html: &str) -> String {
     paragraphs
 }
 
-/// Usage tips on the LoRA page ("Strength: 0.9") come from the version's
-/// settings block. Weights are stored ×100 on CivitAI (strength 90 → 0.9), so
-/// values above 3 are scaled back; skips and integers stay as they are.
+/// Usage tips on the LoRA page ("Strength: 1.5") come from the version's
+/// settings block. Real values are generation strengths around 0.1–3.0; a
+/// few legacy rows store them ×100 (strength 90 → 0.9), so only values above
+/// 3 are scaled back. Skips and other settings stay as they are.
 fn usage_tips_of(version: &Value) -> Vec<String> {
     const KEYS: [(&str, &str); 8] = [
         ("strength", "Strength"),
@@ -1038,17 +1039,39 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
     let Some(settings) = version.get("settings").and_then(|s| s.as_object()) else {
         return Vec::new();
     };
+    let strength_num = |key: &str| -> Option<f64> {
+        let f = settings.get(key)?.as_f64()?;
+        Some(if f > 3.0 { f / 100.0 } else { f })
+    };
+    let strength_str = |key: &str| -> Option<String> {
+        strength_num(key).map(|f| format!("{f}"))
+    };
     let mut out = Vec::new();
+    if let Some(s) = strength_str("strength") {
+        out.push(format!("Strength: {s}"));
+    }
+    let min = strength_str("minStrength");
+    let max = strength_str("maxStrength");
+    match (&min, &max) {
+        (Some(lo), Some(hi)) if lo != hi => out.push(format!("Strength range: {lo}–{hi}")),
+        (None, Some(hi)) if hi != "0" => out.push(format!("Strength range: 0–{hi}")),
+        _ => {}
+    }
+    if out.len() > MAX_USAGE_TIPS {
+        out.truncate(MAX_USAGE_TIPS);
+    }
     for (key, label) in KEYS {
         if out.len() >= MAX_USAGE_TIPS {
             break;
         }
+        if key == "strength" {
+            continue;
+        }
         let Some(v) = settings.get(key) else { continue };
         let Some(s) = scalar(v) else { continue };
         let display: String = match v.as_f64() {
-            Some(f) if key == "strength" || key.starts_with("vVelq") && f > 3.0 => {
-                let scaled = format!("{}", f / 100.0);
-                scaled.trim_end_matches('0').trim_end_matches('.').to_string()
+            Some(f) if key.starts_with("vVelq") && f > 3.0 => {
+                format!("{}", f / 100.0)
             }
             _ => s,
         };
@@ -1059,21 +1082,42 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
     }
     // leftovers, scalar values we don't model
     if out.len() < MAX_USAGE_TIPS {
-        if let Some(obj) = version.get("settings").and_then(|s| s.as_object()) {
-            for (k, v) in obj {
-                if out.len() >= MAX_USAGE_TIPS {
-                    break;
-                }
-                if KEYS.iter().any(|(known, _)| *known == k.as_str()) || k == "id" {
-                    continue;
-                }
-                if let Some(s) = scalar(v) {
-                    out.push(format!("{k}: {s}"));
-                }
+        for (k, v) in settings {
+            if out.len() >= MAX_USAGE_TIPS {
+                break;
+            }
+            if KEYS.iter().any(|(known, _)| *known == k.as_str())
+                || matches!(k.as_str(), "id" | "minStrength" | "maxStrength")
+            {
+                continue;
+            }
+            if let Some(s) = scalar(v) {
+                out.push(format!("{k}: {s}"));
             }
         }
     }
     out
+}
+
+/// The site's tRPC model payload lists versions in page order; pair the REST
+/// version we already picked with its richer twin by id (never by position,
+/// because the two endpoints may order versions differently).
+fn trpc_version<'a>(detail: &'a Value, rest_version: &Value) -> Option<&'a Value> {
+    let list = detail.get("modelVersions").and_then(|v| v.as_array())?;
+    match rest_version.get("id").and_then(Value::as_i64) {
+        Some(id) => list
+            .iter()
+            .find(|v| v.get("id").and_then(Value::as_i64) == Some(id)),
+        None => list.first(),
+    }
+}
+
+fn trained_words_of(version: &Value) -> Vec<String> {
+    version
+        .get("trainedWords")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(scalar).collect())
+        .unwrap_or_default()
 }
 
 /// The blue badge tag: the first "category" tag CivitAI itself shows this way
@@ -1134,11 +1178,22 @@ fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport,
         .ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
     let base_model = version.get("baseModel").and_then(scalar).unwrap_or_default();
     let published_at = version.get("publishedAt").and_then(scalar).unwrap_or_default();
-    let trigger_words: Vec<String> = version
-        .get("trainedWords")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(scalar).collect())
-        .unwrap_or_default();
+    // The public REST model response omits version settings and trainedWords;
+    // the site's own tRPC payload (the one rendered into the model page's
+    // __NEXT_DATA__) carries them. Fetch it as an enrichment: a tRPC outage or
+    // rate limit only drops tips/triggers, never the import itself.
+    let meta = model_id
+        .parse::<i64>()
+        .ok()
+        .and_then(|id| crate::browse::fetch_model_trpc(id, &api_key).ok());
+    let meta_version = meta
+        .as_ref()
+        .and_then(|detail| trpc_version(detail, version))
+        .unwrap_or(version);
+    let mut trigger_words = trained_words_of(meta_version);
+    if trigger_words.is_empty() {
+        trigger_words = trained_words_of(version);
+    }
     let description = model
         .get("description")
         .and_then(|d| d.as_str())
@@ -1156,7 +1211,10 @@ fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport,
     }
     tags.truncate(MAX_TAGS);
 
-    let usage_tips = usage_tips_of(version);
+    let mut usage_tips = usage_tips_of(meta_version);
+    if usage_tips.is_empty() && !std::ptr::eq(meta_version, version) {
+        usage_tips = usage_tips_of(version);
+    }
 
     // Previews: the version's sample images in page order, the first one
     // becoming the cover. Animated previews and the announcement videos
@@ -1468,6 +1526,51 @@ mod tests {
 
         let v2: Value = serde_json::json!({ "settings": { "strength": 100 } });
         assert_eq!(usage_tips_of(&v2), vec!["Strength: 1"]);
+
+        // real CivitAI version settings are already generation-scale floats:
+        // 1.5 must stay 1.5, and the allowed range becomes a second tip.
+        let real: Value = serde_json::json!({
+            "settings": { "strength": 1.5, "maxStrength": 2, "minStrength": 0, "clipSkip": 2 }
+        });
+        assert_eq!(
+            usage_tips_of(&real),
+            vec!["Strength: 1.5", "Strength range: 0–2", "Clip skip: 2"]
+        );
+        let range_only: Value = serde_json::json!({
+            "settings": { "minStrength": 0.8, "maxStrength": 2, "strength": 1.2 }
+        });
+        assert_eq!(
+            usage_tips_of(&range_only),
+            vec!["Strength: 1.2", "Strength range: 0.8–2"]
+        );
+        // REST versions have no settings block at all
+        assert!(usage_tips_of(&serde_json::json!({ "id": 1 })).is_empty());
+    }
+
+    #[test]
+    fn pairs_rest_version_with_trpc_version() {
+        let detail: Value = serde_json::json!({
+            "modelVersions": [
+                { "id": 10, "name": "v2", "settings": { "strength": 1.2 }, "trainedWords": ["w2"] },
+                { "id": 20, "name": "v1", "settings": { "strength": 0.8 }, "trainedWords": [] }
+            ]
+        });
+        // page order differs, so the id must be the only key
+        let rest: Value = serde_json::json!({ "id": 20 });
+        let picked = trpc_version(&detail, &rest).unwrap();
+        assert_eq!(picked.get("name").and_then(Value::as_str), Some("v1"));
+        assert_eq!(
+            usage_tips_of(picked),
+            vec!["Strength: 0.8"]
+        );
+        assert!(trained_words_of(picked).is_empty());
+        assert_eq!(
+            trained_words_of(trpc_version(&detail, &serde_json::json!({ "id": 10 })).unwrap()),
+            vec!["w2".to_string()]
+        );
+        // a version missing from tRPC never borrows another version's data
+        let missing: Value = serde_json::json!({ "id": 99 });
+        assert!(trpc_version(&detail, &missing).is_none());
     }
 
     #[test]
@@ -1810,6 +1913,32 @@ mod tests {
             res.source_key.as_deref(),
             Some("civitai:model:2151066:3129534"),
             "origin key must pin the version"
+        );
+        for img in &res.images {
+            let _ = std::fs::remove_file(&img.temp_path);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live regression: the public REST model response has no version
+    /// settings — usage tips must come from the site's tRPC payload.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_model_import_reads_usage_tips() {
+        let dir = std::env::temp_dir().join(format!("promptshelf-civitai-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::store::open(&dir).unwrap();
+        init_schema(&conn).unwrap();
+
+        let res = run_model(
+            &dir,
+            "https://civitai.com/models/2751876/ipod-touch-4th-generation-camera-style?modelVersionId=3282797",
+        )
+        .expect("import should succeed");
+        assert_eq!(res.base_model, "Krea 2");
+        assert_eq!(
+            res.usage_tips,
+            vec!["Strength: 1.5", "Strength range: 0–2"]
         );
         for img in &res.images {
             let _ = std::fs::remove_file(&img.temp_path);

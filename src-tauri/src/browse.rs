@@ -619,6 +619,25 @@ fn get_trpc_json_with_retry(
     }
 }
 
+/// The website's own model JSON — the same payload embedded in a model page's
+/// `__NEXT_DATA__`. Unlike the public `/api/v1/models/{id}` response, it
+/// carries each version's `settings` and `trainedWords`, which the Lora import
+/// needs for usage tips and trigger words.
+pub(crate) fn fetch_model_trpc(id: i64, api_key: &str) -> Result<Value, String> {
+    let input = json!({ "json": { "id": id, "excludeTrainingData": true } });
+    let path = format!("/api/trpc/model.getById?input={}", enc(&input.to_string()));
+    let agent = semantic_agent();
+    match get_trpc_json_with_retry(&agent, None, &path, api_key) {
+        Ok(v) => trpc_result_payload(&v),
+        // a stored key that the site rejects must not break the anonymous read
+        Err(err) if err == "CIVITAI_AUTH" && !api_key.is_empty() => {
+            let v = get_trpc_json_with_retry(&agent, None, &path, "")?;
+            trpc_result_payload(&v)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Image tag ids are learned from the image feed (`withTags=true`) and kept
 /// for the session; the public API has no name→id lookup of its own.
 fn tag_cache() -> &'static Mutex<HashMap<String, i64>> {
