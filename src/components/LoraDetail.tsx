@@ -8,14 +8,21 @@ import {
   Copy,
   Cpu,
   ExternalLink,
+  Gauge,
   ImageOff,
   Info,
+  Layers,
+  Lightbulb,
   Loader2,
   Maximize2,
+  Palette,
   Pencil,
   Plus,
+  SlidersHorizontal,
+  Sparkles,
   Star,
-  X
+  X,
+  Zap
 } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
@@ -54,6 +61,44 @@ interface LoraDetailProps {
   onGroupFamily?: (id: string) => void;
 }
 
+/** "Strength: 1.5" → label + value; free-form tips stay prose. */
+function parseUsageTip(raw: string, index: number): { key: string; label: string | null; value: string } {
+  const tip = raw.trim();
+  if (!/^(https?|ftp|mailto):/i.test(tip)) {
+    const match = tip.match(/^([^:\n]{1,32}):\s*(.+)$/);
+    if (match) {
+      const label = match[1].trim();
+      const value = match[2].trim();
+      if (label && value) return { key: `${index}:${label}`, label, value };
+    }
+  }
+  return { key: `${index}:${tip}`, label: null, value: tip };
+}
+
+/** Small glyph tile for a usage tip row: settings get their own icon,
+ *  prose gets a quiet bulb. */
+function UsageTipGlyph({ label, className = "" }: { label: string | null; className?: string }) {
+  const key = label?.toLowerCase() ?? "";
+  let Icon = label ? SlidersHorizontal : Lightbulb;
+  if (key === "strength") Icon = Gauge;
+  else if (key === "strength range" || key === "min strength" || key === "max strength") Icon = SlidersHorizontal;
+  else if (key === "clip skip") Icon = Layers;
+  else if (key === "vae") Icon = Palette;
+  else if (key.startsWith("velocity")) Icon = Zap;
+  else if (key === "perception" || key === "precision" || key === "character") Icon = Sparkles;
+  const accent = key === "strength";
+  return (
+    <span
+      aria-hidden
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border ${
+        accent ? "border-action/20 bg-action/[0.08] text-action" : "border-hairline bg-card text-muted"
+      } ${className}`}
+    >
+      <Icon size={13.5} strokeWidth={1.9} />
+    </span>
+  );
+}
+
 export function LoraDetail({
   lora,
   pinned,
@@ -74,6 +119,7 @@ export function LoraDetail({
   const { toast } = useToast();
   const [mainIdx, setMainIdx] = useState(0);
   const [copiedTriggers, setCopiedTriggers] = useState(false);
+  const [copiedTips, setCopiedTips] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const reduceMotion = useReducedMotion();
   const [armImage, setArmImage] = useState<string | null>(null);
@@ -105,6 +151,7 @@ export function LoraDetail({
   useEffect(() => {
     setMainIdx(0);
     setCopiedTriggers(false);
+    setCopiedTips(false);
     setConfirmDelete(false);
     setArmImage(null);
     setZoom(false);
@@ -226,6 +273,15 @@ export function LoraDetail({
       window.setTimeout(() => setCopiedTriggers(false), 1600);
     }
   }, [copyText, lora.trigger_words, t, toast]);
+
+  const copyAllTips = useCallback(async () => {
+    if (!lora.usage_tips.length) return;
+    if (await copyText(lora.usage_tips.join("\n"))) {
+      setCopiedTips(true);
+      toast(t("lora.usageTipsCopied"));
+      window.setTimeout(() => setCopiedTips(false), 1600);
+    }
+  }, [copyText, lora.usage_tips, t, toast]);
 
   const rate = useCallback(
     async (v: number) => {
@@ -547,7 +603,7 @@ export function LoraDetail({
                     onChange={(e) => setTipsDraft(e.target.value)}
                     placeholder={t("loraeditor.usageTips.placeholder")}
                     spellCheck={false}
-                    rows={2}
+                    rows={3}
                     className="field mt-2 resize-none select-text"
                   />
                 </section>
@@ -669,13 +725,46 @@ export function LoraDetail({
                 )}
 
                 {(lora.usage_tips.length ?? 0) > 0 && (
-                  <section>
-                    <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("lora.usageTips")}</p>
-                    <div className="mt-2 rounded-xl bg-parchment px-4 py-3 text-[12.5px] text-body select-text">
-                      {lora.usage_tips.map((tip) => (
-                        <p key={tip}>{tip}</p>
-                      ))}
+                  <section className="group/tips">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("lora.usageTips")}</p>
+                      <button
+                        type="button"
+                        aria-label={t("lora.copyUsageTips")}
+                        title={t("lora.copyUsageTips")}
+                        onClick={copyAllTips}
+                        className="press -mr-1 flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-md text-faint opacity-0 transition-opacity duration-150 group-hover/tips:opacity-100 hover:bg-parchment hover:text-ink focus-visible:opacity-100"
+                      >
+                        {copiedTips ? <Check size={12.5} /> : <Copy size={12.5} />}
+                      </button>
                     </div>
+                    <ul className="mt-2 divide-y divide-hairline/70 overflow-hidden rounded-card border border-hairline bg-parchment">
+                      {lora.usage_tips.map((tip, i) => {
+                        const row = parseUsageTip(tip, i);
+                        return (
+                          <li
+                            key={row.key}
+                            className={`flex gap-3 px-3.5 py-2.5 ${row.label ? "items-center" : "items-start"}`}
+                          >
+                            <UsageTipGlyph label={row.label} className={row.label ? "" : "mt-0.5"} />
+                            {row.label ? (
+                              <>
+                                <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-muted select-text">
+                                  {row.label}
+                                </span>
+                                <span className="max-w-[64%] min-w-0 text-right text-[13px] font-semibold tracking-[-0.008em] break-words text-ink tabular-nums select-text">
+                                  {row.value}
+                                </span>
+                              </>
+                            ) : (
+                              <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed break-words text-body select-text">
+                                {row.value}
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </section>
                 )}
 

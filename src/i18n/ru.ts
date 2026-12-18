@@ -253,6 +253,8 @@ export const ru: Record<DictKey, string> = {
   "lora.baseModel": "База",
   "lora.civitaiPage": "Страница CivitAI",
   "lora.usageTips": "Рекомендации",
+  "lora.copyUsageTips": "Копировать рекомендации",
+  "lora.usageTipsCopied": "Рекомендации скопированы",
   "lora.triggerWords": "Триггер-слова",
   "lora.triggerCopied": "Триггер-слова скопированы",
   "lora.description": "Описание",

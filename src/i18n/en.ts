@@ -251,6 +251,8 @@ export const en = {
   "lora.baseModel": "Base model",
   "lora.civitaiPage": "CivitAI page",
   "lora.usageTips": "Usage tips",
+  "lora.copyUsageTips": "Copy usage tips",
+  "lora.usageTipsCopied": "Usage tips copied",
   "lora.triggerWords": "Trigger words",
   "lora.triggerCopied": "Trigger words copied",
   "lora.description": "Description",
