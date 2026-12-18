@@ -215,7 +215,13 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   } catch {
     /* fall back to the browser's default ghost */
   }
-  // parked behind the tile (invisible); remove once the drag is over
+  // Parked behind the source tile for the dragstart snapshot. Once the browser
+  // has captured the drag image, move it off-screen so it can never peek out
+  // from behind the shrunken source card (even after the card shrinks).
+  window.setTimeout(() => {
+    canvas.style.left = "-9999px";
+    canvas.style.top = "-9999px";
+  }, 0);
   let disposed = false;
   const cleanup = () => {
     if (disposed) return;
