@@ -7,9 +7,9 @@ import type { DragEvent as ReactDragEvent } from "react";
  *
  * The photo is drawn synchronously from the already decoded <img>, so it always
  * makes it into the drag snapshot (a cloned <img> would still be decoding and
- * render empty in WebKit). The canvas is parked behind the opaque source tile
- * (z-index -1, centred on it) so WebKit can snapshot it while nothing flashes
- * in the UI.
+ * render empty in WebKit). The canvas is parked out of sight — behind the
+ * opaque source tile for Classic, fully offscreen for Explore (z-index -1) —
+ * so WebKit can snapshot it while nothing flashes in the UI.
  */
 export interface CardGhostOptions {
   /** Footer caption — the prompt line, or the Lora name. */
@@ -33,12 +33,26 @@ const BASE_SCALE = 0.62;
  * renders a touch larger with a deeper, softer shadow than a resting tile.
  */
 const LIFT = 1.08;
-/** Explore cards follow the cursor only slightly smaller than the tile. */
-export const EXPLORE_GHOST_SCALE = 0.9;
+/**
+ * Explore cards are a single full-bleed photo rather than a paper card, so the
+ * travelling mini card is kept a touch smaller than the Classic one: it stays
+ * compact under the pointer.
+ *
+ * WebView2 resizes drag images whose bitmap exceeds ~300px on either side,
+ * and that resize renders the ghost with a cone-shaped alpha falloff (opaque
+ * only near the centre) instead of a clean opaque bitmap. Explore tiles can
+ * be tall portraits, so their ghost bitmap is kept under that ceiling by
+ * shrinking the shadow margin and, for very tall tiles, the scale itself.
+ */
+export const EXPLORE_GHOST_SCALE = 0.6;
 const PAD = 10;
 const FOOT_H = 30;
 /** Room for the soft, lifted shadow inside the bitmap. */
 const MARGIN = 40;
+/** Explore gets a tighter margin so its taller bitmap stays under the drag-image ceiling. */
+const EXPLORE_MARGIN = 16;
+/** Largest bitmap side that stays opaque in WebView2 (see above); kept a hair under 300. */
+const MAX_GHOST_DIM = 296;
 
 export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   const tile = e.currentTarget as HTMLElement;
@@ -48,20 +62,35 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   // ghost source; paper cards expose their cropped media box explicitly.
   const img = box?.querySelector("img") ?? tile.querySelector("img");
   const boxRect = box?.getBoundingClientRect();
-  const scale = opts.scale ?? BASE_SCALE * LIFT;
+  // Callers that pass an explicit scale (Explore) get the tighter margin,
+  // the offscreen parking spot and the bitmap-size ceiling below; the
+  // Classic path (no scale) keeps its original sizing and parking.
+  const explore = opts.scale !== undefined;
+  const margin = explore ? EXPLORE_MARGIN : MARGIN;
   const bw = boxRect?.width ?? tileRect.width - PAD * 2;
   const bh = boxRect?.height ?? bw * 0.75;
   const W = Math.round(bw + PAD * 2);
   const H = Math.round(PAD + bh + FOOT_H);
+  let scale = opts.scale ?? BASE_SCALE * LIFT;
+  if (explore) {
+    const fit = Math.min((MAX_GHOST_DIM - margin * 2) / W, (MAX_GHOST_DIM - margin * 2) / H);
+    scale = Math.min(scale, fit);
+  }
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cw = Math.round(W * scale) + MARGIN * 2;
-  const ch = Math.round(H * scale) + MARGIN * 2;
+  const cw = Math.round(W * scale) + margin * 2;
+  const ch = Math.round(H * scale) + margin * 2;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(cw * dpr);
   canvas.height = Math.round(ch * dpr);
-  canvas.style.cssText = `position:fixed;left:${Math.round(tileRect.left + tileRect.width / 2 - cw / 2)}px;top:${Math.round(
-    tileRect.top + tileRect.height / 2 - ch / 2
-  )}px;width:${cw}px;height:${ch}px;pointer-events:none;z-index:-1;`;
+  // Explore's canvas parks fully offscreen (it stays in the DOM for the whole
+  // drag, which is what the snapshot needs); Classic's hides behind its tile.
+  const parkLeft = explore
+    ? -10000
+    : Math.round(tileRect.left + tileRect.width / 2 - cw / 2);
+  const parkTop = explore
+    ? 0
+    : Math.round(tileRect.top + tileRect.height / 2 - ch / 2);
+  canvas.style.cssText = `position:fixed;left:${parkLeft}px;top:${parkTop}px;width:${cw}px;height:${ch}px;pointer-events:none;z-index:-1;opacity:1;`;
   const ctx = canvas.getContext("2d");
   if (ctx) {
     // the ghost is painted from the live theme tokens so it matches the
@@ -76,8 +105,11 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
     const tileEdge = token("--color-line-active", "#a1a1aa");
     const action = token("--color-action", "#0066cc");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.translate(MARGIN, MARGIN);
+    ctx.translate(margin, margin);
     ctx.scale(scale, scale);
+    ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     // per-corner rounded rect in design coordinates
     const path = (x: number, y: number, w: number, h: number, tl: number, tr: number, br: number, bl: number) => {
       ctx.beginPath();
@@ -96,15 +128,16 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
     // device-space, so they are not affected by the scale above)
     ctx.save();
     ctx.shadowColor = "rgba(23,23,28,0.46)";
-    ctx.shadowBlur = 24 * dpr;
-    ctx.shadowOffsetY = 10 * dpr;
+    // Explore's tighter margin fits only a smaller shadow without clipping.
+    ctx.shadowBlur = (explore ? 12 : 24) * dpr;
+    ctx.shadowOffsetY = (explore ? 6 : 10) * dpr;
     ctx.fillStyle = cardBg;
     path(0, 0, W, H, 10, 10, 10, 10);
     ctx.fill();
     ctx.restore();
     ctx.strokeStyle = tileEdge;
-    ctx.lineWidth = 1.5;
-    path(0.75, 0.75, W - 1.5, H - 1.5, 10, 10, 10, 10);
+    ctx.lineWidth = 2;
+    path(1, 1, W - 2, H - 2, 10, 10, 10, 10);
     ctx.stroke();
     // cover image, cover-cropped like object-cover, top corners rounded
     const iw = W - PAD * 2;
@@ -215,13 +248,10 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   } catch {
     /* fall back to the browser's default ghost */
   }
-  // Parked behind the source tile for the dragstart snapshot. Once the browser
-  // has captured the drag image, move it off-screen so it can never peek out
-  // from behind the shrunken source card (even after the card shrinks).
-  window.setTimeout(() => {
-    canvas.style.left = "-9999px";
-    canvas.style.top = "-9999px";
-  }, 0);
+  // Keep the canvas parked out of sight for the whole drag. WebView2 captures
+  // the drag image asynchronously, so moving or hiding the canvas before
+  // dragend makes it fall back to the browser's translucent default ghost
+  // (the dimmed source card).
   let disposed = false;
   const cleanup = () => {
     if (disposed) return;
