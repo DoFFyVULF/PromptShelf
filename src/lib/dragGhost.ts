@@ -40,7 +40,9 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   const tile = e.currentTarget as HTMLElement;
   const tileRect = tile.getBoundingClientRect();
   const box = tile.querySelector<HTMLElement>("[data-ghost-box]");
-  const img = box?.querySelector("img");
+  // Explore cards are a single full-bleed photo, so the tile itself is the
+  // ghost source; paper cards expose their cropped media box explicitly.
+  const img = box?.querySelector("img") ?? tile.querySelector("img");
   const boxRect = box?.getBoundingClientRect();
   const scale = BASE_SCALE * LIFT;
   const bw = boxRect?.width ?? tileRect.width - PAD * 2;

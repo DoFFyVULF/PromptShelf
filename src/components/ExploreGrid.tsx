@@ -197,23 +197,25 @@ function ExploreCardBase({
         </span>
       )}
 
-      {card.cover ? (
-        <GridImage
-          src={assetUrl(card.cover.thumb)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          decoding="async"
-          className="xpl-media no-drag"
-        />
-      ) : (
-        <div className="xpl-empty">
-          <ImageOff size={26} strokeWidth={1.3} />
-          <span className="line-clamp-2 px-3 text-center text-[11.5px]">
-            {card.prompt.trim() || t("card.noPrompt")}
-          </span>
-        </div>
-      )}
+      <div data-ghost-box className="absolute inset-0">
+        {card.cover ? (
+          <GridImage
+            src={assetUrl(card.cover.thumb)}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            className="xpl-media no-drag"
+          />
+        ) : (
+          <div className="xpl-empty">
+            <ImageOff size={26} strokeWidth={1.3} />
+            <span className="line-clamp-2 px-3 text-center text-[11.5px]">
+              {card.prompt.trim() || t("card.noPrompt")}
+            </span>
+          </div>
+        )}
+      </div>
 
       <span aria-hidden className="xpl-scrim" />
 
@@ -422,21 +424,23 @@ function ExploreLoraCardBase({
         </svg>
       </span>}
 
-      {lora.cover ? (
-        <GridImage
-          src={assetUrl(lora.cover.thumb)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          decoding="async"
-          className="xpl-media no-drag"
-        />
-      ) : (
-        <div className="xpl-empty">
-          <Layers size={26} strokeWidth={1.3} />
-          <span className="line-clamp-2 px-3 text-center text-[11.5px]">{lora.name}</span>
-        </div>
-      )}
+      <div data-ghost-box className="absolute inset-0">
+        {lora.cover ? (
+          <GridImage
+            src={assetUrl(lora.cover.thumb)}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            className="xpl-media no-drag"
+          />
+        ) : (
+          <div className="xpl-empty">
+            <Layers size={26} strokeWidth={1.3} />
+            <span className="line-clamp-2 px-3 text-center text-[11.5px]">{lora.name}</span>
+          </div>
+        )}
+      </div>
 
       <span aria-hidden className="xpl-scrim" />
 
