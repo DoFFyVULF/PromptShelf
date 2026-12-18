@@ -9,7 +9,7 @@ import { useTintFlash } from "../lib/tintFlash";
 import { coverRatio, useMasonryWall, WALL_GAP } from "../lib/masonryWall";
 import type { WallEntry } from "../lib/masonryWall";
 import { useEntranceWindow } from "../lib/virtualGrid";
-import { attachCardGhost } from "../lib/dragGhost";
+import { attachCardGhost, EXPLORE_GHOST_SCALE } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
 import { ImportJobTile, type ImportJob } from "./ImportJobs";
 import { CARD_DRAG_TYPE } from "./Grid";
@@ -148,6 +148,7 @@ function ExploreCardBase({
     attachCardGhost(e, {
       title: card.prompt.trim() || t("card.noPrompt"),
       count: ids.length,
+      scale: EXPLORE_GHOST_SCALE,
     });
     window.setTimeout(() => setDragging(true), 0);
   };
@@ -380,6 +381,7 @@ function ExploreLoraCardBase({
       strong: true,
       badge: lora.primary_tag ?? undefined,
       meta: lora.base_model ?? undefined,
+      scale: EXPLORE_GHOST_SCALE,
     });
     window.setTimeout(() => setDragging(true), 0);
   };

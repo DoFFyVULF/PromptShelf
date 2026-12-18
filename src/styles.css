@@ -1820,8 +1820,12 @@ html.dark-gallery {
 
 .xpl-card.is-dragging,
 .xpl-card.is-dragging:hover {
-  transform: scale(0.95);
-  box-shadow: none;
+  transform: scale(0.94);
+  /* The card keeps its surface opaque (the parked drag ghost sits behind it),
+     but retains a clear outline so the picked-up tile reads as a card. */
+  box-shadow:
+    inset 0 0 0 1.5px var(--color-line-active),
+    0 12px 26px -18px rgb(0 0 0 / 0.38);
 }
 /* Dim only the card's contents. The parked drag ghost sits behind the source
    tile (z-index: -1), so dimming the whole card would let that ghost show
@@ -1830,11 +1834,11 @@ html.dark-gallery {
 .xpl-card.is-dragging:hover > *,
 .xpl-card.is-dragging:focus-visible > *,
 .xpl-card.is-dragging:focus-within > * {
-  opacity: 0.35;
+  opacity: 0.45;
 }
 .xpl-card.is-dragging::before,
 .xpl-card.is-dragging::after {
-  opacity: 0.35;
+  opacity: 0.45;
 }
 .xpl-card.is-pinned.is-tinted.is-dragging::after {
   opacity: 0;

@@ -22,6 +22,8 @@ export interface CardGhostOptions {
   badge?: string;
   /** Dark pill over the image, bottom-right (Lora base model). */
   meta?: string;
+  /** Override the ghost-to-tile scale (Explore picks up with a slight shrink). */
+  scale?: number;
 }
 
 /** Ghost size relative to the tile it was picked up from. */
@@ -31,6 +33,8 @@ const BASE_SCALE = 0.62;
  * renders a touch larger with a deeper, softer shadow than a resting tile.
  */
 const LIFT = 1.08;
+/** Explore cards follow the cursor only slightly smaller than the tile. */
+export const EXPLORE_GHOST_SCALE = 0.9;
 const PAD = 10;
 const FOOT_H = 30;
 /** Room for the soft, lifted shadow inside the bitmap. */
@@ -44,7 +48,7 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
   // ghost source; paper cards expose their cropped media box explicitly.
   const img = box?.querySelector("img") ?? tile.querySelector("img");
   const boxRect = box?.getBoundingClientRect();
-  const scale = BASE_SCALE * LIFT;
+  const scale = opts.scale ?? BASE_SCALE * LIFT;
   const bw = boxRect?.width ?? tileRect.width - PAD * 2;
   const bh = boxRect?.height ?? bw * 0.75;
   const W = Math.round(bw + PAD * 2);
@@ -67,7 +71,9 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
     const cardBg = token("--color-card", "#ffffff");
     const imgBg = token("--color-parchment", "#f4f4f5");
     const footText = token("--color-body", "#3f3f46");
-    const tileEdge = token("--color-hairline", "#e4e4e7");
+    // The resting hairline is too pale to read once the bitmap is shrunk, so
+    // the travelling card gets a firmer edge that exists in both themes.
+    const tileEdge = token("--color-line-active", "#a1a1aa");
     const action = token("--color-action", "#0066cc");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.translate(MARGIN, MARGIN);
@@ -89,38 +95,45 @@ export function attachCardGhost(e: ReactDragEvent, opts: CardGhostOptions) {
     // card body with a lifted, softly blurred shadow (shadow metrics are
     // device-space, so they are not affected by the scale above)
     ctx.save();
-    ctx.shadowColor = "rgba(23,23,28,0.38)";
-    ctx.shadowBlur = 26 * dpr;
-    ctx.shadowOffsetY = 12 * dpr;
+    ctx.shadowColor = "rgba(23,23,28,0.46)";
+    ctx.shadowBlur = 24 * dpr;
+    ctx.shadowOffsetY = 10 * dpr;
     ctx.fillStyle = cardBg;
     path(0, 0, W, H, 10, 10, 10, 10);
     ctx.fill();
     ctx.restore();
     ctx.strokeStyle = tileEdge;
-    ctx.lineWidth = 1;
-    path(0.5, 0.5, W - 1, H - 1, 10, 10, 10, 10);
+    ctx.lineWidth = 1.5;
+    path(0.75, 0.75, W - 1.5, H - 1.5, 10, 10, 10, 10);
     ctx.stroke();
     // cover image, cover-cropped like object-cover, top corners rounded
     const iw = W - PAD * 2;
     ctx.save();
     path(PAD, PAD, iw, bh, 8, 8, 0, 0);
     ctx.clip();
-    if (img && img.complete && img.naturalWidth > 0) {
-      const ir = img.naturalWidth / img.naturalHeight;
-      const br = iw / bh;
-      let sx = 0;
-      let sy = 0;
-      let sw = img.naturalWidth;
-      let sh = img.naturalHeight;
-      if (ir > br) {
-        sw = sh * br;
-        sx = (img.naturalWidth - sw) / 2;
-      } else {
-        sh = sw / br;
-        sy = (img.naturalHeight - sh) / 2;
+    let painted = false;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      try {
+        const ir = img.naturalWidth / img.naturalHeight;
+        const br = iw / bh;
+        let sx = 0;
+        let sy = 0;
+        let sw = img.naturalWidth;
+        let sh = img.naturalHeight;
+        if (ir > br) {
+          sw = sh * br;
+          sx = (img.naturalWidth - sw) / 2;
+        } else {
+          sh = sw / br;
+          sy = (img.naturalHeight - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, PAD, PAD, iw, bh);
+        painted = true;
+      } catch {
+        /* fall through to the parchment placeholder */
       }
-      ctx.drawImage(img, sx, sy, sw, sh, PAD, PAD, iw, bh);
-    } else {
+    }
+    if (!painted) {
       ctx.fillStyle = imgBg;
       ctx.fillRect(PAD, PAD, iw, bh);
       ctx.fillStyle = token("--color-faint", "#a1a1aa");
