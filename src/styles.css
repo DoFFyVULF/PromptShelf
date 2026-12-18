@@ -1820,9 +1820,24 @@ html.dark-gallery {
 
 .xpl-card.is-dragging,
 .xpl-card.is-dragging:hover {
-  opacity: 0.45;
   transform: scale(0.95);
   box-shadow: none;
+}
+/* Dim only the card's contents. The parked drag ghost sits behind the source
+   tile (z-index: -1), so dimming the whole card would let that ghost show
+   through its background as a duplicate of the card being dragged. */
+.xpl-card.is-dragging > *,
+.xpl-card.is-dragging:hover > *,
+.xpl-card.is-dragging:focus-visible > *,
+.xpl-card.is-dragging:focus-within > * {
+  opacity: 0.35;
+}
+.xpl-card.is-dragging::before,
+.xpl-card.is-dragging::after {
+  opacity: 0.35;
+}
+.xpl-card.is-pinned.is-tinted.is-dragging::after {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
