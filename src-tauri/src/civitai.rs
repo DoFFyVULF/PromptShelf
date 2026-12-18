@@ -1050,13 +1050,6 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
     if let Some(s) = strength_str("strength") {
         out.push(format!("Strength: {s}"));
     }
-    let min = strength_str("minStrength");
-    let max = strength_str("maxStrength");
-    match (&min, &max) {
-        (Some(lo), Some(hi)) if lo != hi => out.push(format!("Strength range: {lo}–{hi}")),
-        (None, Some(hi)) if hi != "0" => out.push(format!("Strength range: 0–{hi}")),
-        _ => {}
-    }
     if out.len() > MAX_USAGE_TIPS {
         out.truncate(MAX_USAGE_TIPS);
     }
@@ -1528,21 +1521,15 @@ mod tests {
         assert_eq!(usage_tips_of(&v2), vec!["Strength: 1"]);
 
         // real CivitAI version settings are already generation-scale floats:
-        // 1.5 must stay 1.5, and the allowed range becomes a second tip.
+        // 1.5 must stay 1.5; min/max bounds are not tips and stay out.
         let real: Value = serde_json::json!({
             "settings": { "strength": 1.5, "maxStrength": 2, "minStrength": 0, "clipSkip": 2 }
         });
-        assert_eq!(
-            usage_tips_of(&real),
-            vec!["Strength: 1.5", "Strength range: 0–2", "Clip skip: 2"]
-        );
+        assert_eq!(usage_tips_of(&real), vec!["Strength: 1.5", "Clip skip: 2"]);
         let range_only: Value = serde_json::json!({
             "settings": { "minStrength": 0.8, "maxStrength": 2, "strength": 1.2 }
         });
-        assert_eq!(
-            usage_tips_of(&range_only),
-            vec!["Strength: 1.2", "Strength range: 0.8–2"]
-        );
+        assert_eq!(usage_tips_of(&range_only), vec!["Strength: 1.2"]);
         // REST versions have no settings block at all
         assert!(usage_tips_of(&serde_json::json!({ "id": 1 })).is_empty());
     }
@@ -1936,10 +1923,7 @@ mod tests {
         )
         .expect("import should succeed");
         assert_eq!(res.base_model, "Krea 2");
-        assert_eq!(
-            res.usage_tips,
-            vec!["Strength: 1.5", "Strength range: 0–2"]
-        );
+        assert_eq!(res.usage_tips, vec!["Strength: 1.5"]);
         for img in &res.images {
             let _ = std::fs::remove_file(&img.temp_path);
         }
