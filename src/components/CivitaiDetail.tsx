@@ -710,6 +710,21 @@ function imageAssetKey(url: string): string {
   return match ? match[0].toLowerCase() : url;
 }
 
+/** Keep the version preview's own asset URLs (and dimensions) while borrowing
+ *  the feed row's real id, reaction stats and generation metadata. */
+function withFeedMeta(own: BrowseImage, feed: BrowseImage): BrowseImage {
+  if (own === feed) return own;
+  return {
+    ...own,
+    id: feed.id || own.id,
+    stats: feed.stats,
+    prompt: feed.prompt || own.prompt,
+    username: feed.username || own.username,
+    created_at: feed.created_at || own.created_at,
+    post_id: feed.post_id ?? own.post_id,
+  };
+}
+
 /** `matchMedia` bound to component state so the carousel can switch between
  *  one and two slides without duplicating the track. */
 function useMediaQuery(query: string): boolean {
@@ -780,7 +795,10 @@ function fitFrame(
   if (area.w <= 0 || area.h <= 0) return {};
   const gutter = wide ? 12 : 8;
   const maxWidth = Math.max(80, area.w / perView - gutter * 2);
-  const maxHeight = Math.max(80, area.h - 44);
+  // Below this width the four reaction chips wrap onto a second line, so
+  // reserve their real height instead of clipping the bottom edge.
+  const reserve = maxWidth < 232 ? 80 : 44;
+  const maxHeight = Math.max(80, area.h - reserve);
   let width = maxWidth;
   let height = width / FRAME_RATIO;
   if (height > maxHeight) {
@@ -825,6 +843,13 @@ function GallerySlide({
   const reduce = useReducedMotion() ?? false;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const loaded = loadedSrc === image.display_url;
+  const markLoaded = useCallback(
+    (el: HTMLImageElement | null) => {
+      // Cached images can finish before React attaches onLoad.
+      if (el?.complete && el.naturalWidth > 0) setLoadedSrc(image.display_url);
+    },
+    [image.display_url],
+  );
   const isVideo = image.media_type === "video";
   const backdropSrc =
     image.thumbnail_url || image.url || image.display_url;
@@ -872,6 +897,7 @@ function GallerySlide({
               draggable={false}
               loading={eager ? "eager" : "lazy"}
               decoding="async"
+              ref={markLoaded}
               onLoad={() => setLoadedSrc(image.display_url)}
               className={`browse-slide-media relative h-full w-full object-contain transition-opacity duration-500 ${
                 loaded ? "opacity-100" : "opacity-0"
@@ -886,7 +912,7 @@ function GallerySlide({
               aria-label={t("browse.detail.info")}
               aria-expanded={infoOpen}
               title={t("browse.detail.info")}
-              className="browse-stage-pill flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 active:scale-95"
+              className="browse-stage-pill relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 after:absolute after:-inset-1.5 after:content-[''] active:scale-95"
             >
               <Info size={14} />
             </button>
@@ -953,7 +979,7 @@ function GallerySlide({
               aria-pressed={active}
               aria-label={t("browse.detail.reaction", { name: label })}
               title={label}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12.5px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
+              className={`relative inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12.5px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95 disabled:cursor-default disabled:opacity-60 ${
                 active
                   ? "border-action/40 bg-action/12 text-action"
                   : "border-transparent text-muted hover:border-hairline hover:bg-card/70 hover:text-ink"
@@ -1116,10 +1142,10 @@ function ModelDetail({
   }, [activeVersion, detail, feedImages, maxNsfw]);
   const shown = useMemo(
     () =>
-      previews.map(
-        (img) =>
-          feedByKey.get(imageAssetKey(img.full_url || img.url)) ?? img,
-      ),
+      previews.map((img) => {
+        const feed = feedByKey.get(imageAssetKey(img.full_url || img.url));
+        return feed ? withFeedMeta(img, feed) : img;
+      }),
     [previews, feedByKey],
   );
   const count = shown.length;
@@ -1209,6 +1235,8 @@ function ModelDetail({
   const description = detail?.description ?? model.description;
   const hasPrev = start > 0;
   const hasNext = start < maxStart;
+  const canPage = count > perView;
+  const rangeEnd = Math.min(start + perView, count);
   const modelPending = !detail && !failed;
   // A card opened from a shelf link starts as an id-only placeholder until
   // the model request lands; keep its header in a quiet loading state.
@@ -1262,28 +1290,38 @@ function ModelDetail({
               })}
             </motion.div>
 
-            <button
-              type="button"
-              onClick={() => go(-1)}
-              disabled={!hasPrev}
-              aria-label={t("browse.detail.prev")}
-              className="browse-stage-pill absolute top-1/2 left-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronLeft size={24} />
-            </button>
-            <button
-              type="button"
-              onClick={() => go(1)}
-              disabled={!hasNext}
-              aria-label={t("browse.detail.next")}
-              className="browse-stage-pill absolute top-1/2 right-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronRight size={24} />
-            </button>
+            {canPage && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => go(-1)}
+                  disabled={!hasPrev}
+                  aria-label={t("browse.detail.prev")}
+                  className="browse-stage-pill absolute top-1/2 left-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:left-3 md:h-14 md:w-14"
+                >
+                  <ChevronLeft size={22} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => go(1)}
+                  disabled={!hasNext}
+                  aria-label={t("browse.detail.next")}
+                  className="browse-stage-pill absolute top-1/2 right-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:right-3 md:h-14 md:w-14"
+                >
+                  <ChevronRight size={22} />
+                </button>
+              </>
+            )}
 
             <div className="pointer-events-none absolute top-4 left-4 z-20 flex items-center gap-2 md:top-5 md:left-6">
-              <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums">
-                {start + 1} / {count}
+              <span
+                aria-live="polite"
+                aria-atomic="true"
+                className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums"
+              >
+                {perView > 1 && count > 1
+                  ? `${start + 1}\u2013${rangeEnd} / ${count}`
+                  : `${start + 1} / ${count}`}
               </span>
             </div>
           </div>
@@ -1296,7 +1334,9 @@ function ModelDetail({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-faint">
             <ImageOff size={30} />
             <span className="text-[12px]">
-              {feedFailed ? t("browse.detail.failed") : t("browse.detail.noImages")}
+              {failed || feedFailed
+                ? t("browse.detail.failed")
+                : t("browse.detail.noImages")}
             </span>
           </div>
         )}
