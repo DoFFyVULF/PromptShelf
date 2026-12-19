@@ -765,31 +765,34 @@ function reactionCount(
   return Math.max(0, base + extra);
 }
 
-/** Fit the image's aspect-ratio frame inside the measured slide area, leaving
- *  room for the reaction row beneath it. */
-function fitSlideBox(
-  image: BrowseImage,
+/** Width / height of the uniform slide frame. Mixed portrait and landscape
+ *  renders sit inside the same portrait card so no slide looks larger or
+ *  smaller than its neighbours. */
+const FRAME_RATIO = 4 / 5;
+
+/** Fit one shared frame size inside the measured slide area, leaving room for
+ *  the reaction row beneath it. */
+function fitFrame(
   area: { w: number; h: number },
   perView: number,
   wide: boolean,
 ): { width?: number; height?: number } {
   if (area.w <= 0 || area.h <= 0) return {};
-  const ratio =
-    image.width > 0 && image.height > 0 ? image.width / image.height : 1;
   const gutter = wide ? 12 : 8;
-  const maxWidth = Math.max(60, area.w / perView - gutter * 2);
-  const maxHeight = Math.max(60, area.h - 36);
+  const maxWidth = Math.max(80, area.w / perView - gutter * 2);
+  const maxHeight = Math.max(80, area.h - 44);
   let width = maxWidth;
-  let height = width / ratio;
+  let height = width / FRAME_RATIO;
   if (height > maxHeight) {
     height = maxHeight;
-    width = height * ratio;
+    width = height * FRAME_RATIO;
   }
   return { width, height };
 }
 
-/** One sliding photo card: aspect-ratio frame, info button, the four
- *  reaction buttons with live counts, and an expandable info sheet. */
+/** One sliding photo card: uniform portrait frame with the photo contained
+ *  over a blurred copy of itself, info button, the four reaction buttons with
+ *  live counts, and an expandable info sheet. */
 function GallerySlide({
   image,
   eager,
@@ -806,7 +809,7 @@ function GallerySlide({
 }: {
   image: BrowseImage;
   eager: boolean;
-  /** True when the row came from the image feed (real id + reaction stats). */
+  /** True when the slide was matched to an image-feed row (real id + stats). */
   rich: boolean;
   boxWidth?: number;
   boxHeight?: number;
@@ -820,10 +823,11 @@ function GallerySlide({
 }) {
   const { t, formatDate } = useI18n();
   const reduce = useReducedMotion() ?? false;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === image.display_url;
   const isVideo = image.media_type === "video";
-  const ratio =
-    image.width > 0 && image.height > 0 ? image.width / image.height : 1;
-  const portrait = ratio < 1;
+  const backdropSrc =
+    image.thumbnail_url || image.url || image.display_url;
   const options: { value: BuzzReaction; label: string }[] = [
     { value: "Like", label: t("account.reaction.like") },
     { value: "Heart", label: t("account.reaction.heart") },
@@ -835,16 +839,20 @@ function GallerySlide({
     <div className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-2">
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <div
-          className="relative overflow-hidden rounded-md bg-black/35"
-          style={{
-            aspectRatio: `${image.width || 1} / ${image.height || 1}`,
-            ...(boxWidth && boxHeight
+          className="browse-slide-frame relative overflow-hidden rounded-[16px]"
+          style={
+            boxWidth && boxHeight
               ? { width: boxWidth, height: boxHeight }
-              : portrait
-                ? { height: "100%", maxWidth: "100%" }
-                : { width: "100%", maxHeight: "100%" }),
-          }}
+              : { width: "100%", aspectRatio: "4 / 5" }
+          }
         >
+          <img
+            src={backdropSrc}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="browse-slide-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl"
+          />
           {isVideo ? (
             <video
               src={image.display_url}
@@ -855,7 +863,7 @@ function GallerySlide({
               playsInline
               preload="metadata"
               aria-label={image.prompt || `Civitai video ${image.id}`}
-              className="h-full w-full object-cover"
+              className="relative h-full w-full object-contain"
             />
           ) : (
             <img
@@ -863,7 +871,11 @@ function GallerySlide({
               alt={image.prompt || `Civitai image ${image.id}`}
               draggable={false}
               loading={eager ? "eager" : "lazy"}
-              className="h-full w-full object-cover"
+              decoding="async"
+              onLoad={() => setLoadedSrc(image.display_url)}
+              className={`browse-slide-media relative h-full w-full object-contain transition-opacity duration-500 ${
+                loaded ? "opacity-100" : "opacity-0"
+              }`}
             />
           )}
 
@@ -874,7 +886,7 @@ function GallerySlide({
               aria-label={t("browse.detail.info")}
               aria-expanded={infoOpen}
               title={t("browse.detail.info")}
-              className="browse-stage-pill flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 active:scale-95"
+              className="browse-stage-pill flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 active:scale-95"
             >
               <Info size={14} />
             </button>
@@ -925,7 +937,7 @@ function GallerySlide({
       </div>
 
       <div
-        className="flex shrink-0 items-center justify-center gap-0.5"
+        className="flex max-w-full shrink-0 flex-wrap items-center justify-center gap-1"
         role="group"
         aria-label={t("account.reaction.hint")}
       >
@@ -941,7 +953,7 @@ function GallerySlide({
               aria-pressed={active}
               aria-label={t("browse.detail.reaction", { name: label })}
               title={label}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[12px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
+              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12.5px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
                 active
                   ? "border-action/40 bg-action/12 text-action"
                   : "border-transparent text-muted hover:border-hairline hover:bg-card/70 hover:text-ink"
@@ -950,7 +962,7 @@ function GallerySlide({
               {busy && active ? (
                 <Loader2 size={12.5} className="spin" />
               ) : (
-                <span aria-hidden className="text-[12.5px] leading-none">
+                <span aria-hidden className="text-[13px] leading-none">
                   {REACTION_EMOJI[value]}
                 </span>
               )}
@@ -1218,7 +1230,7 @@ function ModelDetail({
               }
             >
               {shown.map((img, i) => {
-                const box = fitSlideBox(img, area, perView, wide);
+                const box = fitFrame(area, perView, wide);
                 const assetKey = imageAssetKey(img.full_url || img.url);
                 const rich = feedByKey.has(assetKey);
                 return (

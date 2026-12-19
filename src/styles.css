@@ -462,6 +462,37 @@ html.dark-gallery {
   color: rgb(255 255 255 / 0.75);
 }
 
+/* Model carousel slide: every card shares one portrait frame, so mixed
+   aspect ratios read as a tidy gallery. A blurred copy of the photo fills
+   the mat behind the contained render. */
+.browse-slide-frame {
+  background: var(--color-parchment);
+  border: 1px solid var(--color-hairline);
+  box-shadow: 0 24px 60px -32px rgb(0 0 0 / 0.35);
+  transition:
+    background-color 0.42s var(--ease-apple),
+    border-color 0.42s var(--ease-apple);
+}
+.dark .browse-slide-frame {
+  background: #050506;
+  border-color: rgb(255 255 255 / 0.08);
+  box-shadow: 0 28px 70px -34px rgb(0 0 0 / 0.9);
+}
+.browse-slide-glow {
+  opacity: 0.2;
+  filter: saturate(1.15);
+  transition: opacity 0.42s var(--ease-apple);
+}
+.dark .browse-slide-glow {
+  opacity: 0.3;
+}
+.browse-slide-media {
+  filter: drop-shadow(0 12px 24px rgb(0 0 0 / 0.18));
+}
+.dark .browse-slide-media {
+  filter: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .browse-skeleton::after {
     animation: none;
