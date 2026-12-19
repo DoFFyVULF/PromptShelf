@@ -122,6 +122,11 @@ export interface BrowseModelVersion {
   format: string;
   /** Version changelog/notes (plain text, capped). */
   description: string;
+  /** Training steps / epochs shown on the CivitAI model page. */
+  training_steps: number | null;
+  training_epochs: number | null;
+  /** Usage tips derived from the version's settings (e.g. Strength: 1.5). */
+  usage_tips: { k: string; v: string }[];
   images: BrowseImage[];
 }
 

@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Footprints,
   Frown,
+  Gauge,
   Heart,
   ImageOff,
   Info,
@@ -16,13 +18,18 @@ import {
   Layers,
   Loader2,
   MessageCircle,
+  Palette,
   Plus,
+  Repeat,
+  SlidersHorizontal,
+  Sparkles,
   ThumbsUp,
   Workflow,
   X,
+  Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useI18n } from "../i18n";
+import { useI18n, type DictKey } from "../i18n";
 import { api } from "../lib/api";
 import type { BuzzReaction } from "../lib/civitaiAccount";
 import {
@@ -121,6 +128,80 @@ function Stat({
       <Icon size={13.5} strokeWidth={2} className="text-faint" aria-hidden />
       {compactCount(value)}
     </span>
+  );
+}
+
+/** Integer formatters are cached per language: model training values are
+ *  displayed the way the site prints them (3,000 / 3 000) with tabular digits. */
+const INTEGER_FORMATTERS: Record<string, Intl.NumberFormat> = {
+  en: new Intl.NumberFormat("en-US"),
+  ru: new Intl.NumberFormat("ru-RU"),
+};
+
+/** The backend keeps CivitAI's English settings labels in `k`; known rows
+ *  get a localized name while any newer/unknown setting falls through as-is. */
+const TIP_LABEL_KEYS: Record<string, DictKey> = {
+  strength: "browse.detail.tip.strength",
+  "clip skip": "browse.detail.tip.clipSkip",
+  vae: "browse.detail.tip.vae",
+  perception: "browse.detail.tip.perception",
+  precision: "browse.detail.tip.precision",
+  character: "browse.detail.tip.character",
+  velocity: "browse.detail.tip.velocity",
+  "velocity (full)": "browse.detail.tip.velocityFull",
+};
+
+function tipIcon(label: string): LucideIcon {
+  const key = label.trim().toLowerCase();
+  if (key === "strength") return Gauge;
+  if (key === "clip skip") return Layers;
+  if (key === "vae") return Palette;
+  if (key === "velocity" || key === "velocity (full)") return Zap;
+  if (key === "perception" || key === "precision" || key === "character") {
+    return Sparkles;
+  }
+  return SlidersHorizontal;
+}
+
+interface FactRow {
+  key: string;
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  /** Quiet Action Blue emphasis for the one row users act on (strength). */
+  accent?: boolean;
+}
+
+/** Hairline-divided key/value card used for the version's Training and
+ *  Usage tips facts: quiet label left, tabular value right, no drop shadow. */
+function FactRows({ rows }: { rows: FactRow[] }) {
+  return (
+    <ul className="divide-y divide-line-soft overflow-hidden rounded-[14px] border border-hairline bg-canvas/40">
+      {rows.map((row) => {
+        const Icon = row.icon;
+        return (
+          <li key={row.key} className="flex items-center gap-2.5 px-3 py-2">
+            <span
+              aria-hidden
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border ${
+                row.accent
+                  ? "border-action/20 bg-action/[0.08] text-action"
+                  : "border-hairline bg-card text-muted"
+              }`}
+            >
+              <Icon size={12.5} strokeWidth={1.9} />
+            </span>
+            <span className="shrink-0 text-[12px] text-muted">{row.label}</span>
+            <span
+              title={row.value}
+              className="ml-auto min-w-0 text-right text-[12.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink tabular-nums select-text"
+            >
+              {row.value}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -1021,7 +1102,7 @@ function ModelDetail({
 > & {
   item: BrowseModel;
 }) {
-  const { t, formatDate } = useI18n();
+  const { t, formatDate, lang } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const wide = useMediaQuery("(min-width: 768px)");
   const perView = wide ? 2 : 1;
@@ -1238,6 +1319,41 @@ function ModelDetail({
   const canPage = count > perView;
   const rangeEnd = Math.min(start + perView, count);
   const modelPending = !detail && !failed;
+  // Training and Usage tips mirror the rows CivitAI prints on the model page
+  // (steps/epochs and the strength/VAE settings), for the selected version.
+  const trainingRows: FactRow[] = [];
+  if (activeVersion) {
+    const fmt = INTEGER_FORMATTERS[lang] ?? INTEGER_FORMATTERS.en;
+    if (activeVersion.training_steps != null) {
+      trainingRows.push({
+        key: "steps",
+        icon: Footprints,
+        label: t("browse.detail.steps"),
+        value: fmt.format(activeVersion.training_steps),
+      });
+    }
+    if (activeVersion.training_epochs != null) {
+      trainingRows.push({
+        key: "epochs",
+        icon: Repeat,
+        label: t("browse.detail.epochs"),
+        value: fmt.format(activeVersion.training_epochs),
+      });
+    }
+  }
+  const tipRows: FactRow[] = (activeVersion?.usage_tips ?? []).map(
+    (tip, i) => {
+      const rawKey = tip.k.trim().toLowerCase();
+      const dictKey = TIP_LABEL_KEYS[rawKey];
+      return {
+        key: `tip-${i}-${tip.k}`,
+        icon: tipIcon(tip.k),
+        label: dictKey ? t(dictKey) : tip.k,
+        value: tip.v,
+        accent: rawKey === "strength",
+      };
+    },
+  );
   // A card opened from a shelf link starts as an id-only placeholder until
   // the model request lands; keep its header in a quiet loading state.
   const loadingStub = modelPending && !model.name;
@@ -1549,6 +1665,18 @@ function ModelDetail({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {trainingRows.length > 0 && (
+            <Section title={t("browse.detail.training")}>
+              <FactRows rows={trainingRows} />
+            </Section>
+          )}
+
+          {tipRows.length > 0 && (
+            <Section title={t("browse.detail.usageTips")}>
+              <FactRows rows={tipRows} />
+            </Section>
+          )}
+
           {!versionOpen && activeVersion?.description && (
             <Section title={t("browse.detail.aboutVersion")}>
               <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
