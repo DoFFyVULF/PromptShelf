@@ -145,6 +145,20 @@ pub struct BrowseModelPage {
 }
 
 #[derive(Serialize, Clone)]
+pub struct BrowsePaidAccess {
+    /// Current price for download access, in Buzz.
+    pub price: i64,
+    /// Pre-sale list price while a creator sale is running.
+    pub list_price: Option<i64>,
+    /// Percent off while the sale is percent-based (40 → −40%).
+    pub discount_percent: Option<i64>,
+    /// RFC3339 end of the sale; empty when open-ended or there is no sale.
+    pub sale_ends_at: String,
+    /// RFC3339 end of the access window; empty for permanent access.
+    pub ends_at: String,
+}
+
+#[derive(Serialize, Clone)]
 pub struct BrowseModelVersion {
     pub id: i64,
     pub name: String,
@@ -158,6 +172,15 @@ pub struct BrowseModelVersion {
     pub format: String,
     /// The version's own changelog/notes (plain text, capped).
     pub description: String,
+    /// Creator-charged download access (Buzz price), when the version is paid.
+    pub paid_access: Option<BrowsePaidAccess>,
+    /// Training steps / epochs as shown on the CivitAI model page (absent
+    /// when the version does not publish them).
+    pub training_steps: Option<i64>,
+    pub training_epochs: Option<i64>,
+    /// Usage tips ("Strength: 1.5", "Clip skip: 2", …) derived from the
+    /// version's settings block; empty when the site lists none.
+    pub usage_tips: Vec<MetaItem>,
     pub images: Vec<BrowseImage>,
 }
 
@@ -624,14 +647,24 @@ fn get_trpc_json_with_retry(
 /// carries each version's `settings` and `trainedWords`, which the Lora import
 /// needs for usage tips and trigger words.
 pub(crate) fn fetch_model_trpc(id: i64, api_key: &str) -> Result<Value, String> {
+    fetch_model_trpc_for(id, api_key, None)
+}
+
+/// Same site payload for a chosen Explore domain. Kept separate so the
+/// browse detail can stay on `.red` when the user picked it.
+pub(crate) fn fetch_model_trpc_for(
+    id: i64,
+    api_key: &str,
+    domain: Option<&str>,
+) -> Result<Value, String> {
     let input = json!({ "json": { "id": id, "excludeTrainingData": true } });
     let path = format!("/api/trpc/model.getById?input={}", enc(&input.to_string()));
     let agent = semantic_agent();
-    match get_trpc_json_with_retry(&agent, None, &path, api_key) {
+    match get_trpc_json_with_retry(&agent, domain, &path, api_key) {
         Ok(v) => trpc_result_payload(&v),
         // a stored key that the site rejects must not break the anonymous read
         Err(err) if err == "CIVITAI_AUTH" && !api_key.is_empty() => {
-            let v = get_trpc_json_with_retry(&agent, None, &path, "")?;
+            let v = get_trpc_json_with_retry(&agent, domain, &path, "")?;
             trpc_result_payload(&v)
         }
         Err(err) => Err(err),
@@ -671,6 +704,24 @@ fn enc(s: &str) -> String {
 
 fn param(params: &mut Vec<String>, key: &str, value: Option<&str>) {
     if let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) {
+        params.push(format!("{key}={}", enc(v)));
+    }
+}
+
+/// Array filters arrive from the UI as a comma-joined string. Civitai expects
+/// them as repeated query keys (`baseModels=A&baseModels=B`); sending one
+/// comma-encoded value makes `/models` match nothing at all.
+fn multi_values(value: Option<&str>) -> Vec<&str> {
+    value
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+fn multi_param(params: &mut Vec<String>, key: &str, value: Option<&str>) {
+    for v in multi_values(value) {
         params.push(format!("{key}={}", enc(v)));
     }
 }
@@ -716,6 +767,13 @@ fn int(v: &Value, key: &str) -> i64 {
         .and_then(|n| n.as_i64())
         .or_else(|| v.get(key).and_then(|n| n.as_f64()).map(|n| n as i64))
         .unwrap_or(0)
+}
+
+fn int_opt(v: &Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(|n| {
+        n.as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64))
+    })
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -1326,13 +1384,9 @@ fn semantic_search_payload(q: &ImageQuery) -> Value {
         }
         _ => {}
     }
-    if let Some(base) = q
-        .base_model
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        body.insert("baseModels".into(), json!([base]));
+    let base_models = multi_values(q.base_model.as_deref());
+    if !base_models.is_empty() {
+        body.insert("baseModels".into(), json!(base_models));
     }
     let tags: Vec<&str> = q
         .tag
@@ -1501,7 +1555,7 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     param(&mut params, "sort", q.sort.as_deref());
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
-    param(&mut params, "baseModels", q.base_model.as_deref());
+    multi_param(&mut params, "baseModels", q.base_model.as_deref());
     param(&mut params, "type", q.media_type.as_deref());
     let requested_tags: Vec<&str> = q
         .tag
@@ -1740,8 +1794,8 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
         _ => None,
     };
     param(&mut params, "nsfw", nsfw);
-    param(&mut params, "baseModels", q.base_model.as_deref());
-    param(&mut params, "types", q.model_type.as_deref());
+    multi_param(&mut params, "baseModels", q.base_model.as_deref());
+    multi_param(&mut params, "types", q.model_type.as_deref());
     param(&mut params, "query", q.query.as_deref());
     // `/models` accepts one tag at a time; use the first for the request and
     // narrow the page locally when several are selected.
@@ -1786,10 +1840,58 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     })
 }
 
+/// Creator-charged download access. The public REST payload only says whether
+/// a version is paid; the Buzz price and any running sale live in the site's
+/// tRPC payload under `paidAccess.terms` / `paidAccess.sale`.
+fn paid_access_of(meta: Option<&Value>) -> Option<BrowsePaidAccess> {
+    let access = meta?
+        .get("paidAccess")
+        .filter(|v| v.is_object())?;
+    let terms = access.get("terms").filter(|v| v.is_object());
+    let sale = access.get("sale").filter(|v| v.is_object());
+    let price_of = |t: &Value| {
+        t.get("download")
+            .and_then(|d| int_opt(d, "price"))
+            .filter(|p| *p > 0)
+    };
+    let price = terms
+        .and_then(price_of)
+        .or_else(|| sale.and_then(|s| s.get("buyerTerms")).and_then(price_of))?;
+    let list_price = sale
+        .and_then(|s| s.get("listTerms"))
+        .and_then(price_of)
+        .filter(|p| *p > price);
+    let discount_percent = sale.and_then(|s| {
+        // Only percent sales can print a "−N%" label; fixed-amount sales
+        // still show the struck list price.
+        if text(s, "discountType").eq_ignore_ascii_case("Percent") {
+            int_opt(s, "discountAmount").filter(|d| *d > 0 && *d < 100)
+        } else {
+            None
+        }
+    });
+    let sale_ends_at = sale
+        .and_then(|s| s.get("endsAt"))
+        .and_then(scalar)
+        .unwrap_or_default();
+    let ends_at = access
+        .get("endsAt")
+        .and_then(scalar)
+        .unwrap_or_default();
+    Some(BrowsePaidAccess {
+        price,
+        list_price,
+        discount_percent,
+        sale_ends_at,
+        ends_at,
+    })
+}
+
 /// One entry of a model's version list: the metadata the modal's version
 /// switcher needs (base model, file summary, changelog) plus preview images
-/// that double as an instant fallback before the rich image feed arrives.
-fn version_from_value(ver: &Value) -> BrowseModelVersion {
+/// and the training/usage facts from the site's own model payload that the
+/// public REST response omits.
+fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
     let files = ver.get("files").and_then(|x| x.as_array());
     let primary = files.and_then(|list| {
         list.iter()
@@ -1802,16 +1904,34 @@ fn version_from_value(ver: &Value) -> BrowseModelVersion {
         .and_then(scalar)
         .unwrap_or_default();
     let description = strip_html(&text(ver, "description"));
-    // Safe samples first; the gallery still honours the feed's content filter
-    // on the frontend, and a mature thumbnail should not push an SFW one out
-    // of the preview strip.
-    let mut candidates: Vec<&Value> = ver
+    // The tRPC payload carries the number the site prints, including legacy
+    // rows that only stored it under trainingDetails.params.
+    let positive = |n: Option<i64>| n.filter(|v| *v > 0);
+    let training_steps = meta.and_then(|m| {
+        positive(int_opt(m, "steps").or_else(|| {
+            m.pointer("/trainingDetails/params/steps")
+                .and_then(Value::as_i64)
+        }))
+    });
+    let training_epochs = meta.and_then(|m| {
+        positive(int_opt(m, "epochs").or_else(|| {
+            m.pointer("/trainingDetails/params/epochs")
+                .and_then(Value::as_i64)
+        }))
+    });
+    let usage_tips = meta
+        .map(crate::civitai::usage_tip_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| MetaItem { k, v })
+        .collect();
+    // Keep the uploader's own order: it is the sequence the model page
+    // carousel shows, and the frontend still applies the content filter.
+    let images: Vec<BrowseImage> = ver
         .get("images")
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    candidates.sort_by_key(|img| nsfw_level_of(img));
-    let images: Vec<BrowseImage> = candidates
+        .map(|a| a.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
         .into_iter()
         .filter_map(image_from_value)
         .take(24)
@@ -1832,13 +1952,29 @@ fn version_from_value(ver: &Value) -> BrowseModelVersion {
         size_kb,
         format,
         description: description.chars().take(1200).collect(),
+        paid_access: paid_access_of(meta),
+        training_steps,
+        training_epochs,
+        usage_tips,
         images,
     }
 }
 
 fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModelDetail, String> {
+    let key = api_key(dir);
     let path = format!("/api/v1/models/{id}");
-    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    // The public REST response has no steps/settings; enrich it with the
+    // site's own model payload. Fetch both in parallel so the modal's first
+    // paint never waits for the tRPC round-trip; a tRPC failure only drops
+    // the training/usage facts, never the model itself.
+    let (rest, meta) = std::thread::scope(|scope| {
+        let trpc_key = key.as_str();
+        let task = scope.spawn(move || fetch_model_trpc_for(id, trpc_key, domain).ok());
+        let rest = get_json(&agent(domain), domain, &path, &key);
+        let meta = task.join().unwrap_or(None);
+        (rest, meta)
+    });
+    let v = rest?;
     let model =
         model_from_value(&v, host(domain)).ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
     let description = strip_html(&text(&v, "description"));
@@ -1846,7 +1982,10 @@ fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModel
     let mut gallery: Vec<BrowseImage> = Vec::new();
     if let Some(list) = v.get("modelVersions").and_then(|x| x.as_array()) {
         for ver in list {
-            let version = version_from_value(ver);
+            let trpc_ver = meta
+                .as_ref()
+                .and_then(|d| crate::civitai::trpc_version(d, ver));
+            let version = version_from_value(ver, trpc_ver);
             // The detail gallery is a strip of the version's own renders; cap
             // it so a model with 200 samples does not blow up the payload.
             for img in version.images.iter().take(6) {
@@ -2208,6 +2347,35 @@ mod tests {
     }
 
     #[test]
+    fn multi_filters_become_repeated_query_keys() {
+        let mut params = Vec::new();
+        multi_param(&mut params, "baseModels", Some("SDXL 1.0, Flux.1 D"));
+        multi_param(&mut params, "types", Some("Checkpoint, LORA"));
+        assert_eq!(
+            params,
+            vec![
+                "baseModels=SDXL%201.0",
+                "baseModels=Flux.1%20D",
+                "types=Checkpoint",
+                "types=LORA"
+            ]
+        );
+        let mut empty = Vec::new();
+        multi_param(&mut empty, "baseModels", Some(" , "));
+        assert!(empty.is_empty());
+
+        let q = ImageQuery {
+            query: Some("red".into()),
+            base_model: Some("SDXL 1.0,Flux.1 D".into()),
+            ..ImageQuery::default()
+        };
+        assert_eq!(
+            semantic_search_payload(&q)["baseModels"],
+            json!(["SDXL 1.0", "Flux.1 D"])
+        );
+    }
+
+    #[test]
     fn model_versions_summarise_their_primary_file() {
         let ver = json!({
             "id": 3501136,
@@ -2235,7 +2403,7 @@ mod tests {
                 "height": 200
             }]
         });
-        let v = version_from_value(&ver);
+        let v = version_from_value(&ver, None);
         assert_eq!(v.id, 3501136);
         assert_eq!(v.name, "V7 BF16");
         assert_eq!(v.base_model, "Flux.1 D");
@@ -2244,7 +2412,110 @@ mod tests {
         assert_eq!(v.size_kb, Some(111649.68));
         assert_eq!(v.format, "SafeTensor");
         assert_eq!(v.description, "Better at handling character LoRA");
+        assert_eq!(v.training_steps, None);
+        assert_eq!(v.training_epochs, None);
+        assert!(v.usage_tips.is_empty());
+        assert!(v.paid_access.is_none());
         assert_eq!(v.images.len(), 1);
+    }
+
+    #[test]
+    fn model_versions_carry_paid_access_price_and_sale() {
+        // Shape of the tRPC version's `paidAccess`: the current Buzz price
+        // sits under `terms`, the struck-through list price under the sale.
+        let meta = json!({
+            "id": 3086841,
+            "paidAccess": {
+                "endsAt": null,
+                "timeframeDays": null,
+                "terms": { "download": { "price": 2664 }, "generation": { "free": true }, "acceptsBlueBuzz": true },
+                "sale": {
+                    "listTerms": { "download": { "price": 4440 } },
+                    "buyerTerms": { "download": { "price": 2664 } },
+                    "endsAt": "2027-01-01T00:00:00.000Z",
+                    "discountType": "Percent",
+                    "discountAmount": 40
+                }
+            }
+        });
+        let paid = version_from_value(&json!({ "id": 3086841 }), Some(&meta))
+            .paid_access
+            .expect("paid access");
+        assert_eq!(paid.price, 2664);
+        assert_eq!(paid.list_price, Some(4440));
+        assert_eq!(paid.discount_percent, Some(40));
+        assert_eq!(paid.sale_ends_at, "2027-01-01T00:00:00.000Z");
+        assert_eq!(paid.ends_at, "");
+    }
+
+    #[test]
+    fn model_versions_treat_free_and_malformed_access_as_unpaid() {
+        let free = json!({ "paidAccess": null });
+        assert!(version_from_value(&json!({ "id": 1 }), Some(&free)).paid_access.is_none());
+        // A zero price is not a price; a sale must actually lower the list price.
+        let zero = json!({
+            "paidAccess": { "terms": { "download": { "price": 0 } } }
+        });
+        assert!(version_from_value(&json!({ "id": 2 }), Some(&zero)).paid_access.is_none());
+        let fixed = json!({
+            "paidAccess": {
+                "terms": { "download": { "price": 900 } },
+                "sale": {
+                    "listTerms": { "download": { "price": 800 } },
+                    "discountType": "Fixed",
+                    "discountAmount": 100
+                }
+            }
+        });
+        let paid = version_from_value(&json!({ "id": 3 }), Some(&fixed))
+            .paid_access
+            .expect("paid access");
+        assert_eq!(paid.price, 900);
+        assert_eq!(paid.list_price, None);
+        assert_eq!(paid.discount_percent, None);
+    }
+
+    #[test]
+    fn model_versions_merge_training_and_usage_facts_from_trpc() {
+        let ver = json!({ "id": 3282797, "name": "Krea2-v2.0" });
+        let meta = json!({
+            "id": 3282797,
+            "steps": 3000,
+            "settings": { "strength": 1.5, "minStrength": 0, "maxStrength": 2 }
+        });
+        let v = version_from_value(&ver, Some(&meta));
+        assert_eq!(v.training_steps, Some(3000));
+        assert_eq!(v.training_epochs, None);
+        assert_eq!(v.usage_tips.len(), 1);
+        assert_eq!(v.usage_tips[0].k, "Strength");
+        assert_eq!(v.usage_tips[0].v, "1.5");
+    }
+
+    /// Live check: the Explore detail merges the site's training steps/epochs
+    /// and settings tips for the example model's versions.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_model_detail_reads_training_and_usage_tips() {
+        let dir = std::env::temp_dir().join("promptshelf-browse-model-detail-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let detail = model_detail(&dir, 2751876, None).expect("model detail");
+        let version = detail
+            .versions
+            .iter()
+            .find(|v| v.id == 3282797)
+            .expect("version 3282797");
+        assert_eq!(version.training_steps, Some(3000));
+        assert_eq!(version.training_epochs, None);
+        assert_eq!(version.usage_tips.len(), 1);
+        assert_eq!(version.usage_tips[0].k, "Strength");
+        assert_eq!(version.usage_tips[0].v, "1.5");
+        let epochs = detail
+            .versions
+            .iter()
+            .find(|v| v.id == 3504153)
+            .expect("version 3504153");
+        assert_eq!(epochs.training_steps, Some(3000));
+        assert_eq!(epochs.training_epochs, Some(10));
     }
 
     #[test]

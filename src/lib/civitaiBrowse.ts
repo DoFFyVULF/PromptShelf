@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DictKey } from "../i18n";
 
 /** Which Civitai host the Explore view reads from: the SFW-oriented .com or
  *  the full-catalogue .red mirror. The Rust client adds the browser headers
@@ -109,6 +110,20 @@ export interface BrowseModelPage {
   next_cursor: string | null;
 }
 
+/** Creator-charged download access for a version, priced in Buzz. Present
+ *  only when the creator sells the model; `list_price` is the struck-through
+ *  pre-sale price while a discount runs. */
+export interface BrowsePaidAccess {
+  price: number;
+  list_price: number | null;
+  /** Sale discount percentage (40 → −40%), percent-based sales only. */
+  discount_percent: number | null;
+  /** RFC3339 end of the running sale; empty when open-ended or no sale. */
+  sale_ends_at: string;
+  /** RFC3339 end of the access window; empty for permanent access. */
+  ends_at: string;
+}
+
 export interface BrowseModelVersion {
   id: number;
   name: string;
@@ -122,6 +137,13 @@ export interface BrowseModelVersion {
   format: string;
   /** Version changelog/notes (plain text, capped). */
   description: string;
+  /** Buzz price for paid models; null when download access is free. */
+  paid_access: BrowsePaidAccess | null;
+  /** Training steps / epochs shown on the CivitAI model page. */
+  training_steps: number | null;
+  training_epochs: number | null;
+  /** Usage tips derived from the version's settings (e.g. Strength: 1.5). */
+  usage_tips: { k: string; v: string }[];
   images: BrowseImage[];
 }
 
@@ -130,6 +152,42 @@ export interface BrowseModelDetail {
   description: string;
   versions: BrowseModelVersion[];
   gallery: BrowseImage[];
+}
+
+/** Image feed controls: shared by Explore's filter sheet and the model
+ *  gallery so both read the same sort and period vocabulary. */
+export const IMAGE_SORTS = [
+  "Most Reactions",
+  "Most Comments",
+  "Most Collected",
+  "Newest",
+  "Oldest",
+  "Random",
+];
+export const PERIODS = ["AllTime", "Year", "Month", "Week", "Day"];
+
+export const IMAGE_SORT_KEYS: Record<string, DictKey> = {
+  "Most Reactions": "browse.sort.mostReactions",
+  "Most Comments": "browse.sort.mostComments",
+  "Most Collected": "browse.sort.mostCollected",
+  Newest: "browse.sort.newest",
+  Oldest: "browse.sort.oldest",
+  Random: "browse.sort.random",
+};
+export const PERIOD_KEYS: Record<string, DictKey> = {
+  AllTime: "browse.period.allTime",
+  Year: "browse.period.year",
+  Month: "browse.period.month",
+  Week: "browse.period.week",
+  Day: "browse.period.day",
+};
+
+/** UUID segment of a Civitai asset URL: the model API lists a version's
+ *  previews without ids, while the image feed carries them with stats. */
+export function imageAssetKey(url: string): string {
+  const match =
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(url);
+  return match ? match[0].toLowerCase() : url;
 }
 
 export interface BrowseEnums {

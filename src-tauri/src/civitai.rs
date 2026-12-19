@@ -1025,7 +1025,9 @@ pub fn sanitize_rich_html(html: &str) -> String {
 /// settings block. Real values are generation strengths around 0.1–3.0; a
 /// few legacy rows store them ×100 (strength 90 → 0.9), so only values above
 /// 3 are scaled back. Skips and other settings stay as they are.
-fn usage_tips_of(version: &Value) -> Vec<String> {
+/// The labelled pairs are also used by the Explore model card, which renders
+/// them as structured rows instead of pre-joined strings.
+pub(crate) fn usage_tip_entries(version: &Value) -> Vec<(String, String)> {
     const KEYS: [(&str, &str); 8] = [
         ("strength", "Strength"),
         ("clipSkip", "Clip skip"),
@@ -1043,12 +1045,10 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
         let f = settings.get(key)?.as_f64()?;
         Some(if f > 3.0 { f / 100.0 } else { f })
     };
-    let strength_str = |key: &str| -> Option<String> {
-        strength_num(key).map(|f| format!("{f}"))
-    };
-    let mut out = Vec::new();
+    let strength_str = |key: &str| -> Option<String> { strength_num(key).map(|f| format!("{f}")) };
+    let mut out: Vec<(String, String)> = Vec::new();
     if let Some(s) = strength_str("strength") {
-        out.push(format!("Strength: {s}"));
+        out.push(("Strength".to_string(), s));
     }
     if out.len() > MAX_USAGE_TIPS {
         out.truncate(MAX_USAGE_TIPS);
@@ -1071,7 +1071,7 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
         if display.is_empty() {
             continue;
         }
-        out.push(format!("{label}: {display}"));
+        out.push((label.to_string(), display));
     }
     // leftovers, scalar values we don't model
     if out.len() < MAX_USAGE_TIPS {
@@ -1085,17 +1085,24 @@ fn usage_tips_of(version: &Value) -> Vec<String> {
                 continue;
             }
             if let Some(s) = scalar(v) {
-                out.push(format!("{k}: {s}"));
+                out.push((k.clone(), s));
             }
         }
     }
     out
 }
 
+fn usage_tips_of(version: &Value) -> Vec<String> {
+    usage_tip_entries(version)
+        .into_iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect()
+}
+
 /// The site's tRPC model payload lists versions in page order; pair the REST
 /// version we already picked with its richer twin by id (never by position,
 /// because the two endpoints may order versions differently).
-fn trpc_version<'a>(detail: &'a Value, rest_version: &Value) -> Option<&'a Value> {
+pub(crate) fn trpc_version<'a>(detail: &'a Value, rest_version: &Value) -> Option<&'a Value> {
     let list = detail.get("modelVersions").and_then(|v| v.as_array())?;
     match rest_version.get("id").and_then(Value::as_i64) {
         Some(id) => list

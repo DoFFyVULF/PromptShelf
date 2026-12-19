@@ -8,34 +8,45 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Footprints,
   Frown,
+  Gauge,
   Heart,
   ImageOff,
+  Images,
   Info,
   Laugh,
   Layers,
   Loader2,
   MessageCircle,
+  Palette,
   Plus,
+  Repeat,
+  SlidersHorizontal,
+  Sparkles,
   ThumbsUp,
   Workflow,
   X,
+  Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useI18n } from "../i18n";
+import { useI18n, type DictKey } from "../i18n";
 import { api } from "../lib/api";
 import type { BuzzReaction } from "../lib/civitaiAccount";
 import {
   browseApi,
   compactCount,
+  imageAssetKey,
   resourceKindLabel,
   type BrowseDomain,
   type BrowseImage,
   type BrowseImageDetail,
   type BrowseModel,
   type BrowseModelDetail,
+  type BrowsePaidAccess,
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
+import { CivitaiGallery } from "./CivitaiGallery";
 import { useToast } from "./Toasts";
 
 export type BrowseAddState = "idle" | "loading" | "added" | "inShelf" | "error";
@@ -121,6 +132,80 @@ function Stat({
       <Icon size={13.5} strokeWidth={2} className="text-faint" aria-hidden />
       {compactCount(value)}
     </span>
+  );
+}
+
+/** Integer formatters are cached per language: model training values are
+ *  displayed the way the site prints them (3,000 / 3 000) with tabular digits. */
+const INTEGER_FORMATTERS: Record<string, Intl.NumberFormat> = {
+  en: new Intl.NumberFormat("en-US"),
+  ru: new Intl.NumberFormat("ru-RU"),
+};
+
+/** The backend keeps CivitAI's English settings labels in `k`; known rows
+ *  get a localized name while any newer/unknown setting falls through as-is. */
+const TIP_LABEL_KEYS: Record<string, DictKey> = {
+  strength: "browse.detail.tip.strength",
+  "clip skip": "browse.detail.tip.clipSkip",
+  vae: "browse.detail.tip.vae",
+  perception: "browse.detail.tip.perception",
+  precision: "browse.detail.tip.precision",
+  character: "browse.detail.tip.character",
+  velocity: "browse.detail.tip.velocity",
+  "velocity (full)": "browse.detail.tip.velocityFull",
+};
+
+function tipIcon(label: string): LucideIcon {
+  const key = label.trim().toLowerCase();
+  if (key === "strength") return Gauge;
+  if (key === "clip skip") return Layers;
+  if (key === "vae") return Palette;
+  if (key === "velocity" || key === "velocity (full)") return Zap;
+  if (key === "perception" || key === "precision" || key === "character") {
+    return Sparkles;
+  }
+  return SlidersHorizontal;
+}
+
+interface FactRow {
+  key: string;
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  /** Quiet Action Blue emphasis for the one row users act on (strength). */
+  accent?: boolean;
+}
+
+/** Hairline-divided key/value card used for the version's Training and
+ *  Usage tips facts: quiet label left, tabular value right, no drop shadow. */
+function FactRows({ rows }: { rows: FactRow[] }) {
+  return (
+    <ul className="divide-y divide-line-soft overflow-hidden rounded-[14px] border border-hairline bg-canvas/40">
+      {rows.map((row) => {
+        const Icon = row.icon;
+        return (
+          <li key={row.key} className="flex items-center gap-2.5 px-3 py-2">
+            <span
+              aria-hidden
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border ${
+                row.accent
+                  ? "border-action/20 bg-action/[0.08] text-action"
+                  : "border-hairline bg-card text-muted"
+              }`}
+            >
+              <Icon size={12.5} strokeWidth={1.9} />
+            </span>
+            <span className="shrink-0 text-[12px] text-muted">{row.label}</span>
+            <span
+              title={row.value}
+              className="ml-auto min-w-0 text-right text-[12.5px] leading-snug font-semibold tracking-[-0.01em] break-words text-ink tabular-nums select-text"
+            >
+              {row.value}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -702,6 +787,21 @@ function ImageDetail({
 
 // ---------------------------------------------------------------- model
 
+/** Keep the version preview's own asset URLs (and dimensions) while borrowing
+ *  the feed row's real id, reaction stats and generation metadata. */
+function withFeedMeta(own: BrowseImage, feed: BrowseImage): BrowseImage {
+  if (own === feed) return own;
+  return {
+    ...own,
+    id: feed.id || own.id,
+    stats: feed.stats,
+    prompt: feed.prompt || own.prompt,
+    username: feed.username || own.username,
+    created_at: feed.created_at || own.created_at,
+    post_id: feed.post_id ?? own.post_id,
+  };
+}
+
 /** `matchMedia` bound to component state so the carousel can switch between
  *  one and two slides without duplicating the track. */
 function useMediaQuery(query: string): boolean {
@@ -728,6 +828,95 @@ function formatFileSize(kb: number): string {
   }
   if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
   return `${Math.round(kb)} KB`;
+}
+
+/** CivitAI charges for some creators' models in Buzz. The price rides in an
+ *  Action Blue capsule — the card's one accent — with the pre-sale list price
+ *  struck through beside it while a creator sale runs. Stacked in the version
+ *  selector so the version name keeps its room; compact in the version rows. */
+function PriceTag({
+  access,
+  compact = false,
+  stacked = false,
+}: {
+  access: BrowsePaidAccess;
+  compact?: boolean;
+  stacked?: boolean;
+}) {
+  const { t, lang, formatDate } = useI18n();
+  const fmt = INTEGER_FORMATTERS[lang] ?? INTEGER_FORMATTERS.en;
+  const price = fmt.format(access.price);
+  const old =
+    access.list_price != null && access.list_price > access.price
+      ? fmt.format(access.list_price)
+      : null;
+  const pct =
+    access.discount_percent != null && access.discount_percent > 0
+      ? access.discount_percent
+      : null;
+  const saleEnds = access.sale_ends_at ? formatDate(access.sale_ends_at) : "";
+  const saleNote = !old
+    ? ""
+    : pct
+      ? saleEnds
+        ? t("browse.detail.priceSalePctUntil", { pct, date: saleEnds })
+        : t("browse.detail.priceSalePct", { pct })
+      : saleEnds
+        ? t("browse.detail.priceSaleUntil", { date: saleEnds })
+        : "";
+  const tip = [
+    access.ends_at
+      ? t("browse.detail.priceTipUntil", {
+          price,
+          date: formatDate(access.ends_at),
+        })
+      : t("browse.detail.priceTipPermanent", { price }),
+    old ? t("browse.detail.priceWas", { price: old }) : "",
+    saleNote,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <span
+      title={tip}
+      className={
+        stacked
+          ? "flex shrink-0 flex-col items-end gap-0.5"
+          : "inline-flex shrink-0 items-center gap-1.5"
+      }
+    >
+      {old && (
+        <>
+          <s
+            aria-hidden
+            className={`leading-none text-muted tabular-nums ${
+              compact ? "text-[10px]" : "text-[10.5px]"
+            }`}
+          >
+            {old}
+          </s>
+          <span className="sr-only">
+            {t("browse.detail.priceWas", { price: old })}
+          </span>
+        </>
+      )}
+      <span
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-action/20 bg-action/10 leading-none font-semibold text-action tabular-nums ${
+          compact ? "px-1.5 py-1 text-[10.5px]" : "px-2 py-1 text-[11px]"
+        }`}
+      >
+        <Zap
+          size={compact ? 10 : 11}
+          strokeWidth={2.4}
+          fill="currentColor"
+          aria-hidden
+        />
+        <span>{price}</span>
+        <span className="text-[10px] font-medium">Buzz</span>
+      </span>
+    </span>
+  );
 }
 
 const REACTION_EMOJI: Record<BuzzReaction, string> = {
@@ -757,31 +946,37 @@ function reactionCount(
   return Math.max(0, base + extra);
 }
 
-/** Fit the image's aspect-ratio frame inside the measured slide area, leaving
- *  room for the reaction row beneath it. */
-function fitSlideBox(
-  image: BrowseImage,
+/** Width / height of the uniform slide frame. Mixed portrait and landscape
+ *  renders sit inside the same portrait card so no slide looks larger or
+ *  smaller than its neighbours. */
+const FRAME_RATIO = 4 / 5;
+
+/** Fit one shared frame size inside the measured slide area, leaving room for
+ *  the reaction row beneath it. */
+function fitFrame(
   area: { w: number; h: number },
   perView: number,
   wide: boolean,
 ): { width?: number; height?: number } {
   if (area.w <= 0 || area.h <= 0) return {};
-  const ratio =
-    image.width > 0 && image.height > 0 ? image.width / image.height : 1;
   const gutter = wide ? 12 : 8;
-  const maxWidth = Math.max(60, area.w / perView - gutter * 2);
-  const maxHeight = Math.max(60, area.h - 36);
+  const maxWidth = Math.max(80, area.w / perView - gutter * 2);
+  // Below this width the four reaction chips wrap onto a second line, so
+  // reserve their real height instead of clipping the bottom edge.
+  const reserve = maxWidth < 232 ? 80 : 44;
+  const maxHeight = Math.max(80, area.h - reserve);
   let width = maxWidth;
-  let height = width / ratio;
+  let height = width / FRAME_RATIO;
   if (height > maxHeight) {
     height = maxHeight;
-    width = height * ratio;
+    width = height * FRAME_RATIO;
   }
   return { width, height };
 }
 
-/** One sliding photo card: aspect-ratio frame, info button, the four
- *  reaction buttons with live counts, and an expandable info sheet. */
+/** One sliding photo card: uniform portrait frame with the photo contained
+ *  over a blurred copy of itself, info button, the four reaction buttons with
+ *  live counts, and an expandable info sheet. */
 function GallerySlide({
   image,
   eager,
@@ -798,7 +993,7 @@ function GallerySlide({
 }: {
   image: BrowseImage;
   eager: boolean;
-  /** True when the row came from the image feed (real id + reaction stats). */
+  /** True when the slide was matched to an image-feed row (real id + stats). */
   rich: boolean;
   boxWidth?: number;
   boxHeight?: number;
@@ -812,10 +1007,18 @@ function GallerySlide({
 }) {
   const { t, formatDate } = useI18n();
   const reduce = useReducedMotion() ?? false;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === image.display_url;
+  const markLoaded = useCallback(
+    (el: HTMLImageElement | null) => {
+      // Cached images can finish before React attaches onLoad.
+      if (el?.complete && el.naturalWidth > 0) setLoadedSrc(image.display_url);
+    },
+    [image.display_url],
+  );
   const isVideo = image.media_type === "video";
-  const ratio =
-    image.width > 0 && image.height > 0 ? image.width / image.height : 1;
-  const portrait = ratio < 1;
+  const backdropSrc =
+    image.thumbnail_url || image.url || image.display_url;
   const options: { value: BuzzReaction; label: string }[] = [
     { value: "Like", label: t("account.reaction.like") },
     { value: "Heart", label: t("account.reaction.heart") },
@@ -827,16 +1030,20 @@ function GallerySlide({
     <div className="flex h-full w-full min-w-0 flex-col items-center justify-center gap-2">
       <div className="flex min-h-0 w-full flex-1 items-center justify-center">
         <div
-          className="relative overflow-hidden rounded-md bg-black/35"
-          style={{
-            aspectRatio: `${image.width || 1} / ${image.height || 1}`,
-            ...(boxWidth && boxHeight
+          className="browse-slide-frame relative overflow-hidden rounded-[16px]"
+          style={
+            boxWidth && boxHeight
               ? { width: boxWidth, height: boxHeight }
-              : portrait
-                ? { height: "100%", maxWidth: "100%" }
-                : { width: "100%", maxHeight: "100%" }),
-          }}
+              : { width: "100%", aspectRatio: "4 / 5" }
+          }
         >
+          <img
+            src={backdropSrc}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="browse-slide-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl"
+          />
           {isVideo ? (
             <video
               src={image.display_url}
@@ -847,7 +1054,7 @@ function GallerySlide({
               playsInline
               preload="metadata"
               aria-label={image.prompt || `Civitai video ${image.id}`}
-              className="h-full w-full object-cover"
+              className="relative h-full w-full object-contain"
             />
           ) : (
             <img
@@ -855,7 +1062,12 @@ function GallerySlide({
               alt={image.prompt || `Civitai image ${image.id}`}
               draggable={false}
               loading={eager ? "eager" : "lazy"}
-              className="h-full w-full object-cover"
+              decoding="async"
+              ref={markLoaded}
+              onLoad={() => setLoadedSrc(image.display_url)}
+              className={`browse-slide-media relative h-full w-full object-contain transition-opacity duration-500 ${
+                loaded ? "opacity-100" : "opacity-0"
+              }`}
             />
           )}
 
@@ -866,7 +1078,7 @@ function GallerySlide({
               aria-label={t("browse.detail.info")}
               aria-expanded={infoOpen}
               title={t("browse.detail.info")}
-              className="browse-stage-pill flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 active:scale-95"
+              className="browse-stage-pill relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,transform] duration-200 after:absolute after:-inset-1.5 after:content-[''] active:scale-95"
             >
               <Info size={14} />
             </button>
@@ -917,7 +1129,7 @@ function GallerySlide({
       </div>
 
       <div
-        className="flex shrink-0 items-center justify-center gap-0.5"
+        className="flex max-w-full shrink-0 flex-wrap items-center justify-center gap-1"
         role="group"
         aria-label={t("account.reaction.hint")}
       >
@@ -933,7 +1145,7 @@ function GallerySlide({
               aria-pressed={active}
               aria-label={t("browse.detail.reaction", { name: label })}
               title={label}
-              className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2 text-[12px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 active:scale-95 disabled:cursor-default disabled:opacity-60 ${
+              className={`relative inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[12.5px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-200 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95 disabled:cursor-default disabled:opacity-60 ${
                 active
                   ? "border-action/40 bg-action/12 text-action"
                   : "border-transparent text-muted hover:border-hairline hover:bg-card/70 hover:text-ink"
@@ -942,7 +1154,7 @@ function GallerySlide({
               {busy && active ? (
                 <Loader2 size={12.5} className="spin" />
               ) : (
-                <span aria-hidden className="text-[12.5px] leading-none">
+                <span aria-hidden className="text-[13px] leading-none">
                   {REACTION_EMOJI[value]}
                 </span>
               )}
@@ -975,7 +1187,7 @@ function ModelDetail({
 > & {
   item: BrowseModel;
 }) {
-  const { t, formatDate } = useI18n();
+  const { t, formatDate, lang } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const wide = useMediaQuery("(min-width: 768px)");
   const perView = wide ? 2 : 1;
@@ -984,16 +1196,19 @@ function ModelDetail({
   const [failed, setFailed] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
-  const [images, setImages] = useState<BrowseImage[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [imagesLoading, setImagesLoading] = useState(false);
-  const [imagesFailed, setImagesFailed] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const wasGalleryOpenRef = useRef(false);
+  const underlayRef = useRef<HTMLDivElement | null>(null);
+  const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
+  // The community feed is only an enrichment source now: the carousel shows
+  // the version's own previews (as on Civitai's model page), and matching feed
+  // rows lend them real ids and reaction stats.
+  const [feedImages, setFeedImages] = useState<BrowseImage[]>([]);
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedFailed, setFeedFailed] = useState(false);
   const [index, setIndex] = useState(0);
-  const [infoId, setInfoId] = useState<number | null>(null);
+  const [infoKey, setInfoKey] = useState<string | null>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
-  const versionRef = useRef(versionId);
-  versionRef.current = versionId;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1001,11 +1216,11 @@ function ModelDetail({
     setDetail(null);
     setFailed(false);
     setVersionOpen(false);
-    setImages([]);
-    setNextCursor(null);
-    setImagesLoading(false);
-    setLoadingMore(false);
-    setInfoId(null);
+    setGalleryOpen(false);
+    setFeedImages([]);
+    setFeedLoading(false);
+    setFeedFailed(false);
+    setInfoKey(null);
     setIndex(0);
     browseApi
       .model(item.id, domain)
@@ -1029,24 +1244,20 @@ function ModelDetail({
     };
   }, [item.id, item.version_id, domain]);
 
-  // The rich feed gives real image ids, reaction counts and cursor paging.
-  // It refetches per selected version; the version's embedded previews act as
-  // an instant fallback when the feed is slow, empty or unavailable.
+  // The version's own previews paint immediately; this feed request fills in
+  // the reaction counts / real image ids once it lands.
   useEffect(() => {
     if (versionId == null) {
-      setImages([]);
-      setNextCursor(null);
-      setImagesLoading(false);
-      setImagesFailed(false);
+      setFeedImages([]);
+      setFeedLoading(false);
+      setFeedFailed(false);
       return;
     }
     let alive = true;
-    setImages([]);
-    setNextCursor(null);
-    setImagesFailed(false);
-    setImagesLoading(true);
-    setLoadingMore(false);
-    setInfoId(null);
+    setFeedImages([]);
+    setFeedFailed(false);
+    setFeedLoading(true);
+    setInfoKey(null);
     setIndex(0);
     browseApi
       .images({
@@ -1058,84 +1269,56 @@ function ModelDetail({
         nsfw: "X",
       })
       .then((page) => {
-        if (!alive) return;
-        setImages(
-          page.items.filter(
-            (img) => (Number(img.nsfw_level) || 1) <= maxNsfw,
-          ),
-        );
-        setNextCursor(page.next_cursor);
+        if (alive) setFeedImages(page.items);
       })
       .catch(() => {
-        if (alive) setImagesFailed(true);
+        if (alive) setFeedFailed(true);
       })
       .finally(() => {
-        if (alive) setImagesLoading(false);
+        if (alive) setFeedLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [versionId, domain, maxNsfw]);
-
-  const loadMore = useCallback(async () => {
-    if (
-      loadingMore ||
-      imagesLoading ||
-      !nextCursor ||
-      versionId == null ||
-      images.length === 0
-    ) {
-      return;
-    }
-    const cursor = nextCursor;
-    const forVersion = versionId;
-    setLoadingMore(true);
-    try {
-      const page = await browseApi.images({
-        model_version_id: forVersion,
-        domain,
-        cursor,
-        limit: 100,
-        sort: "Most Reactions",
-        period: "AllTime",
-        nsfw: "X",
-      });
-      if (versionRef.current !== forVersion) return;
-      setImages((prev) => {
-        const seen = new Set(prev.map((i) => i.id));
-        const extra = page.items.filter(
-          (i) =>
-            !seen.has(i.id) && (Number(i.nsfw_level) || 1) <= maxNsfw,
-        );
-        return [...prev, ...extra];
-      });
-      setNextCursor(page.next_cursor);
-    } catch {
-      if (versionRef.current === forVersion) setNextCursor(null);
-    } finally {
-      if (versionRef.current === forVersion) setLoadingMore(false);
-    }
-  }, [
-    loadingMore,
-    imagesLoading,
-    nextCursor,
-    versionId,
-    images.length,
-    domain,
-    maxNsfw,
-  ]);
+  }, [versionId, domain]);
 
   const versions = detail?.versions ?? [];
   const activeVersion = versions.find((v) => v.id === versionId) ?? null;
   const model = detail?.model ?? item;
-  const fallback = useMemo(() => {
+  const feedByKey = useMemo(() => {
+    const map = new Map<string, BrowseImage>();
+    for (const img of feedImages) {
+      const key = imageAssetKey(img.full_url || img.url);
+      if (!map.has(key)) map.set(key, img);
+    }
+    return map;
+  }, [feedImages]);
+  const previews = useMemo(() => {
     const source =
       activeVersion && activeVersion.images.length > 0
         ? activeVersion.images
         : detail?.gallery ?? [];
-    return source.filter((img) => (Number(img.nsfw_level) || 1) <= maxNsfw);
-  }, [activeVersion, detail, maxNsfw]);
-  const shown = images.length > 0 ? images : fallback;
+    const own = source.filter(
+      (img) => (Number(img.nsfw_level) || 1) <= maxNsfw,
+    );
+    if (own.length > 0) return own;
+    // When the content filter hides every uploaded preview, keep the gallery
+    // usable with the community feed, stills before videos.
+    return feedImages
+      .filter((img) => (Number(img.nsfw_level) || 1) <= maxNsfw)
+      .sort(
+        (a, b) =>
+          Number(a.media_type === "video") - Number(b.media_type === "video"),
+      );
+  }, [activeVersion, detail, feedImages, maxNsfw]);
+  const shown = useMemo(
+    () =>
+      previews.map((img) => {
+        const feed = feedByKey.get(imageAssetKey(img.full_url || img.url));
+        return feed ? withFeedMeta(img, feed) : img;
+      }),
+    [previews, feedByKey],
+  );
   const count = shown.length;
   const maxStart = Math.max(0, count - perView);
   const start = Math.min(index, maxStart);
@@ -1161,29 +1344,9 @@ function ModelDetail({
     return () => ro.disconnect();
   }, [count > 0, perView]);
 
-  useEffect(() => {
-    if (
-      images.length === 0 ||
-      !nextCursor ||
-      loadingMore ||
-      imagesLoading
-    ) {
-      return;
-    }
-    if (start + perView >= images.length - 3) void loadMore();
-  }, [
-    start,
-    perView,
-    images.length,
-    nextCursor,
-    loadingMore,
-    imagesLoading,
-    loadMore,
-  ]);
-
   const go = useCallback(
     (dir: 1 | -1) => {
-      setInfoId(null);
+      setInfoKey(null);
       setIndex((i) => {
         const limit = Math.max(0, count - perView);
         const current = Math.min(i, limit);
@@ -1194,7 +1357,7 @@ function ModelDetail({
   );
 
   useEffect(() => {
-    if (suspended) return;
+    if (suspended || galleryOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const target = e.target as HTMLElement | null;
@@ -1212,12 +1375,12 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, suspended]);
+  }, [go, suspended, galleryOpen]);
 
   // Esc closes the open version list before the modal's own Esc handler can
   // dismiss the whole card.
   useEffect(() => {
-    if (!versionOpen || suspended) return;
+    if (!versionOpen || suspended || galleryOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -1226,16 +1389,48 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [versionOpen, suspended]);
+  }, [versionOpen, suspended, galleryOpen]);
+
+  // The gallery covers the stage and aside; keep the covered card out of the
+  // tab order and accessibility tree while it is open.
+  useEffect(() => {
+    const el = underlayRef.current;
+    if (!el) return;
+    if (galleryOpen) el.setAttribute("inert", "");
+    else el.removeAttribute("inert");
+  }, [galleryOpen]);
+
+  useEffect(() => {
+    if (wasGalleryOpenRef.current && !galleryOpen) {
+      const button = galleryButtonRef.current;
+      if (button?.isConnected) button.focus({ preventScroll: true });
+    }
+    wasGalleryOpenRef.current = galleryOpen;
+  }, [galleryOpen]);
 
   const pickVersion = (id: number) => {
     setVersionId(id);
     setVersionOpen(false);
-    setImages([]);
-    setNextCursor(null);
-    setImagesFailed(false);
-    setInfoId(null);
+    setGalleryOpen(false);
+    setFeedImages([]);
+    setFeedFailed(false);
+    setInfoKey(null);
     setIndex(0);
+  };
+
+  const galleryVersionId = activeVersion?.id ?? versionId;
+  const galleryFallback = useMemo(
+    () =>
+      shown.map((image) => ({
+        image,
+        rich: feedByKey.has(imageAssetKey(image.full_url || image.url)),
+      })),
+    [shown, feedByKey],
+  );
+  const openGallery = () => {
+    setVersionOpen(false);
+    setInfoKey(null);
+    setGalleryOpen(true);
   };
 
   const pageUrl = activeVersion
@@ -1244,82 +1439,152 @@ function ModelDetail({
   const description = detail?.description ?? model.description;
   const hasPrev = start > 0;
   const hasNext = start < maxStart;
+  const canPage = count > perView;
+  const rangeEnd = Math.min(start + perView, count);
   const modelPending = !detail && !failed;
+  // Training and Usage tips mirror the rows CivitAI prints on the model page
+  // (steps/epochs and the strength/VAE settings), for the selected version.
+  const trainingRows: FactRow[] = [];
+  if (activeVersion) {
+    const fmt = INTEGER_FORMATTERS[lang] ?? INTEGER_FORMATTERS.en;
+    if (activeVersion.training_steps != null) {
+      trainingRows.push({
+        key: "steps",
+        icon: Footprints,
+        label: t("browse.detail.steps"),
+        value: fmt.format(activeVersion.training_steps),
+      });
+    }
+    if (activeVersion.training_epochs != null) {
+      trainingRows.push({
+        key: "epochs",
+        icon: Repeat,
+        label: t("browse.detail.epochs"),
+        value: fmt.format(activeVersion.training_epochs),
+      });
+    }
+  }
+  const tipRows: FactRow[] = (activeVersion?.usage_tips ?? []).map(
+    (tip, i) => {
+      const rawKey = tip.k.trim().toLowerCase();
+      const dictKey = TIP_LABEL_KEYS[rawKey];
+      return {
+        key: `tip-${i}-${tip.k}`,
+        icon: tipIcon(tip.k),
+        label: dictKey ? t(dictKey) : tip.k,
+        value: tip.v,
+        accent: rawKey === "strength",
+      };
+    },
+  );
   // A card opened from a shelf link starts as an id-only placeholder until
   // the model request lands; keep its header in a quiet loading state.
   const loadingStub = modelPending && !model.name;
 
   return (
-    <>
-      <div className="browse-stage relative flex min-h-[42vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
-        {count > 0 ? (
-          <div className="relative min-h-0 flex-1 overflow-hidden px-4 pt-4 pb-2 md:px-6 md:pt-5">
-            <motion.div
-              ref={trackRef}
-              className="-mx-2 flex h-full md:-mx-3"
-              animate={{ x: `${-start * (100 / perView)}%` }}
-              transition={
-                reduce
-                  ? { duration: 0 }
-                  : { type: "spring", stiffness: 300, damping: 36, mass: 0.9 }
-              }
-            >
-              {shown.map((img, i) => {
-                const box = fitSlideBox(img, area, perView, wide);
-                return (
-                <div
-                  key={img.id || `${img.url}-${i}`}
-                  style={{ flex: `0 0 ${100 / perView}%` }}
-                  className="flex h-full min-w-0 items-center justify-center px-2 md:px-3"
-                >
-                  <GallerySlide
-                    image={img}
-                    eager={i < perView + 1}
-                    rich={images.length > 0}
-                    boxWidth={box.width}
-                    boxHeight={box.height}
-                    myReaction={reactions[`image:${img.id}`] ?? null}
-                    busy={Boolean(reactionBusy[`image:${img.id}`])}
-                    heartDelta={heartDeltas[`image:${img.id}`] ?? 0}
-                    infoOpen={infoId === img.id}
-                    onToggleInfo={() =>
-                      setInfoId((prev) => (prev === img.id ? null : img.id))
-                    }
-                    onOpen={() => onOpenImage(img)}
-                    onReact={(reaction) => onReactImage(img.id, reaction)}
-                  />
-                </div>
-                );
-              })}
-            </motion.div>
-
-            <button
-              type="button"
-              onClick={() => go(-1)}
-              disabled={!hasPrev}
-              aria-label={t("browse.detail.prev")}
-              className="browse-stage-pill absolute top-1/2 left-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronLeft size={24} />
-            </button>
-            <button
-              type="button"
-              onClick={() => go(1)}
-              disabled={!hasNext}
-              aria-label={t("browse.detail.next")}
-              className="browse-stage-pill absolute top-1/2 right-3 z-30 flex h-14 w-14 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronRight size={24} />
-            </button>
-
-            <div className="pointer-events-none absolute top-4 left-4 z-20 flex items-center gap-2 md:top-5 md:left-6">
-              <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums">
-                {start + 1} / {count}
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+      <div
+        ref={underlayRef}
+        aria-hidden={galleryOpen || undefined}
+        className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row"
+      >
+        <div className="browse-stage relative flex min-h-[42vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
+          <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3.5 pb-1 md:px-6 md:pt-4 md:pb-1.5">
+            {count > 0 ? (
+              <span
+                aria-live="polite"
+                aria-atomic="true"
+                className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums"
+              >
+                {perView > 1 && count > 1
+                  ? `${start + 1}\u2013${rangeEnd} / ${count}`
+                  : `${start + 1} / ${count}`}
               </span>
-              {loadingMore && <Loader2 size={13} className="spin text-faint" />}
-            </div>
+            ) : (
+              <span aria-hidden />
+            )}
+            <button
+              ref={galleryButtonRef}
+              type="button"
+              onClick={openGallery}
+              disabled={modelPending && galleryVersionId == null}
+              aria-haspopup="dialog"
+              title={t("browse.gallery.open")}
+              className="press browse-stage-pill ml-auto flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-[background-color,color,transform] duration-200 disabled:cursor-default disabled:opacity-50"
+            >
+              <Images size={14} />
+              {t("browse.gallery.open")}
+            </button>
           </div>
-        ) : imagesLoading || modelPending ? (
+          {count > 0 ? (
+            <div className="relative min-h-0 flex-1 overflow-hidden px-4 pb-2 md:px-6 md:pb-3">
+              <motion.div
+                ref={trackRef}
+                className="-mx-2 flex h-full md:-mx-3"
+                animate={{ x: `${-start * (100 / perView)}%` }}
+                transition={
+                  reduce
+                    ? { duration: 0 }
+                    : { type: "spring", stiffness: 300, damping: 36, mass: 0.9 }
+                }
+              >
+                {shown.map((img, i) => {
+                  const box = fitFrame(area, perView, wide);
+                  const assetKey = imageAssetKey(img.full_url || img.url);
+                  const rich = feedByKey.has(assetKey);
+                  return (
+                  <div
+                    key={assetKey || `${img.url}-${i}`}
+                    style={{ flex: `0 0 ${100 / perView}%` }}
+                    className="flex h-full min-w-0 items-center justify-center px-2 md:px-3"
+                  >
+                    <GallerySlide
+                      image={img}
+                      eager={i < perView + 1}
+                      rich={rich}
+                      boxWidth={box.width}
+                      boxHeight={box.height}
+                      myReaction={reactions[`image:${img.id}`] ?? null}
+                      busy={Boolean(reactionBusy[`image:${img.id}`])}
+                      heartDelta={heartDeltas[`image:${img.id}`] ?? 0}
+                      infoOpen={infoKey === assetKey}
+                      onToggleInfo={() =>
+                        setInfoKey((prev) =>
+                          prev === assetKey ? null : assetKey,
+                        )
+                      }
+                      onOpen={() => onOpenImage(img)}
+                      onReact={(reaction) => onReactImage(img.id, reaction)}
+                    />
+                  </div>
+                  );
+                })}
+              </motion.div>
+
+              {canPage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => go(-1)}
+                    disabled={!hasPrev}
+                    aria-label={t("browse.detail.prev")}
+                    className="browse-stage-pill absolute top-1/2 left-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:left-3 md:h-14 md:w-14"
+                  >
+                    <ChevronLeft size={22} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => go(1)}
+                    disabled={!hasNext}
+                    aria-label={t("browse.detail.next")}
+                    className="browse-stage-pill absolute top-1/2 right-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:right-3 md:h-14 md:w-14"
+                  >
+                    <ChevronRight size={22} />
+                  </button>
+                </>
+              )}
+          </div>
+        ) : modelPending || (feedLoading && count === 0) ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 text-faint">
             <Loader2 size={18} className="spin" />
             <span className="text-[12px]">{t("browse.detail.loadingImages")}</span>
@@ -1328,265 +1593,307 @@ function ModelDetail({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-faint">
             <ImageOff size={30} />
             <span className="text-[12px]">
-              {imagesFailed ? t("browse.detail.failed") : t("browse.detail.noImages")}
+              {failed || feedFailed
+                ? t("browse.detail.failed")
+                : t("browse.detail.noImages")}
             </span>
           </div>
         )}
-      </div>
-
-      <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
-          <div className="min-w-0">
-            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-              {model.kind && (
-                <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
-                  {model.kind}
-                </span>
-              )}
-              {model.base_models.slice(0, 2).map((b) => (
-                <span
-                  key={b}
-                  className="rounded-full border border-hairline px-2 py-0.5 text-[10.5px] text-muted"
-                >
-                  {b}
-                </span>
-              ))}
-            </div>
-            <h2
-              className={`truncate text-[17px] font-semibold tracking-[-0.02em] ${
-                loadingStub ? "animate-pulse text-muted" : "text-ink"
-              }`}
-            >
-              {loadingStub ? t("browse.detail.loading") : model.name}
-            </h2>
-            {loadingStub ? (
-              <div
-                className="mt-1.5 h-3 w-28 animate-pulse rounded-full bg-parchment"
-                aria-hidden
-              />
-            ) : (
-              <p className="mt-0.5 truncate text-[11.5px] text-faint">
-                {model.username
-                  ? t("browse.detail.by", { name: model.username })
-                  : ""}
-                {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("browse.detail.close")}
-            className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <X size={15} />
-          </button>
-        </header>
-
-        <div className="flex h-[42px] shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          {loadingStub ? (
-            <div className="flex items-center gap-4" aria-hidden>
-              {[0, 1, 2].map((i) => (
-                <span
-                  key={i}
-                  className="h-3 w-12 animate-pulse rounded-full bg-parchment"
-                />
-              ))}
-            </div>
-          ) : (
-            <>
-              <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
-              <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
-              <Stat
-                icon={MessageCircle}
-                value={model.stats.comments}
-                label={t("browse.stat.comments")}
-              />
-              {model.version_count > 0 && (
-                <span className="ml-auto text-[11.5px] text-faint">
-                  {t("browse.detail.versions", { n: model.version_count })}
-                </span>
-              )}
-            </>
-          )}
         </div>
 
-        <div className="shrink-0 border-b border-line-soft px-4 py-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-            <span className="t-section">{t("browse.detail.versionLabel")}</span>
-            {versions.length > 0 && (
-              <span className="text-[11px] tabular-nums text-faint">
-                {versions.length}
-              </span>
-            )}
-          </div>
-
-          {activeVersion ? (
+        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
+          <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
+            <div className="min-w-0">
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {model.kind && (
+                  <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
+                    {model.kind}
+                  </span>
+                )}
+                {model.base_models.slice(0, 2).map((b) => (
+                  <span
+                    key={b}
+                    className="rounded-full border border-hairline px-2 py-0.5 text-[10.5px] text-muted"
+                  >
+                    {b}
+                  </span>
+                ))}
+              </div>
+              <h2
+                className={`truncate text-[17px] font-semibold tracking-[-0.02em] ${
+                  loadingStub ? "animate-pulse text-muted" : "text-ink"
+                }`}
+              >
+                {loadingStub ? t("browse.detail.loading") : model.name}
+              </h2>
+              {loadingStub ? (
+                <div
+                  className="mt-1.5 h-3 w-28 animate-pulse rounded-full bg-parchment"
+                  aria-hidden
+                />
+              ) : (
+                <p className="mt-0.5 truncate text-[11.5px] text-faint">
+                  {model.username
+                    ? t("browse.detail.by", { name: model.username })
+                    : ""}
+                  {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
+                </p>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => setVersionOpen((v) => !v)}
-              aria-expanded={versionOpen}
-              aria-haspopup="listbox"
-              className="press flex w-full cursor-pointer items-center gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+              onClick={onClose}
+              aria-label={t("browse.detail.close")}
+              className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
-                <Layers size={15} strokeWidth={2} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate text-[13px] font-semibold text-ink">
-                    {activeVersion.name || `#${activeVersion.id}`}
-                  </span>
-                  {activeVersion.base_model && (
-                    <span className="truncate text-[11px] text-faint">
-                      {activeVersion.base_model}
-                    </span>
-                  )}
-                </span>
-                <span className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-muted">
-                  {activeVersion.size_kb != null && (
-                    <span>{formatFileSize(activeVersion.size_kb)}</span>
-                  )}
-                  {activeVersion.format && <span>{activeVersion.format}</span>}
-                  <span className="inline-flex items-center gap-1">
-                    <Download size={10.5} aria-hidden />
-                    {compactCount(activeVersion.downloads)}
-                  </span>
-                </span>
-              </span>
-              <ChevronDown
-                size={15}
-                aria-hidden
-                className={`shrink-0 text-muted transition-transform duration-300 ${
-                  versionOpen ? "rotate-180" : ""
-                }`}
-              />
+              <X size={15} />
             </button>
-          ) : modelPending ? (
-            <div className="rounded-[14px] border border-hairline bg-canvas/40 px-3 py-3">
-              <Lines n={2} />
-            </div>
-          ) : (
-            <p className="px-1 text-[12px] text-faint">
-              {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
-            </p>
-          )}
+          </header>
 
-          <AnimatePresence initial={false}>
-            {versionOpen && versions.length > 0 && (
-              <motion.div
-                initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
-                exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                transition={{ duration: 0.22, ease: EASE }}
-                className="overflow-hidden"
-              >
-                <div
-                  role="listbox"
-                  aria-label={t("browse.detail.versionLabel")}
-                  className="mt-2 max-h-[240px] space-y-1 overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5"
-                >
-                  {versions.map((v) => {
-                    const selected = v.id === activeVersion?.id;
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => pickVersion(v.id)}
-                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
-                          selected
-                            ? "bg-action/10"
-                            : "hover:bg-parchment/70"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={`block truncate text-[12.5px] font-medium ${
-                              selected ? "text-action" : "text-ink"
-                            }`}
-                          >
-                            {v.name || `#${v.id}`}
-                          </span>
-                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
-                            {v.base_model && <span>{v.base_model}</span>}
-                            {v.size_kb != null && (
-                              <span>{formatFileSize(v.size_kb)}</span>
-                            )}
-                            {v.format && <span>{v.format}</span>}
-                            <span>{compactCount(v.downloads)} ↓</span>
-                          </span>
-                        </span>
-                        {selected && (
-                          <Check
-                            size={14}
-                            strokeWidth={2.6}
-                            className="shrink-0 text-action"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {versionOpen && activeVersion?.description && (
-            <p className="mt-2 max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted select-text">
-              {activeVersion.description}
-            </p>
-          )}
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {!versionOpen && activeVersion?.description && (
-            <Section title={t("browse.detail.aboutVersion")}>
-              <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
-                {activeVersion.description}
-              </p>
-            </Section>
-          )}
-
-          <Section title={t("browse.detail.description")}>
-            {!detail && !failed ? (
-              <Lines n={5} />
-            ) : description ? (
-              <p className="max-h-[260px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
-                {description}
-              </p>
+          <div className="flex h-[42px] shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
+            {loadingStub ? (
+              <div className="flex items-center gap-4" aria-hidden>
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className="h-3 w-12 animate-pulse rounded-full bg-parchment"
+                  />
+                ))}
+              </div>
             ) : (
-              <p className="text-[12.5px] text-faint">
+              <>
+                <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
+                <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
+                <Stat
+                  icon={MessageCircle}
+                  value={model.stats.comments}
+                  label={t("browse.stat.comments")}
+                />
+                {model.version_count > 0 && (
+                  <span className="ml-auto text-[11.5px] text-faint">
+                    {t("browse.detail.versions", { n: model.version_count })}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="shrink-0 border-b border-line-soft px-4 py-3">
+            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+              <span className="t-section">{t("browse.detail.versionLabel")}</span>
+              {versions.length > 0 && (
+                <span className="text-[11px] tabular-nums text-faint">
+                  {versions.length}
+                </span>
+              )}
+            </div>
+
+            {activeVersion ? (
+              <button
+                type="button"
+                onClick={() => setVersionOpen((v) => !v)}
+                aria-expanded={versionOpen}
+                aria-haspopup="listbox"
+                className="press flex w-full cursor-pointer items-center gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
+                  <Layers size={15} strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate text-[13px] font-semibold text-ink">
+                      {activeVersion.name || `#${activeVersion.id}`}
+                    </span>
+                    {activeVersion.base_model && (
+                      <span className="truncate text-[11px] text-faint">
+                        {activeVersion.base_model}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-muted">
+                    {activeVersion.size_kb != null && (
+                      <span>{formatFileSize(activeVersion.size_kb)}</span>
+                    )}
+                    {activeVersion.format && <span>{activeVersion.format}</span>}
+                    <span className="inline-flex items-center gap-1">
+                      <Download size={10.5} aria-hidden />
+                      {compactCount(activeVersion.downloads)}
+                    </span>
+                  </span>
+                </span>
+                {activeVersion.paid_access && (
+                  <PriceTag access={activeVersion.paid_access} stacked />
+                )}
+                <ChevronDown
+                  size={15}
+                  aria-hidden
+                  className={`shrink-0 text-muted transition-transform duration-300 ${
+                    versionOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            ) : modelPending ? (
+              <div className="rounded-[14px] border border-hairline bg-canvas/40 px-3 py-3">
+                <Lines n={2} />
+              </div>
+            ) : (
+              <p className="px-1 text-[12px] text-faint">
                 {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
               </p>
             )}
-          </Section>
 
-          {model.tags.length > 0 && (
-            <Section title={t("browse.detail.tags")}>
-              <TagChips tags={model.tags} onSelectTag={onSelectTag} />
+            <AnimatePresence initial={false}>
+              {versionOpen && versions.length > 0 && (
+                <motion.div
+                  initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22, ease: EASE }}
+                  className="overflow-hidden"
+                >
+                  <div
+                    role="listbox"
+                    aria-label={t("browse.detail.versionLabel")}
+                    className="mt-2 max-h-[240px] space-y-1 overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5"
+                  >
+                    {versions.map((v) => {
+                      const selected = v.id === activeVersion?.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => pickVersion(v.id)}
+                          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                            selected
+                              ? "bg-action/10"
+                              : "hover:bg-parchment/70"
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className={`block truncate text-[12.5px] font-medium ${
+                                selected ? "text-action" : "text-ink"
+                              }`}
+                            >
+                              {v.name || `#${v.id}`}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
+                              {v.base_model && <span>{v.base_model}</span>}
+                              {v.size_kb != null && (
+                                <span>{formatFileSize(v.size_kb)}</span>
+                              )}
+                              {v.format && <span>{v.format}</span>}
+                              <span>{compactCount(v.downloads)} ↓</span>
+                            </span>
+                          </span>
+                          {v.paid_access && (
+                            <PriceTag access={v.paid_access} compact />
+                          )}
+                          {selected && (
+                            <Check
+                              size={14}
+                              strokeWidth={2.6}
+                              className="shrink-0 text-action"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {versionOpen && activeVersion?.description && (
+              <p className="mt-2 max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted select-text">
+                {activeVersion.description}
+              </p>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {trainingRows.length > 0 && (
+              <Section title={t("browse.detail.training")}>
+                <FactRows rows={trainingRows} />
+              </Section>
+            )}
+
+            {tipRows.length > 0 && (
+              <Section title={t("browse.detail.usageTips")}>
+                <FactRows rows={tipRows} />
+              </Section>
+            )}
+
+            {!versionOpen && activeVersion?.description && (
+              <Section title={t("browse.detail.aboutVersion")}>
+                <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
+                  {activeVersion.description}
+                </p>
+              </Section>
+            )}
+
+            <Section title={t("browse.detail.description")}>
+              {!detail && !failed ? (
+                <Lines n={5} />
+              ) : description ? (
+                <p className="max-h-[260px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
+                  {description}
+                </p>
+              ) : (
+                <p className="text-[12.5px] text-faint">
+                  {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
+                </p>
+              )}
             </Section>
-          )}
-        </div>
 
-        <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
-          <AddButton
-            state={addState}
-            label={t("browse.addLora")}
-            onAdd={() => onAdd(activeVersion?.id ?? versionId)}
-          />
-          <button
-            type="button"
-            onClick={() => void api.openUrl(pageUrl)}
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <ArrowUpRight size={14} />
-            {t("browse.detail.open")}
-          </button>
-        </footer>
-      </aside>
-    </>
+            {model.tags.length > 0 && (
+              <Section title={t("browse.detail.tags")}>
+                <TagChips tags={model.tags} onSelectTag={onSelectTag} />
+              </Section>
+            )}
+          </div>
+
+          <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
+            <AddButton
+              state={addState}
+              label={t("browse.addLora")}
+              onAdd={() => onAdd(activeVersion?.id ?? versionId)}
+            />
+            <button
+              type="button"
+              onClick={() => void api.openUrl(pageUrl)}
+              className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
+            >
+              <ArrowUpRight size={14} />
+              {t("browse.detail.open")}
+            </button>
+          </footer>
+        </aside>
+      </div>
+
+      {galleryOpen && (
+        <CivitaiGallery
+          model={model}
+          version={activeVersion}
+          versionId={galleryVersionId}
+          domain={domain}
+          maxNsfw={maxNsfw}
+          reactions={reactions}
+          reactionBusy={reactionBusy}
+          heartDeltas={heartDeltas}
+          onReactImage={onReactImage}
+          fallback={galleryFallback}
+          pending={modelPending || (feedLoading && count === 0)}
+          fallbackFailed={failed || feedFailed}
+          onOpenImage={onOpenImage}
+          onClose={() => setGalleryOpen(false)}
+          onCloseCard={onClose}
+          suspended={suspended}
+        />
+      )}
+    </div>
   );
 }
 
