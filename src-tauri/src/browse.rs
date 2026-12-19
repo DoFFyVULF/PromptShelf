@@ -1816,16 +1816,13 @@ fn version_from_value(ver: &Value) -> BrowseModelVersion {
         .and_then(scalar)
         .unwrap_or_default();
     let description = strip_html(&text(ver, "description"));
-    // Safe samples first; the gallery still honours the feed's content filter
-    // on the frontend, and a mature thumbnail should not push an SFW one out
-    // of the preview strip.
-    let mut candidates: Vec<&Value> = ver
+    // Keep the uploader's own order: it is the sequence the model page
+    // carousel shows, and the frontend still applies the content filter.
+    let images: Vec<BrowseImage> = ver
         .get("images")
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().collect())
-        .unwrap_or_default();
-    candidates.sort_by_key(|img| nsfw_level_of(img));
-    let images: Vec<BrowseImage> = candidates
+        .map(|a| a.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
         .into_iter()
         .filter_map(image_from_value)
         .take(24)

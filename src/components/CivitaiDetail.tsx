@@ -702,6 +702,14 @@ function ImageDetail({
 
 // ---------------------------------------------------------------- model
 
+/** UUID segment of a Civitai asset URL: the model API lists a version's
+ *  previews without ids, while the image feed carries them with stats. */
+function imageAssetKey(url: string): string {
+  const match =
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(url);
+  return match ? match[0].toLowerCase() : url;
+}
+
 /** `matchMedia` bound to component state so the carousel can switch between
  *  one and two slides without duplicating the track. */
 function useMediaQuery(query: string): boolean {
@@ -984,16 +992,15 @@ function ModelDetail({
   const [failed, setFailed] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
-  const [images, setImages] = useState<BrowseImage[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [imagesLoading, setImagesLoading] = useState(false);
-  const [imagesFailed, setImagesFailed] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  // The community feed is only an enrichment source now: the carousel shows
+  // the version's own previews (as on Civitai's model page), and matching feed
+  // rows lend them real ids and reaction stats.
+  const [feedImages, setFeedImages] = useState<BrowseImage[]>([]);
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedFailed, setFeedFailed] = useState(false);
   const [index, setIndex] = useState(0);
-  const [infoId, setInfoId] = useState<number | null>(null);
+  const [infoKey, setInfoKey] = useState<string | null>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
-  const versionRef = useRef(versionId);
-  versionRef.current = versionId;
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1001,11 +1008,10 @@ function ModelDetail({
     setDetail(null);
     setFailed(false);
     setVersionOpen(false);
-    setImages([]);
-    setNextCursor(null);
-    setImagesLoading(false);
-    setLoadingMore(false);
-    setInfoId(null);
+    setFeedImages([]);
+    setFeedLoading(false);
+    setFeedFailed(false);
+    setInfoKey(null);
     setIndex(0);
     browseApi
       .model(item.id, domain)
@@ -1029,24 +1035,20 @@ function ModelDetail({
     };
   }, [item.id, item.version_id, domain]);
 
-  // The rich feed gives real image ids, reaction counts and cursor paging.
-  // It refetches per selected version; the version's embedded previews act as
-  // an instant fallback when the feed is slow, empty or unavailable.
+  // The version's own previews paint immediately; this feed request fills in
+  // the reaction counts / real image ids once it lands.
   useEffect(() => {
     if (versionId == null) {
-      setImages([]);
-      setNextCursor(null);
-      setImagesLoading(false);
-      setImagesFailed(false);
+      setFeedImages([]);
+      setFeedLoading(false);
+      setFeedFailed(false);
       return;
     }
     let alive = true;
-    setImages([]);
-    setNextCursor(null);
-    setImagesFailed(false);
-    setImagesLoading(true);
-    setLoadingMore(false);
-    setInfoId(null);
+    setFeedImages([]);
+    setFeedFailed(false);
+    setFeedLoading(true);
+    setInfoKey(null);
     setIndex(0);
     browseApi
       .images({
@@ -1058,84 +1060,56 @@ function ModelDetail({
         nsfw: "X",
       })
       .then((page) => {
-        if (!alive) return;
-        setImages(
-          page.items.filter(
-            (img) => (Number(img.nsfw_level) || 1) <= maxNsfw,
-          ),
-        );
-        setNextCursor(page.next_cursor);
+        if (alive) setFeedImages(page.items);
       })
       .catch(() => {
-        if (alive) setImagesFailed(true);
+        if (alive) setFeedFailed(true);
       })
       .finally(() => {
-        if (alive) setImagesLoading(false);
+        if (alive) setFeedLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [versionId, domain, maxNsfw]);
-
-  const loadMore = useCallback(async () => {
-    if (
-      loadingMore ||
-      imagesLoading ||
-      !nextCursor ||
-      versionId == null ||
-      images.length === 0
-    ) {
-      return;
-    }
-    const cursor = nextCursor;
-    const forVersion = versionId;
-    setLoadingMore(true);
-    try {
-      const page = await browseApi.images({
-        model_version_id: forVersion,
-        domain,
-        cursor,
-        limit: 100,
-        sort: "Most Reactions",
-        period: "AllTime",
-        nsfw: "X",
-      });
-      if (versionRef.current !== forVersion) return;
-      setImages((prev) => {
-        const seen = new Set(prev.map((i) => i.id));
-        const extra = page.items.filter(
-          (i) =>
-            !seen.has(i.id) && (Number(i.nsfw_level) || 1) <= maxNsfw,
-        );
-        return [...prev, ...extra];
-      });
-      setNextCursor(page.next_cursor);
-    } catch {
-      if (versionRef.current === forVersion) setNextCursor(null);
-    } finally {
-      if (versionRef.current === forVersion) setLoadingMore(false);
-    }
-  }, [
-    loadingMore,
-    imagesLoading,
-    nextCursor,
-    versionId,
-    images.length,
-    domain,
-    maxNsfw,
-  ]);
+  }, [versionId, domain]);
 
   const versions = detail?.versions ?? [];
   const activeVersion = versions.find((v) => v.id === versionId) ?? null;
   const model = detail?.model ?? item;
-  const fallback = useMemo(() => {
+  const feedByKey = useMemo(() => {
+    const map = new Map<string, BrowseImage>();
+    for (const img of feedImages) {
+      const key = imageAssetKey(img.full_url || img.url);
+      if (!map.has(key)) map.set(key, img);
+    }
+    return map;
+  }, [feedImages]);
+  const previews = useMemo(() => {
     const source =
       activeVersion && activeVersion.images.length > 0
         ? activeVersion.images
         : detail?.gallery ?? [];
-    return source.filter((img) => (Number(img.nsfw_level) || 1) <= maxNsfw);
-  }, [activeVersion, detail, maxNsfw]);
-  const shown = images.length > 0 ? images : fallback;
+    const own = source.filter(
+      (img) => (Number(img.nsfw_level) || 1) <= maxNsfw,
+    );
+    if (own.length > 0) return own;
+    // When the content filter hides every uploaded preview, keep the gallery
+    // usable with the community feed, stills before videos.
+    return feedImages
+      .filter((img) => (Number(img.nsfw_level) || 1) <= maxNsfw)
+      .sort(
+        (a, b) =>
+          Number(a.media_type === "video") - Number(b.media_type === "video"),
+      );
+  }, [activeVersion, detail, feedImages, maxNsfw]);
+  const shown = useMemo(
+    () =>
+      previews.map(
+        (img) =>
+          feedByKey.get(imageAssetKey(img.full_url || img.url)) ?? img,
+      ),
+    [previews, feedByKey],
+  );
   const count = shown.length;
   const maxStart = Math.max(0, count - perView);
   const start = Math.min(index, maxStart);
@@ -1161,29 +1135,9 @@ function ModelDetail({
     return () => ro.disconnect();
   }, [count > 0, perView]);
 
-  useEffect(() => {
-    if (
-      images.length === 0 ||
-      !nextCursor ||
-      loadingMore ||
-      imagesLoading
-    ) {
-      return;
-    }
-    if (start + perView >= images.length - 3) void loadMore();
-  }, [
-    start,
-    perView,
-    images.length,
-    nextCursor,
-    loadingMore,
-    imagesLoading,
-    loadMore,
-  ]);
-
   const go = useCallback(
     (dir: 1 | -1) => {
-      setInfoId(null);
+      setInfoKey(null);
       setIndex((i) => {
         const limit = Math.max(0, count - perView);
         const current = Math.min(i, limit);
@@ -1231,10 +1185,9 @@ function ModelDetail({
   const pickVersion = (id: number) => {
     setVersionId(id);
     setVersionOpen(false);
-    setImages([]);
-    setNextCursor(null);
-    setImagesFailed(false);
-    setInfoId(null);
+    setFeedImages([]);
+    setFeedFailed(false);
+    setInfoKey(null);
     setIndex(0);
   };
 
@@ -1266,24 +1219,28 @@ function ModelDetail({
             >
               {shown.map((img, i) => {
                 const box = fitSlideBox(img, area, perView, wide);
+                const assetKey = imageAssetKey(img.full_url || img.url);
+                const rich = feedByKey.has(assetKey);
                 return (
                 <div
-                  key={img.id || `${img.url}-${i}`}
+                  key={assetKey || `${img.url}-${i}`}
                   style={{ flex: `0 0 ${100 / perView}%` }}
                   className="flex h-full min-w-0 items-center justify-center px-2 md:px-3"
                 >
                   <GallerySlide
                     image={img}
                     eager={i < perView + 1}
-                    rich={images.length > 0}
+                    rich={rich}
                     boxWidth={box.width}
                     boxHeight={box.height}
                     myReaction={reactions[`image:${img.id}`] ?? null}
                     busy={Boolean(reactionBusy[`image:${img.id}`])}
                     heartDelta={heartDeltas[`image:${img.id}`] ?? 0}
-                    infoOpen={infoId === img.id}
+                    infoOpen={infoKey === assetKey}
                     onToggleInfo={() =>
-                      setInfoId((prev) => (prev === img.id ? null : img.id))
+                      setInfoKey((prev) =>
+                        prev === assetKey ? null : assetKey,
+                      )
                     }
                     onOpen={() => onOpenImage(img)}
                     onReact={(reaction) => onReactImage(img.id, reaction)}
@@ -1316,10 +1273,9 @@ function ModelDetail({
               <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums">
                 {start + 1} / {count}
               </span>
-              {loadingMore && <Loader2 size={13} className="spin text-faint" />}
             </div>
           </div>
-        ) : imagesLoading || modelPending ? (
+        ) : modelPending || (feedLoading && count === 0) ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 text-faint">
             <Loader2 size={18} className="spin" />
             <span className="text-[12px]">{t("browse.detail.loadingImages")}</span>
@@ -1328,7 +1284,7 @@ function ModelDetail({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-faint">
             <ImageOff size={30} />
             <span className="text-[12px]">
-              {imagesFailed ? t("browse.detail.failed") : t("browse.detail.noImages")}
+              {feedFailed ? t("browse.detail.failed") : t("browse.detail.noImages")}
             </span>
           </div>
         )}
