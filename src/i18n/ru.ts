@@ -504,7 +504,7 @@ export const ru: Record<DictKey, string> = {
   "browse.gallery.back": "К карточке",
   "browse.gallery.failed": "Не удалось загрузить галерею.",
   "browse.gallery.empty": "Изображения не найдены",
-  "browse.gallery.emptyHint": "Попробуйте другую сортировку или период.",
+  "browse.gallery.emptyHint": "Попробуйте изменить фильтры.",
   "browse.gallery.slideOf": "Изображение {i} из {n}",
   "browse.detail.loading": "Загружаю подробности…",
   "browse.detail.failed": "Не удалось загрузить подробности.",

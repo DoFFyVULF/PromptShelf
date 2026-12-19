@@ -504,7 +504,7 @@ export const en = {
   "browse.gallery.back": "Back to card",
   "browse.gallery.failed": "Couldn't load the gallery.",
   "browse.gallery.empty": "No images found",
-  "browse.gallery.emptyHint": "Try another sort or period.",
+  "browse.gallery.emptyHint": "Try different filters.",
   "browse.gallery.slideOf": "Image {i} of {n}",
   "browse.detail.loading": "Loading details…",
   "browse.detail.failed": "Couldn't load the details.",

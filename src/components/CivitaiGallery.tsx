@@ -14,10 +14,13 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  FileJson,
   Heart,
   ImageOff,
+  Images,
   Loader2,
   RefreshCw,
+  Video,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -38,6 +41,13 @@ import {
 
 const DEFAULT_SORT = "Most Reactions";
 const DEFAULT_PERIOD = "AllTime";
+const DEFAULT_MEDIA = "";
+const DEFAULT_META_ONLY = false;
+const MEDIA_OPTIONS = [
+  { value: "", key: "browse.media.all" },
+  { value: "image", key: "browse.media.images" },
+  { value: "video", key: "browse.media.videos" },
+] as const;
 const PAGE_LIMIT = 100;
 const MAX_STAGGERED_CARDS = 12;
 const MAX_DOTS = 8;
@@ -96,6 +106,8 @@ export function CivitaiGallery({
 
   const [sort, setSort] = useState(DEFAULT_SORT);
   const [period, setPeriod] = useState(DEFAULT_PERIOD);
+  const [media, setMedia] = useState<string>(DEFAULT_MEDIA);
+  const [metaOnly, setMetaOnly] = useState(DEFAULT_META_ONLY);
   const [cache, setCache] = useState<Record<string, BrowseImage[]>>({});
   const [failedKeys, setFailedKeys] = useState<Record<string, boolean>>({});
   const [attempt, setAttempt] = useState(0);
@@ -110,8 +122,14 @@ export function CivitaiGallery({
   const closingRef = useRef(false);
 
   const key =
-    versionId == null ? null : `${versionId}|${domain}|${sort}|${period}`;
-  const isDefault = sort === DEFAULT_SORT && period === DEFAULT_PERIOD;
+    versionId == null
+      ? null
+      : `${versionId}|${domain}|${sort}|${period}|${media || "all"}|${metaOnly ? "meta" : "any"}`;
+  const isDefault =
+    sort === DEFAULT_SORT &&
+    period === DEFAULT_PERIOD &&
+    media === DEFAULT_MEDIA &&
+    metaOnly === DEFAULT_META_ONLY;
   const awaitingVersion = versionId == null && pending;
   const loading =
     key != null ? cache[key] === undefined && !failedKeys[key] : awaitingVersion;
@@ -129,6 +147,8 @@ export function CivitaiGallery({
         limit: PAGE_LIMIT,
         sort,
         period,
+        media_type: media || null,
+        meta_only: metaOnly || null,
         nsfw: "X",
       })
       .then((page) => {
@@ -142,7 +162,7 @@ export function CivitaiGallery({
     };
     // `cache` is read as a guard only; adding it would re-run after every write.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, versionId, domain, sort, period, attempt]);
+  }, [key, versionId, domain, sort, period, media, metaOnly, attempt]);
 
   const fetched = useMemo(() => {
     if (key == null) return EMPTY_IMAGES;
@@ -414,9 +434,22 @@ export function CivitaiGallery({
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
+  const selectMedia = (next: string) => {
+    if (next === media) return;
+    setMedia(next);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  const toggleMetaOnly = () => {
+    setMetaOnly((prev) => !prev);
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
   const resetFilters = () => {
     setSort(DEFAULT_SORT);
     setPeriod(DEFAULT_PERIOD);
+    setMedia(DEFAULT_MEDIA);
+    setMetaOnly(DEFAULT_META_ONLY);
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
@@ -470,6 +503,31 @@ export function CivitaiGallery({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <div
             role="group"
+            aria-label={t("browse.filter.media")}
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+          >
+            <span className="mr-0.5 text-[10.5px] font-semibold tracking-[0.14em] text-faint uppercase">
+              {t("browse.filter.media")}
+            </span>
+            {MEDIA_OPTIONS.map((option) => (
+              <FilterChip
+                key={option.value || "all"}
+                active={option.value === media}
+                onClick={() => selectMedia(option.value)}
+                icon={
+                  option.value === "image" ? (
+                    <Images size={12} />
+                  ) : option.value === "video" ? (
+                    <Video size={12} />
+                  ) : undefined
+                }
+              >
+                {t(option.key)}
+              </FilterChip>
+            ))}
+          </div>
+          <div
+            role="group"
             aria-label={t("browse.filter.sort")}
             className="flex min-w-0 flex-wrap items-center gap-1.5"
           >
@@ -503,6 +561,23 @@ export function CivitaiGallery({
                 {t(PERIOD_KEYS[option])}
               </FilterChip>
             ))}
+          </div>
+          <div
+            role="group"
+            aria-label={t("browse.filter.modifiers")}
+            className="flex min-w-0 flex-wrap items-center gap-1.5"
+          >
+            <span className="mr-0.5 text-[10.5px] font-semibold tracking-[0.14em] text-faint uppercase">
+              {t("browse.filter.modifiers")}
+            </span>
+            <FilterChip
+              active={metaOnly}
+              onClick={toggleMetaOnly}
+              icon={<FileJson size={12} />}
+              title={t("browse.mod.metaOnly.hint")}
+            >
+              {t("browse.mod.metaOnly")}
+            </FilterChip>
           </div>
           <div className="ml-auto flex h-7 min-w-7 items-center justify-end">
             {loading ? (
@@ -612,10 +687,14 @@ export function CivitaiGallery({
 function FilterChip({
   active,
   onClick,
+  icon,
+  title,
   children,
 }: {
   active: boolean;
   onClick: () => void;
+  icon?: ReactNode;
+  title?: string;
   children: ReactNode;
 }) {
   return (
@@ -623,12 +702,14 @@ function FilterChip({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={`inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-150 ${
+      title={title}
+      className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-150 ${
         active
           ? "border-action/50 bg-action/12 text-action"
           : "border-hairline bg-canvas/40 text-muted hover:border-line-hover hover:text-ink"
       }`}
     >
+      {icon}
       {children}
     </button>
   );
