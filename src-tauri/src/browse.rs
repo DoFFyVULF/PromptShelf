@@ -158,6 +158,13 @@ pub struct BrowseModelVersion {
     pub format: String,
     /// The version's own changelog/notes (plain text, capped).
     pub description: String,
+    /// Training steps / epochs as shown on the CivitAI model page (absent
+    /// when the version does not publish them).
+    pub training_steps: Option<i64>,
+    pub training_epochs: Option<i64>,
+    /// Usage tips ("Strength: 1.5", "Clip skip: 2", …) derived from the
+    /// version's settings block; empty when the site lists none.
+    pub usage_tips: Vec<MetaItem>,
     pub images: Vec<BrowseImage>,
 }
 
@@ -624,14 +631,24 @@ fn get_trpc_json_with_retry(
 /// carries each version's `settings` and `trainedWords`, which the Lora import
 /// needs for usage tips and trigger words.
 pub(crate) fn fetch_model_trpc(id: i64, api_key: &str) -> Result<Value, String> {
+    fetch_model_trpc_for(id, api_key, None)
+}
+
+/// Same site payload for a chosen Explore domain. Kept separate so the
+/// browse detail can stay on `.red` when the user picked it.
+pub(crate) fn fetch_model_trpc_for(
+    id: i64,
+    api_key: &str,
+    domain: Option<&str>,
+) -> Result<Value, String> {
     let input = json!({ "json": { "id": id, "excludeTrainingData": true } });
     let path = format!("/api/trpc/model.getById?input={}", enc(&input.to_string()));
     let agent = semantic_agent();
-    match get_trpc_json_with_retry(&agent, None, &path, api_key) {
+    match get_trpc_json_with_retry(&agent, domain, &path, api_key) {
         Ok(v) => trpc_result_payload(&v),
         // a stored key that the site rejects must not break the anonymous read
         Err(err) if err == "CIVITAI_AUTH" && !api_key.is_empty() => {
-            let v = get_trpc_json_with_retry(&agent, None, &path, "")?;
+            let v = get_trpc_json_with_retry(&agent, domain, &path, "")?;
             trpc_result_payload(&v)
         }
         Err(err) => Err(err),
@@ -734,6 +751,13 @@ fn int(v: &Value, key: &str) -> i64 {
         .and_then(|n| n.as_i64())
         .or_else(|| v.get(key).and_then(|n| n.as_f64()).map(|n| n as i64))
         .unwrap_or(0)
+}
+
+fn int_opt(v: &Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(|n| {
+        n.as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64))
+    })
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -1802,8 +1826,9 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
 
 /// One entry of a model's version list: the metadata the modal's version
 /// switcher needs (base model, file summary, changelog) plus preview images
-/// that double as an instant fallback before the rich image feed arrives.
-fn version_from_value(ver: &Value) -> BrowseModelVersion {
+/// and the training/usage facts from the site's own model payload that the
+/// public REST response omits.
+fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
     let files = ver.get("files").and_then(|x| x.as_array());
     let primary = files.and_then(|list| {
         list.iter()
@@ -1816,6 +1841,27 @@ fn version_from_value(ver: &Value) -> BrowseModelVersion {
         .and_then(scalar)
         .unwrap_or_default();
     let description = strip_html(&text(ver, "description"));
+    // The tRPC payload carries the number the site prints, including legacy
+    // rows that only stored it under trainingDetails.params.
+    let positive = |n: Option<i64>| n.filter(|v| *v > 0);
+    let training_steps = meta.and_then(|m| {
+        positive(int_opt(m, "steps").or_else(|| {
+            m.pointer("/trainingDetails/params/steps")
+                .and_then(Value::as_i64)
+        }))
+    });
+    let training_epochs = meta.and_then(|m| {
+        positive(int_opt(m, "epochs").or_else(|| {
+            m.pointer("/trainingDetails/params/epochs")
+                .and_then(Value::as_i64)
+        }))
+    });
+    let usage_tips = meta
+        .map(crate::civitai::usage_tip_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| MetaItem { k, v })
+        .collect();
     // Keep the uploader's own order: it is the sequence the model page
     // carousel shows, and the frontend still applies the content filter.
     let images: Vec<BrowseImage> = ver
@@ -1843,13 +1889,28 @@ fn version_from_value(ver: &Value) -> BrowseModelVersion {
         size_kb,
         format,
         description: description.chars().take(1200).collect(),
+        training_steps,
+        training_epochs,
+        usage_tips,
         images,
     }
 }
 
 fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModelDetail, String> {
+    let key = api_key(dir);
     let path = format!("/api/v1/models/{id}");
-    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
+    // The public REST response has no steps/settings; enrich it with the
+    // site's own model payload. Fetch both in parallel so the modal's first
+    // paint never waits for the tRPC round-trip; a tRPC failure only drops
+    // the training/usage facts, never the model itself.
+    let (rest, meta) = std::thread::scope(|scope| {
+        let trpc_key = key.as_str();
+        let task = scope.spawn(move || fetch_model_trpc_for(id, trpc_key, domain).ok());
+        let rest = get_json(&agent(domain), domain, &path, &key);
+        let meta = task.join().unwrap_or(None);
+        (rest, meta)
+    });
+    let v = rest?;
     let model =
         model_from_value(&v, host(domain)).ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
     let description = strip_html(&text(&v, "description"));
@@ -1857,7 +1918,10 @@ fn model_detail(dir: &Path, id: i64, domain: Option<&str>) -> Result<BrowseModel
     let mut gallery: Vec<BrowseImage> = Vec::new();
     if let Some(list) = v.get("modelVersions").and_then(|x| x.as_array()) {
         for ver in list {
-            let version = version_from_value(ver);
+            let trpc_ver = meta
+                .as_ref()
+                .and_then(|d| crate::civitai::trpc_version(d, ver));
+            let version = version_from_value(ver, trpc_ver);
             // The detail gallery is a strip of the version's own renders; cap
             // it so a model with 200 samples does not blow up the payload.
             for img in version.images.iter().take(6) {
@@ -2275,7 +2339,7 @@ mod tests {
                 "height": 200
             }]
         });
-        let v = version_from_value(&ver);
+        let v = version_from_value(&ver, None);
         assert_eq!(v.id, 3501136);
         assert_eq!(v.name, "V7 BF16");
         assert_eq!(v.base_model, "Flux.1 D");
@@ -2284,7 +2348,53 @@ mod tests {
         assert_eq!(v.size_kb, Some(111649.68));
         assert_eq!(v.format, "SafeTensor");
         assert_eq!(v.description, "Better at handling character LoRA");
+        assert_eq!(v.training_steps, None);
+        assert_eq!(v.training_epochs, None);
+        assert!(v.usage_tips.is_empty());
         assert_eq!(v.images.len(), 1);
+    }
+
+    #[test]
+    fn model_versions_merge_training_and_usage_facts_from_trpc() {
+        let ver = json!({ "id": 3282797, "name": "Krea2-v2.0" });
+        let meta = json!({
+            "id": 3282797,
+            "steps": 3000,
+            "settings": { "strength": 1.5, "minStrength": 0, "maxStrength": 2 }
+        });
+        let v = version_from_value(&ver, Some(&meta));
+        assert_eq!(v.training_steps, Some(3000));
+        assert_eq!(v.training_epochs, None);
+        assert_eq!(v.usage_tips.len(), 1);
+        assert_eq!(v.usage_tips[0].k, "Strength");
+        assert_eq!(v.usage_tips[0].v, "1.5");
+    }
+
+    /// Live check: the Explore detail merges the site's training steps/epochs
+    /// and settings tips for the example model's versions.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_model_detail_reads_training_and_usage_tips() {
+        let dir = std::env::temp_dir().join("promptshelf-browse-model-detail-live");
+        std::fs::create_dir_all(&dir).unwrap();
+        let detail = model_detail(&dir, 2751876, None).expect("model detail");
+        let version = detail
+            .versions
+            .iter()
+            .find(|v| v.id == 3282797)
+            .expect("version 3282797");
+        assert_eq!(version.training_steps, Some(3000));
+        assert_eq!(version.training_epochs, None);
+        assert_eq!(version.usage_tips.len(), 1);
+        assert_eq!(version.usage_tips[0].k, "Strength");
+        assert_eq!(version.usage_tips[0].v, "1.5");
+        let epochs = detail
+            .versions
+            .iter()
+            .find(|v| v.id == 3504153)
+            .expect("version 3504153");
+        assert_eq!(epochs.training_steps, Some(3000));
+        assert_eq!(epochs.training_epochs, Some(10));
     }
 
     #[test]
