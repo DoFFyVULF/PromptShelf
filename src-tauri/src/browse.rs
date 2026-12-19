@@ -675,6 +675,24 @@ fn param(params: &mut Vec<String>, key: &str, value: Option<&str>) {
     }
 }
 
+/// Array filters arrive from the UI as a comma-joined string. Civitai expects
+/// them as repeated query keys (`baseModels=A&baseModels=B`); sending one
+/// comma-encoded value makes `/models` match nothing at all.
+fn multi_values(value: Option<&str>) -> Vec<&str> {
+    value
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+fn multi_param(params: &mut Vec<String>, key: &str, value: Option<&str>) {
+    for v in multi_values(value) {
+        params.push(format!("{key}={}", enc(v)));
+    }
+}
+
 fn flag(params: &mut Vec<String>, key: &str, value: Option<bool>) {
     if let Some(v) = value {
         params.push(format!("{key}={v}"));
@@ -1326,13 +1344,9 @@ fn semantic_search_payload(q: &ImageQuery) -> Value {
         }
         _ => {}
     }
-    if let Some(base) = q
-        .base_model
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        body.insert("baseModels".into(), json!([base]));
+    let base_models = multi_values(q.base_model.as_deref());
+    if !base_models.is_empty() {
+        body.insert("baseModels".into(), json!(base_models));
     }
     let tags: Vec<&str> = q
         .tag
@@ -1501,7 +1515,7 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     param(&mut params, "sort", q.sort.as_deref());
     param(&mut params, "period", q.period.as_deref());
     param(&mut params, "nsfw", q.nsfw.as_deref());
-    param(&mut params, "baseModels", q.base_model.as_deref());
+    multi_param(&mut params, "baseModels", q.base_model.as_deref());
     param(&mut params, "type", q.media_type.as_deref());
     let requested_tags: Vec<&str> = q
         .tag
@@ -1740,7 +1754,7 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
         _ => None,
     };
     param(&mut params, "nsfw", nsfw);
-    param(&mut params, "baseModels", q.base_model.as_deref());
+    multi_param(&mut params, "baseModels", q.base_model.as_deref());
     param(&mut params, "types", q.model_type.as_deref());
     param(&mut params, "query", q.query.as_deref());
     // `/models` accepts one tag at a time; use the first for the request and
@@ -2205,6 +2219,29 @@ mod tests {
         assert!(params.is_empty());
         model_version_filter(&mut params, Some(3501136));
         assert_eq!(params, vec!["modelVersionId=3501136"]);
+    }
+
+    #[test]
+    fn multi_base_models_become_repeated_query_keys() {
+        let mut params = Vec::new();
+        multi_param(&mut params, "baseModels", Some("SDXL 1.0, Flux.1 D"));
+        assert_eq!(
+            params,
+            vec!["baseModels=SDXL%201.0", "baseModels=Flux.1%20D"]
+        );
+        let mut empty = Vec::new();
+        multi_param(&mut empty, "baseModels", Some(" , "));
+        assert!(empty.is_empty());
+
+        let q = ImageQuery {
+            query: Some("red".into()),
+            base_model: Some("SDXL 1.0,Flux.1 D".into()),
+            ..ImageQuery::default()
+        };
+        assert_eq!(
+            semantic_search_payload(&q)["baseModels"],
+            json!(["SDXL 1.0", "Flux.1 D"])
+        );
     }
 
     #[test]
