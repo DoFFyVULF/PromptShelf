@@ -43,6 +43,7 @@ import {
   type BrowseImageDetail,
   type BrowseModel,
   type BrowseModelDetail,
+  type BrowsePaidAccess,
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { CivitaiGallery } from "./CivitaiGallery";
@@ -827,6 +828,95 @@ function formatFileSize(kb: number): string {
   }
   if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
   return `${Math.round(kb)} KB`;
+}
+
+/** CivitAI charges for some creators' models in Buzz. The price rides in an
+ *  Action Blue capsule — the card's one accent — with the pre-sale list price
+ *  struck through beside it while a creator sale runs. Stacked in the version
+ *  selector so the version name keeps its room; compact in the version rows. */
+function PriceTag({
+  access,
+  compact = false,
+  stacked = false,
+}: {
+  access: BrowsePaidAccess;
+  compact?: boolean;
+  stacked?: boolean;
+}) {
+  const { t, lang, formatDate } = useI18n();
+  const fmt = INTEGER_FORMATTERS[lang] ?? INTEGER_FORMATTERS.en;
+  const price = fmt.format(access.price);
+  const old =
+    access.list_price != null && access.list_price > access.price
+      ? fmt.format(access.list_price)
+      : null;
+  const pct =
+    access.discount_percent != null && access.discount_percent > 0
+      ? access.discount_percent
+      : null;
+  const saleEnds = access.sale_ends_at ? formatDate(access.sale_ends_at) : "";
+  const saleNote = !old
+    ? ""
+    : pct
+      ? saleEnds
+        ? t("browse.detail.priceSalePctUntil", { pct, date: saleEnds })
+        : t("browse.detail.priceSalePct", { pct })
+      : saleEnds
+        ? t("browse.detail.priceSaleUntil", { date: saleEnds })
+        : "";
+  const tip = [
+    access.ends_at
+      ? t("browse.detail.priceTipUntil", {
+          price,
+          date: formatDate(access.ends_at),
+        })
+      : t("browse.detail.priceTipPermanent", { price }),
+    old ? t("browse.detail.priceWas", { price: old }) : "",
+    saleNote,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <span
+      title={tip}
+      className={
+        stacked
+          ? "flex shrink-0 flex-col items-end gap-0.5"
+          : "inline-flex shrink-0 items-center gap-1.5"
+      }
+    >
+      {old && (
+        <>
+          <s
+            aria-hidden
+            className={`leading-none text-muted tabular-nums ${
+              compact ? "text-[10px]" : "text-[10.5px]"
+            }`}
+          >
+            {old}
+          </s>
+          <span className="sr-only">
+            {t("browse.detail.priceWas", { price: old })}
+          </span>
+        </>
+      )}
+      <span
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-action/20 bg-action/10 leading-none font-semibold text-action tabular-nums ${
+          compact ? "px-1.5 py-1 text-[10.5px]" : "px-2 py-1 text-[11px]"
+        }`}
+      >
+        <Zap
+          size={compact ? 10 : 11}
+          strokeWidth={2.4}
+          fill="currentColor"
+          aria-hidden
+        />
+        <span>{price}</span>
+        <span className="text-[10px] font-medium">Buzz</span>
+      </span>
+    </span>
+  );
 }
 
 const REACTION_EMOJI: Record<BuzzReaction, string> = {
@@ -1631,6 +1721,9 @@ function ModelDetail({
                     </span>
                   </span>
                 </span>
+                {activeVersion.paid_access && (
+                  <PriceTag access={activeVersion.paid_access} stacked />
+                )}
                 <ChevronDown
                   size={15}
                   aria-hidden
@@ -1695,6 +1788,9 @@ function ModelDetail({
                               <span>{compactCount(v.downloads)} ↓</span>
                             </span>
                           </span>
+                          {v.paid_access && (
+                            <PriceTag access={v.paid_access} compact />
+                          )}
                           {selected && (
                             <Check
                               size={14}
