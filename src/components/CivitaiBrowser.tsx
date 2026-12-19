@@ -24,6 +24,10 @@ import { useI18n, type DictKey } from "../i18n";
 import {
   browseApi,
   compactCount,
+  IMAGE_SORT_KEYS,
+  IMAGE_SORTS,
+  PERIOD_KEYS,
+  PERIODS,
   type BrowseDomain,
   type BrowseEnums,
   type BrowseImage,
@@ -77,14 +81,6 @@ const EASE = [0.32, 0.72, 0, 1] as const;
 // full catalogue now. The Rust client already adds the headers .red expects.
 const BROWSE_DOMAIN: BrowseDomain = "red";
 
-const IMAGE_SORTS = [
-  "Most Reactions",
-  "Most Comments",
-  "Most Collected",
-  "Newest",
-  "Oldest",
-  "Random",
-];
 const MODEL_SORTS = [
   "Highest Rated",
   "Most Downloaded",
@@ -95,7 +91,6 @@ const MODEL_SORTS = [
   "Newest",
   "Oldest",
 ];
-const PERIODS = ["AllTime", "Year", "Month", "Week", "Day"];
 const NSFW_LEVELS = ["None", "Soft", "Mature", "X"];
 const FALLBACK_TYPES = [
   "Checkpoint",
@@ -244,14 +239,6 @@ function writeBrowseFilters(state: BrowseFilterState): void {
   }
 }
 
-const IMAGE_SORT_KEYS: Record<string, DictKey> = {
-  "Most Reactions": "browse.sort.mostReactions",
-  "Most Comments": "browse.sort.mostComments",
-  "Most Collected": "browse.sort.mostCollected",
-  Newest: "browse.sort.newest",
-  Oldest: "browse.sort.oldest",
-  Random: "browse.sort.random",
-};
 const MODEL_SORT_KEYS: Record<string, DictKey> = {
   "Highest Rated": "browse.sort.highestRated",
   "Most Downloaded": "browse.sort.mostDownloaded",
@@ -261,13 +248,6 @@ const MODEL_SORT_KEYS: Record<string, DictKey> = {
   "Most Images": "browse.sort.mostImages",
   Newest: "browse.sort.newest",
   Oldest: "browse.sort.oldest",
-};
-const PERIOD_KEYS: Record<string, DictKey> = {
-  AllTime: "browse.period.allTime",
-  Year: "browse.period.year",
-  Month: "browse.period.month",
-  Week: "browse.period.week",
-  Day: "browse.period.day",
 };
 const NSFW_KEYS: Record<string, DictKey> = {
   None: "browse.nsfw.none",

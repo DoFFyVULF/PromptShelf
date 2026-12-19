@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DictKey } from "../i18n";
 
 /** Which Civitai host the Explore view reads from: the SFW-oriented .com or
  *  the full-catalogue .red mirror. The Rust client adds the browser headers
@@ -136,6 +137,34 @@ export interface BrowseModelDetail {
   versions: BrowseModelVersion[];
   gallery: BrowseImage[];
 }
+
+/** Image feed controls: shared by Explore's filter sheet and the model
+ *  gallery so both read the same sort and period vocabulary. */
+export const IMAGE_SORTS = [
+  "Most Reactions",
+  "Most Comments",
+  "Most Collected",
+  "Newest",
+  "Oldest",
+  "Random",
+];
+export const PERIODS = ["AllTime", "Year", "Month", "Week", "Day"];
+
+export const IMAGE_SORT_KEYS: Record<string, DictKey> = {
+  "Most Reactions": "browse.sort.mostReactions",
+  "Most Comments": "browse.sort.mostComments",
+  "Most Collected": "browse.sort.mostCollected",
+  Newest: "browse.sort.newest",
+  Oldest: "browse.sort.oldest",
+  Random: "browse.sort.random",
+};
+export const PERIOD_KEYS: Record<string, DictKey> = {
+  AllTime: "browse.period.allTime",
+  Year: "browse.period.year",
+  Month: "browse.period.month",
+  Week: "browse.period.week",
+  Day: "browse.period.day",
+};
 
 export interface BrowseEnums {
   model_types: string[];
