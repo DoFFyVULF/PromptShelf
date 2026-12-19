@@ -145,6 +145,20 @@ pub struct BrowseModelPage {
 }
 
 #[derive(Serialize, Clone)]
+pub struct BrowsePaidAccess {
+    /// Current price for download access, in Buzz.
+    pub price: i64,
+    /// Pre-sale list price while a creator sale is running.
+    pub list_price: Option<i64>,
+    /// Percent off while the sale is percent-based (40 → −40%).
+    pub discount_percent: Option<i64>,
+    /// RFC3339 end of the sale; empty when open-ended or there is no sale.
+    pub sale_ends_at: String,
+    /// RFC3339 end of the access window; empty for permanent access.
+    pub ends_at: String,
+}
+
+#[derive(Serialize, Clone)]
 pub struct BrowseModelVersion {
     pub id: i64,
     pub name: String,
@@ -158,6 +172,8 @@ pub struct BrowseModelVersion {
     pub format: String,
     /// The version's own changelog/notes (plain text, capped).
     pub description: String,
+    /// Creator-charged download access (Buzz price), when the version is paid.
+    pub paid_access: Option<BrowsePaidAccess>,
     /// Training steps / epochs as shown on the CivitAI model page (absent
     /// when the version does not publish them).
     pub training_steps: Option<i64>,
@@ -1824,6 +1840,53 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     })
 }
 
+/// Creator-charged download access. The public REST payload only says whether
+/// a version is paid; the Buzz price and any running sale live in the site's
+/// tRPC payload under `paidAccess.terms` / `paidAccess.sale`.
+fn paid_access_of(meta: Option<&Value>) -> Option<BrowsePaidAccess> {
+    let access = meta?
+        .get("paidAccess")
+        .filter(|v| v.is_object())?;
+    let terms = access.get("terms").filter(|v| v.is_object());
+    let sale = access.get("sale").filter(|v| v.is_object());
+    let price_of = |t: &Value| {
+        t.get("download")
+            .and_then(|d| int_opt(d, "price"))
+            .filter(|p| *p > 0)
+    };
+    let price = terms
+        .and_then(price_of)
+        .or_else(|| sale.and_then(|s| s.get("buyerTerms")).and_then(price_of))?;
+    let list_price = sale
+        .and_then(|s| s.get("listTerms"))
+        .and_then(price_of)
+        .filter(|p| *p > price);
+    let discount_percent = sale.and_then(|s| {
+        // Only percent sales can print a "−N%" label; fixed-amount sales
+        // still show the struck list price.
+        if text(s, "discountType").eq_ignore_ascii_case("Percent") {
+            int_opt(s, "discountAmount").filter(|d| *d > 0 && *d < 100)
+        } else {
+            None
+        }
+    });
+    let sale_ends_at = sale
+        .and_then(|s| s.get("endsAt"))
+        .and_then(scalar)
+        .unwrap_or_default();
+    let ends_at = access
+        .get("endsAt")
+        .and_then(scalar)
+        .unwrap_or_default();
+    Some(BrowsePaidAccess {
+        price,
+        list_price,
+        discount_percent,
+        sale_ends_at,
+        ends_at,
+    })
+}
+
 /// One entry of a model's version list: the metadata the modal's version
 /// switcher needs (base model, file summary, changelog) plus preview images
 /// and the training/usage facts from the site's own model payload that the
@@ -1889,6 +1952,7 @@ fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
         size_kb,
         format,
         description: description.chars().take(1200).collect(),
+        paid_access: paid_access_of(meta),
         training_steps,
         training_epochs,
         usage_tips,
@@ -2351,7 +2415,64 @@ mod tests {
         assert_eq!(v.training_steps, None);
         assert_eq!(v.training_epochs, None);
         assert!(v.usage_tips.is_empty());
+        assert!(v.paid_access.is_none());
         assert_eq!(v.images.len(), 1);
+    }
+
+    #[test]
+    fn model_versions_carry_paid_access_price_and_sale() {
+        // Shape of the tRPC version's `paidAccess`: the current Buzz price
+        // sits under `terms`, the struck-through list price under the sale.
+        let meta = json!({
+            "id": 3086841,
+            "paidAccess": {
+                "endsAt": null,
+                "timeframeDays": null,
+                "terms": { "download": { "price": 2664 }, "generation": { "free": true }, "acceptsBlueBuzz": true },
+                "sale": {
+                    "listTerms": { "download": { "price": 4440 } },
+                    "buyerTerms": { "download": { "price": 2664 } },
+                    "endsAt": "2027-01-01T00:00:00.000Z",
+                    "discountType": "Percent",
+                    "discountAmount": 40
+                }
+            }
+        });
+        let paid = version_from_value(&json!({ "id": 3086841 }), Some(&meta))
+            .paid_access
+            .expect("paid access");
+        assert_eq!(paid.price, 2664);
+        assert_eq!(paid.list_price, Some(4440));
+        assert_eq!(paid.discount_percent, Some(40));
+        assert_eq!(paid.sale_ends_at, "2027-01-01T00:00:00.000Z");
+        assert_eq!(paid.ends_at, "");
+    }
+
+    #[test]
+    fn model_versions_treat_free_and_malformed_access_as_unpaid() {
+        let free = json!({ "paidAccess": null });
+        assert!(version_from_value(&json!({ "id": 1 }), Some(&free)).paid_access.is_none());
+        // A zero price is not a price; a sale must actually lower the list price.
+        let zero = json!({
+            "paidAccess": { "terms": { "download": { "price": 0 } } }
+        });
+        assert!(version_from_value(&json!({ "id": 2 }), Some(&zero)).paid_access.is_none());
+        let fixed = json!({
+            "paidAccess": {
+                "terms": { "download": { "price": 900 } },
+                "sale": {
+                    "listTerms": { "download": { "price": 800 } },
+                    "discountType": "Fixed",
+                    "discountAmount": 100
+                }
+            }
+        });
+        let paid = version_from_value(&json!({ "id": 3 }), Some(&fixed))
+            .paid_access
+            .expect("paid access");
+        assert_eq!(paid.price, 900);
+        assert_eq!(paid.list_price, None);
+        assert_eq!(paid.discount_percent, None);
     }
 
     #[test]
