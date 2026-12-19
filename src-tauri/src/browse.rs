@@ -1755,7 +1755,7 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
     };
     param(&mut params, "nsfw", nsfw);
     multi_param(&mut params, "baseModels", q.base_model.as_deref());
-    param(&mut params, "types", q.model_type.as_deref());
+    multi_param(&mut params, "types", q.model_type.as_deref());
     param(&mut params, "query", q.query.as_deref());
     // `/models` accepts one tag at a time; use the first for the request and
     // narrow the page locally when several are selected.
@@ -2222,12 +2222,18 @@ mod tests {
     }
 
     #[test]
-    fn multi_base_models_become_repeated_query_keys() {
+    fn multi_filters_become_repeated_query_keys() {
         let mut params = Vec::new();
         multi_param(&mut params, "baseModels", Some("SDXL 1.0, Flux.1 D"));
+        multi_param(&mut params, "types", Some("Checkpoint, LORA"));
         assert_eq!(
             params,
-            vec!["baseModels=SDXL%201.0", "baseModels=Flux.1%20D"]
+            vec![
+                "baseModels=SDXL%201.0",
+                "baseModels=Flux.1%20D",
+                "types=Checkpoint",
+                "types=LORA"
+            ]
         );
         let mut empty = Vec::new();
         multi_param(&mut empty, "baseModels", Some(" , "));

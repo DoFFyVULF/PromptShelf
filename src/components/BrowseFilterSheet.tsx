@@ -345,6 +345,7 @@ export function BrowseFilterSheet({
   }, [open, onClose]);
 
   const baseValues = splitValues(values.base);
+  const typeValues = splitValues(values.type);
   const tagValues = splitValues(values.tag);
   const baseAny = options.base.find((o) => o.value === "")?.label ?? t("browse.filter.any");
   const baseList = options.base.filter((o) => o.value !== "");
@@ -550,7 +551,14 @@ export function BrowseFilterSheet({
 
                   {tab === "models" && (
                     <>
-                      <Section title={t("browse.filter.type")}>
+                      <Section
+                        title={t("browse.filter.type")}
+                        hint={
+                          typeValues.length > 0
+                            ? `${typeValues.length}`
+                            : undefined
+                        }
+                      >
                         <SearchField
                           value={typeQuery}
                           onChange={setTypeQuery}
@@ -559,9 +567,8 @@ export function BrowseFilterSheet({
                         <div className="max-h-40 overflow-y-auto overscroll-contain rounded-[10px] border border-line-soft bg-canvas/25 p-1">
                           <CheckRow
                             label={typeAny}
-                            checked={!values.type}
+                            checked={typeValues.length === 0}
                             onClick={() => onChange("type", "")}
-                            role="menuitemradio"
                           />
                           {typeFiltered.length === 0 ? (
                             <p className="px-2 py-3 text-center text-[11.5px] text-faint">
@@ -572,9 +579,10 @@ export function BrowseFilterSheet({
                               <CheckRow
                                 key={option.value}
                                 label={option.label}
-                                checked={values.type === option.value}
-                                onClick={() => onChange("type", option.value)}
-                                role="menuitemradio"
+                                checked={typeValues.includes(option.value)}
+                                onClick={() =>
+                                  toggleIn("type", values.type, option.value)
+                                }
                               />
                             ))
                           )}
