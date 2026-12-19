@@ -48,6 +48,59 @@ const MEDIA_OPTIONS = [
   { value: "image", key: "browse.media.images" },
   { value: "video", key: "browse.media.videos" },
 ] as const;
+
+interface GalleryFilters {
+  sort: string;
+  period: string;
+  media: string;
+  metaOnly: boolean;
+}
+const DEFAULT_FILTERS: GalleryFilters = {
+  sort: DEFAULT_SORT,
+  period: DEFAULT_PERIOD,
+  media: DEFAULT_MEDIA,
+  metaOnly: DEFAULT_META_ONLY,
+};
+const FILTERS_KEY = "ps-gallery-filters";
+
+function readGalleryFilters(): GalleryFilters {
+  try {
+    const raw = window.localStorage.getItem(FILTERS_KEY);
+    if (!raw) return DEFAULT_FILTERS;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return DEFAULT_FILTERS;
+    const state = saved as Record<string, unknown>;
+    return {
+      sort:
+        typeof state.sort === "string" && IMAGE_SORTS.includes(state.sort)
+          ? state.sort
+          : DEFAULT_SORT,
+      period:
+        typeof state.period === "string" && PERIODS.includes(state.period)
+          ? state.period
+          : DEFAULT_PERIOD,
+      media:
+        state.media === "image" || state.media === "video"
+          ? state.media
+          : DEFAULT_MEDIA,
+      metaOnly:
+        typeof state.metaOnly === "boolean"
+          ? state.metaOnly
+          : DEFAULT_META_ONLY,
+    };
+  } catch {
+    return DEFAULT_FILTERS;
+  }
+}
+
+function writeGalleryFilters(filters: GalleryFilters): void {
+  try {
+    window.localStorage.setItem(FILTERS_KEY, JSON.stringify(filters));
+  } catch {
+    /* private mode / full storage — filters still work for this session */
+  }
+}
+
 const PAGE_LIMIT = 100;
 const MAX_STAGGERED_CARDS = 12;
 const MAX_DOTS = 8;
@@ -104,10 +157,8 @@ export function CivitaiGallery({
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
 
-  const [sort, setSort] = useState(DEFAULT_SORT);
-  const [period, setPeriod] = useState(DEFAULT_PERIOD);
-  const [media, setMedia] = useState<string>(DEFAULT_MEDIA);
-  const [metaOnly, setMetaOnly] = useState(DEFAULT_META_ONLY);
+  const [filters, setFilters] = useState<GalleryFilters>(readGalleryFilters);
+  const { sort, period, media, metaOnly } = filters;
   const [cache, setCache] = useState<Record<string, BrowseImage[]>>({});
   const [failedKeys, setFailedKeys] = useState<Record<string, boolean>>({});
   const [attempt, setAttempt] = useState(0);
@@ -135,6 +186,11 @@ export function CivitaiGallery({
     key != null ? cache[key] === undefined && !failedKeys[key] : awaitingVersion;
   const requestFailed = key != null ? Boolean(failedKeys[key]) : false;
   const failed = key != null ? requestFailed : fallbackFailed;
+
+  // Filter choices outlive the gallery (and app restarts), like Explore's.
+  useEffect(() => {
+    writeGalleryFilters(filters);
+  }, [filters]);
 
   useEffect(() => {
     if (versionId == null || key == null) return;
@@ -424,32 +480,29 @@ export function CivitaiGallery({
 
   const selectSort = (next: string) => {
     if (next === sort) return;
-    setSort(next);
+    setFilters((prev) => ({ ...prev, sort: next }));
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const selectPeriod = (next: string) => {
     if (next === period) return;
-    setPeriod(next);
+    setFilters((prev) => ({ ...prev, period: next }));
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const selectMedia = (next: string) => {
     if (next === media) return;
-    setMedia(next);
+    setFilters((prev) => ({ ...prev, media: next }));
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const toggleMetaOnly = () => {
-    setMetaOnly((prev) => !prev);
+    setFilters((prev) => ({ ...prev, metaOnly: !prev.metaOnly }));
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const resetFilters = () => {
-    setSort(DEFAULT_SORT);
-    setPeriod(DEFAULT_PERIOD);
-    setMedia(DEFAULT_MEDIA);
-    setMetaOnly(DEFAULT_META_ONLY);
+    setFilters({ ...DEFAULT_FILTERS });
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
