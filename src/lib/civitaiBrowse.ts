@@ -166,6 +166,14 @@ export const PERIOD_KEYS: Record<string, DictKey> = {
   Day: "browse.period.day",
 };
 
+/** UUID segment of a Civitai asset URL: the model API lists a version's
+ *  previews without ids, while the image feed carries them with stats. */
+export function imageAssetKey(url: string): string {
+  const match =
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(url);
+  return match ? match[0].toLowerCase() : url;
+}
+
 export interface BrowseEnums {
   model_types: string[];
   base_models: string[];

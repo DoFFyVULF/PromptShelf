@@ -492,9 +492,53 @@ html.dark-gallery {
   filter: none;
 }
 
+/* Model gallery overlay: a card-surface room above the stage and aside.
+   While opening, a diagonal mask sweeps from the top-left to the
+   bottom-right before the mask is dropped so text renders sharp. */
+.browse-gallery {
+  background: var(--color-card);
+}
+.dark .browse-gallery {
+  background: #101012;
+}
+.browse-gallery-reveal {
+  --gallery-reveal: 0%;
+  -webkit-mask-image: linear-gradient(
+    135deg,
+    #000 calc(var(--gallery-reveal) - 14%),
+    transparent var(--gallery-reveal)
+  );
+  mask-image: linear-gradient(
+    135deg,
+    #000 calc(var(--gallery-reveal) - 14%),
+    transparent var(--gallery-reveal)
+  );
+}
+.browse-gallery-reveal [data-gallery-chrome] {
+  opacity: 0;
+}
+.browse-gallery-settled {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.browse-gallery-settled [data-gallery-chrome] {
+  opacity: 1;
+}
+.browse-gallery-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .browse-skeleton::after {
     animation: none;
+  }
+  .browse-gallery-reveal {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .browse-gallery-reveal [data-gallery-chrome] {
+    opacity: 1;
   }
 }
 
