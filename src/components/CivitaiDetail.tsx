@@ -13,6 +13,7 @@ import {
   Gauge,
   Heart,
   ImageOff,
+  Images,
   Info,
   Laugh,
   Layers,
@@ -35,6 +36,7 @@ import type { BuzzReaction } from "../lib/civitaiAccount";
 import {
   browseApi,
   compactCount,
+  imageAssetKey,
   resourceKindLabel,
   type BrowseDomain,
   type BrowseImage,
@@ -43,6 +45,7 @@ import {
   type BrowseModelDetail,
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
+import { CivitaiGallery } from "./CivitaiGallery";
 import { useToast } from "./Toasts";
 
 export type BrowseAddState = "idle" | "loading" | "added" | "inShelf" | "error";
@@ -783,14 +786,6 @@ function ImageDetail({
 
 // ---------------------------------------------------------------- model
 
-/** UUID segment of a Civitai asset URL: the model API lists a version's
- *  previews without ids, while the image feed carries them with stats. */
-function imageAssetKey(url: string): string {
-  const match =
-    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(url);
-  return match ? match[0].toLowerCase() : url;
-}
-
 /** Keep the version preview's own asset URLs (and dimensions) while borrowing
  *  the feed row's real id, reaction stats and generation metadata. */
 function withFeedMeta(own: BrowseImage, feed: BrowseImage): BrowseImage {
@@ -1111,6 +1106,10 @@ function ModelDetail({
   const [failed, setFailed] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const wasGalleryOpenRef = useRef(false);
+  const underlayRef = useRef<HTMLDivElement | null>(null);
+  const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
   // The community feed is only an enrichment source now: the carousel shows
   // the version's own previews (as on Civitai's model page), and matching feed
   // rows lend them real ids and reaction stats.
@@ -1127,6 +1126,7 @@ function ModelDetail({
     setDetail(null);
     setFailed(false);
     setVersionOpen(false);
+    setGalleryOpen(false);
     setFeedImages([]);
     setFeedLoading(false);
     setFeedFailed(false);
@@ -1267,7 +1267,7 @@ function ModelDetail({
   );
 
   useEffect(() => {
-    if (suspended) return;
+    if (suspended || galleryOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const target = e.target as HTMLElement | null;
@@ -1285,12 +1285,12 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, suspended]);
+  }, [go, suspended, galleryOpen]);
 
   // Esc closes the open version list before the modal's own Esc handler can
   // dismiss the whole card.
   useEffect(() => {
-    if (!versionOpen || suspended) return;
+    if (!versionOpen || suspended || galleryOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -1299,15 +1299,48 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [versionOpen, suspended]);
+  }, [versionOpen, suspended, galleryOpen]);
+
+  // The gallery covers the stage and aside; keep the covered card out of the
+  // tab order and accessibility tree while it is open.
+  useEffect(() => {
+    const el = underlayRef.current;
+    if (!el) return;
+    if (galleryOpen) el.setAttribute("inert", "");
+    else el.removeAttribute("inert");
+  }, [galleryOpen]);
+
+  useEffect(() => {
+    if (wasGalleryOpenRef.current && !galleryOpen) {
+      const button = galleryButtonRef.current;
+      if (button?.isConnected) button.focus({ preventScroll: true });
+    }
+    wasGalleryOpenRef.current = galleryOpen;
+  }, [galleryOpen]);
 
   const pickVersion = (id: number) => {
     setVersionId(id);
     setVersionOpen(false);
+    setGalleryOpen(false);
     setFeedImages([]);
     setFeedFailed(false);
     setInfoKey(null);
     setIndex(0);
+  };
+
+  const galleryVersionId = activeVersion?.id ?? versionId;
+  const galleryFallback = useMemo(
+    () =>
+      shown.map((image) => ({
+        image,
+        rich: feedByKey.has(imageAssetKey(image.full_url || image.url)),
+      })),
+    [shown, feedByKey],
+  );
+  const openGallery = () => {
+    setVersionOpen(false);
+    setInfoKey(null);
+    setGalleryOpen(true);
   };
 
   const pageUrl = activeVersion
@@ -1359,77 +1392,15 @@ function ModelDetail({
   const loadingStub = modelPending && !model.name;
 
   return (
-    <>
-      <div className="browse-stage relative flex min-h-[42vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
-        {count > 0 ? (
-          <div className="relative min-h-0 flex-1 overflow-hidden px-4 pt-4 pb-2 md:px-6 md:pt-5">
-            <motion.div
-              ref={trackRef}
-              className="-mx-2 flex h-full md:-mx-3"
-              animate={{ x: `${-start * (100 / perView)}%` }}
-              transition={
-                reduce
-                  ? { duration: 0 }
-                  : { type: "spring", stiffness: 300, damping: 36, mass: 0.9 }
-              }
-            >
-              {shown.map((img, i) => {
-                const box = fitFrame(area, perView, wide);
-                const assetKey = imageAssetKey(img.full_url || img.url);
-                const rich = feedByKey.has(assetKey);
-                return (
-                <div
-                  key={assetKey || `${img.url}-${i}`}
-                  style={{ flex: `0 0 ${100 / perView}%` }}
-                  className="flex h-full min-w-0 items-center justify-center px-2 md:px-3"
-                >
-                  <GallerySlide
-                    image={img}
-                    eager={i < perView + 1}
-                    rich={rich}
-                    boxWidth={box.width}
-                    boxHeight={box.height}
-                    myReaction={reactions[`image:${img.id}`] ?? null}
-                    busy={Boolean(reactionBusy[`image:${img.id}`])}
-                    heartDelta={heartDeltas[`image:${img.id}`] ?? 0}
-                    infoOpen={infoKey === assetKey}
-                    onToggleInfo={() =>
-                      setInfoKey((prev) =>
-                        prev === assetKey ? null : assetKey,
-                      )
-                    }
-                    onOpen={() => onOpenImage(img)}
-                    onReact={(reaction) => onReactImage(img.id, reaction)}
-                  />
-                </div>
-                );
-              })}
-            </motion.div>
-
-            {canPage && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => go(-1)}
-                  disabled={!hasPrev}
-                  aria-label={t("browse.detail.prev")}
-                  className="browse-stage-pill absolute top-1/2 left-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:left-3 md:h-14 md:w-14"
-                >
-                  <ChevronLeft size={22} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => go(1)}
-                  disabled={!hasNext}
-                  aria-label={t("browse.detail.next")}
-                  className="browse-stage-pill absolute top-1/2 right-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:right-3 md:h-14 md:w-14"
-                >
-                  <ChevronRight size={22} />
-                </button>
-              </>
-            )}
-
-            <div className="pointer-events-none absolute top-4 left-4 z-20 flex items-center gap-2 md:top-5 md:left-6">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+      <div
+        ref={underlayRef}
+        aria-hidden={galleryOpen || undefined}
+        className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row"
+      >
+        <div className="browse-stage relative flex min-h-[42vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
+          <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3.5 pb-1 md:px-6 md:pt-4 md:pb-1.5">
+            {count > 0 ? (
               <span
                 aria-live="polite"
                 aria-atomic="true"
@@ -1439,7 +1410,89 @@ function ModelDetail({
                   ? `${start + 1}\u2013${rangeEnd} / ${count}`
                   : `${start + 1} / ${count}`}
               </span>
-            </div>
+            ) : (
+              <span aria-hidden />
+            )}
+            <button
+              ref={galleryButtonRef}
+              type="button"
+              onClick={openGallery}
+              disabled={modelPending && galleryVersionId == null}
+              aria-haspopup="dialog"
+              title={t("browse.gallery.open")}
+              className="press browse-stage-pill ml-auto flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition-[background-color,color,transform] duration-200 disabled:cursor-default disabled:opacity-50"
+            >
+              <Images size={14} />
+              {t("browse.gallery.open")}
+            </button>
+          </div>
+          {count > 0 ? (
+            <div className="relative min-h-0 flex-1 overflow-hidden px-4 pb-2 md:px-6 md:pb-3">
+              <motion.div
+                ref={trackRef}
+                className="-mx-2 flex h-full md:-mx-3"
+                animate={{ x: `${-start * (100 / perView)}%` }}
+                transition={
+                  reduce
+                    ? { duration: 0 }
+                    : { type: "spring", stiffness: 300, damping: 36, mass: 0.9 }
+                }
+              >
+                {shown.map((img, i) => {
+                  const box = fitFrame(area, perView, wide);
+                  const assetKey = imageAssetKey(img.full_url || img.url);
+                  const rich = feedByKey.has(assetKey);
+                  return (
+                  <div
+                    key={assetKey || `${img.url}-${i}`}
+                    style={{ flex: `0 0 ${100 / perView}%` }}
+                    className="flex h-full min-w-0 items-center justify-center px-2 md:px-3"
+                  >
+                    <GallerySlide
+                      image={img}
+                      eager={i < perView + 1}
+                      rich={rich}
+                      boxWidth={box.width}
+                      boxHeight={box.height}
+                      myReaction={reactions[`image:${img.id}`] ?? null}
+                      busy={Boolean(reactionBusy[`image:${img.id}`])}
+                      heartDelta={heartDeltas[`image:${img.id}`] ?? 0}
+                      infoOpen={infoKey === assetKey}
+                      onToggleInfo={() =>
+                        setInfoKey((prev) =>
+                          prev === assetKey ? null : assetKey,
+                        )
+                      }
+                      onOpen={() => onOpenImage(img)}
+                      onReact={(reaction) => onReactImage(img.id, reaction)}
+                    />
+                  </div>
+                  );
+                })}
+              </motion.div>
+
+              {canPage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => go(-1)}
+                    disabled={!hasPrev}
+                    aria-label={t("browse.detail.prev")}
+                    className="browse-stage-pill absolute top-1/2 left-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:left-3 md:h-14 md:w-14"
+                  >
+                    <ChevronLeft size={22} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => go(1)}
+                    disabled={!hasNext}
+                    aria-label={t("browse.detail.next")}
+                    className="browse-stage-pill absolute top-1/2 right-1.5 z-30 flex h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-25 md:right-3 md:h-14 md:w-14"
+                  >
+                    <ChevronRight size={22} />
+                  </button>
+                </>
+              )}
           </div>
         ) : modelPending || (feedLoading && count === 0) ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 text-faint">
@@ -1456,273 +1509,295 @@ function ModelDetail({
             </span>
           </div>
         )}
-      </div>
-
-      <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
-          <div className="min-w-0">
-            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-              {model.kind && (
-                <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
-                  {model.kind}
-                </span>
-              )}
-              {model.base_models.slice(0, 2).map((b) => (
-                <span
-                  key={b}
-                  className="rounded-full border border-hairline px-2 py-0.5 text-[10.5px] text-muted"
-                >
-                  {b}
-                </span>
-              ))}
-            </div>
-            <h2
-              className={`truncate text-[17px] font-semibold tracking-[-0.02em] ${
-                loadingStub ? "animate-pulse text-muted" : "text-ink"
-              }`}
-            >
-              {loadingStub ? t("browse.detail.loading") : model.name}
-            </h2>
-            {loadingStub ? (
-              <div
-                className="mt-1.5 h-3 w-28 animate-pulse rounded-full bg-parchment"
-                aria-hidden
-              />
-            ) : (
-              <p className="mt-0.5 truncate text-[11.5px] text-faint">
-                {model.username
-                  ? t("browse.detail.by", { name: model.username })
-                  : ""}
-                {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("browse.detail.close")}
-            className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <X size={15} />
-          </button>
-        </header>
-
-        <div className="flex h-[42px] shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          {loadingStub ? (
-            <div className="flex items-center gap-4" aria-hidden>
-              {[0, 1, 2].map((i) => (
-                <span
-                  key={i}
-                  className="h-3 w-12 animate-pulse rounded-full bg-parchment"
-                />
-              ))}
-            </div>
-          ) : (
-            <>
-              <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
-              <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
-              <Stat
-                icon={MessageCircle}
-                value={model.stats.comments}
-                label={t("browse.stat.comments")}
-              />
-              {model.version_count > 0 && (
-                <span className="ml-auto text-[11.5px] text-faint">
-                  {t("browse.detail.versions", { n: model.version_count })}
-                </span>
-              )}
-            </>
-          )}
         </div>
 
-        <div className="shrink-0 border-b border-line-soft px-4 py-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-            <span className="t-section">{t("browse.detail.versionLabel")}</span>
-            {versions.length > 0 && (
-              <span className="text-[11px] tabular-nums text-faint">
-                {versions.length}
-              </span>
-            )}
-          </div>
-
-          {activeVersion ? (
+        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
+          <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
+            <div className="min-w-0">
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {model.kind && (
+                  <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
+                    {model.kind}
+                  </span>
+                )}
+                {model.base_models.slice(0, 2).map((b) => (
+                  <span
+                    key={b}
+                    className="rounded-full border border-hairline px-2 py-0.5 text-[10.5px] text-muted"
+                  >
+                    {b}
+                  </span>
+                ))}
+              </div>
+              <h2
+                className={`truncate text-[17px] font-semibold tracking-[-0.02em] ${
+                  loadingStub ? "animate-pulse text-muted" : "text-ink"
+                }`}
+              >
+                {loadingStub ? t("browse.detail.loading") : model.name}
+              </h2>
+              {loadingStub ? (
+                <div
+                  className="mt-1.5 h-3 w-28 animate-pulse rounded-full bg-parchment"
+                  aria-hidden
+                />
+              ) : (
+                <p className="mt-0.5 truncate text-[11.5px] text-faint">
+                  {model.username
+                    ? t("browse.detail.by", { name: model.username })
+                    : ""}
+                  {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
+                </p>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => setVersionOpen((v) => !v)}
-              aria-expanded={versionOpen}
-              aria-haspopup="listbox"
-              className="press flex w-full cursor-pointer items-center gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+              onClick={onClose}
+              aria-label={t("browse.detail.close")}
+              className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
-                <Layers size={15} strokeWidth={2} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate text-[13px] font-semibold text-ink">
-                    {activeVersion.name || `#${activeVersion.id}`}
-                  </span>
-                  {activeVersion.base_model && (
-                    <span className="truncate text-[11px] text-faint">
-                      {activeVersion.base_model}
-                    </span>
-                  )}
-                </span>
-                <span className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-muted">
-                  {activeVersion.size_kb != null && (
-                    <span>{formatFileSize(activeVersion.size_kb)}</span>
-                  )}
-                  {activeVersion.format && <span>{activeVersion.format}</span>}
-                  <span className="inline-flex items-center gap-1">
-                    <Download size={10.5} aria-hidden />
-                    {compactCount(activeVersion.downloads)}
-                  </span>
-                </span>
-              </span>
-              <ChevronDown
-                size={15}
-                aria-hidden
-                className={`shrink-0 text-muted transition-transform duration-300 ${
-                  versionOpen ? "rotate-180" : ""
-                }`}
-              />
+              <X size={15} />
             </button>
-          ) : modelPending ? (
-            <div className="rounded-[14px] border border-hairline bg-canvas/40 px-3 py-3">
-              <Lines n={2} />
-            </div>
-          ) : (
-            <p className="px-1 text-[12px] text-faint">
-              {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
-            </p>
-          )}
+          </header>
 
-          <AnimatePresence initial={false}>
-            {versionOpen && versions.length > 0 && (
-              <motion.div
-                initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
-                exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                transition={{ duration: 0.22, ease: EASE }}
-                className="overflow-hidden"
-              >
-                <div
-                  role="listbox"
-                  aria-label={t("browse.detail.versionLabel")}
-                  className="mt-2 max-h-[240px] space-y-1 overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5"
-                >
-                  {versions.map((v) => {
-                    const selected = v.id === activeVersion?.id;
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => pickVersion(v.id)}
-                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
-                          selected
-                            ? "bg-action/10"
-                            : "hover:bg-parchment/70"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={`block truncate text-[12.5px] font-medium ${
-                              selected ? "text-action" : "text-ink"
-                            }`}
-                          >
-                            {v.name || `#${v.id}`}
-                          </span>
-                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
-                            {v.base_model && <span>{v.base_model}</span>}
-                            {v.size_kb != null && (
-                              <span>{formatFileSize(v.size_kb)}</span>
-                            )}
-                            {v.format && <span>{v.format}</span>}
-                            <span>{compactCount(v.downloads)} ↓</span>
-                          </span>
-                        </span>
-                        {selected && (
-                          <Check
-                            size={14}
-                            strokeWidth={2.6}
-                            className="shrink-0 text-action"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {versionOpen && activeVersion?.description && (
-            <p className="mt-2 max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted select-text">
-              {activeVersion.description}
-            </p>
-          )}
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {trainingRows.length > 0 && (
-            <Section title={t("browse.detail.training")}>
-              <FactRows rows={trainingRows} />
-            </Section>
-          )}
-
-          {tipRows.length > 0 && (
-            <Section title={t("browse.detail.usageTips")}>
-              <FactRows rows={tipRows} />
-            </Section>
-          )}
-
-          {!versionOpen && activeVersion?.description && (
-            <Section title={t("browse.detail.aboutVersion")}>
-              <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
-                {activeVersion.description}
-              </p>
-            </Section>
-          )}
-
-          <Section title={t("browse.detail.description")}>
-            {!detail && !failed ? (
-              <Lines n={5} />
-            ) : description ? (
-              <p className="max-h-[260px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
-                {description}
-              </p>
+          <div className="flex h-[42px] shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
+            {loadingStub ? (
+              <div className="flex items-center gap-4" aria-hidden>
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className="h-3 w-12 animate-pulse rounded-full bg-parchment"
+                  />
+                ))}
+              </div>
             ) : (
-              <p className="text-[12.5px] text-faint">
+              <>
+                <Stat icon={Download} value={model.stats.downloads} label={t("browse.stat.downloads")} />
+                <Stat icon={ThumbsUp} value={model.stats.likes} label={t("browse.stat.likes")} />
+                <Stat
+                  icon={MessageCircle}
+                  value={model.stats.comments}
+                  label={t("browse.stat.comments")}
+                />
+                {model.version_count > 0 && (
+                  <span className="ml-auto text-[11.5px] text-faint">
+                    {t("browse.detail.versions", { n: model.version_count })}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="shrink-0 border-b border-line-soft px-4 py-3">
+            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+              <span className="t-section">{t("browse.detail.versionLabel")}</span>
+              {versions.length > 0 && (
+                <span className="text-[11px] tabular-nums text-faint">
+                  {versions.length}
+                </span>
+              )}
+            </div>
+
+            {activeVersion ? (
+              <button
+                type="button"
+                onClick={() => setVersionOpen((v) => !v)}
+                aria-expanded={versionOpen}
+                aria-haspopup="listbox"
+                className="press flex w-full cursor-pointer items-center gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
+                  <Layers size={15} strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate text-[13px] font-semibold text-ink">
+                      {activeVersion.name || `#${activeVersion.id}`}
+                    </span>
+                    {activeVersion.base_model && (
+                      <span className="truncate text-[11px] text-faint">
+                        {activeVersion.base_model}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-muted">
+                    {activeVersion.size_kb != null && (
+                      <span>{formatFileSize(activeVersion.size_kb)}</span>
+                    )}
+                    {activeVersion.format && <span>{activeVersion.format}</span>}
+                    <span className="inline-flex items-center gap-1">
+                      <Download size={10.5} aria-hidden />
+                      {compactCount(activeVersion.downloads)}
+                    </span>
+                  </span>
+                </span>
+                <ChevronDown
+                  size={15}
+                  aria-hidden
+                  className={`shrink-0 text-muted transition-transform duration-300 ${
+                    versionOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+            ) : modelPending ? (
+              <div className="rounded-[14px] border border-hairline bg-canvas/40 px-3 py-3">
+                <Lines n={2} />
+              </div>
+            ) : (
+              <p className="px-1 text-[12px] text-faint">
                 {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
               </p>
             )}
-          </Section>
 
-          {model.tags.length > 0 && (
-            <Section title={t("browse.detail.tags")}>
-              <TagChips tags={model.tags} onSelectTag={onSelectTag} />
+            <AnimatePresence initial={false}>
+              {versionOpen && versions.length > 0 && (
+                <motion.div
+                  initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22, ease: EASE }}
+                  className="overflow-hidden"
+                >
+                  <div
+                    role="listbox"
+                    aria-label={t("browse.detail.versionLabel")}
+                    className="mt-2 max-h-[240px] space-y-1 overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5"
+                  >
+                    {versions.map((v) => {
+                      const selected = v.id === activeVersion?.id;
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => pickVersion(v.id)}
+                          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                            selected
+                              ? "bg-action/10"
+                              : "hover:bg-parchment/70"
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className={`block truncate text-[12.5px] font-medium ${
+                                selected ? "text-action" : "text-ink"
+                              }`}
+                            >
+                              {v.name || `#${v.id}`}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
+                              {v.base_model && <span>{v.base_model}</span>}
+                              {v.size_kb != null && (
+                                <span>{formatFileSize(v.size_kb)}</span>
+                              )}
+                              {v.format && <span>{v.format}</span>}
+                              <span>{compactCount(v.downloads)} ↓</span>
+                            </span>
+                          </span>
+                          {selected && (
+                            <Check
+                              size={14}
+                              strokeWidth={2.6}
+                              className="shrink-0 text-action"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {versionOpen && activeVersion?.description && (
+              <p className="mt-2 max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted select-text">
+                {activeVersion.description}
+              </p>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {trainingRows.length > 0 && (
+              <Section title={t("browse.detail.training")}>
+                <FactRows rows={trainingRows} />
+              </Section>
+            )}
+
+            {tipRows.length > 0 && (
+              <Section title={t("browse.detail.usageTips")}>
+                <FactRows rows={tipRows} />
+              </Section>
+            )}
+
+            {!versionOpen && activeVersion?.description && (
+              <Section title={t("browse.detail.aboutVersion")}>
+                <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
+                  {activeVersion.description}
+                </p>
+              </Section>
+            )}
+
+            <Section title={t("browse.detail.description")}>
+              {!detail && !failed ? (
+                <Lines n={5} />
+              ) : description ? (
+                <p className="max-h-[260px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
+                  {description}
+                </p>
+              ) : (
+                <p className="text-[12.5px] text-faint">
+                  {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
+                </p>
+              )}
             </Section>
-          )}
-        </div>
 
-        <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
-          <AddButton
-            state={addState}
-            label={t("browse.addLora")}
-            onAdd={() => onAdd(activeVersion?.id ?? versionId)}
-          />
-          <button
-            type="button"
-            onClick={() => void api.openUrl(pageUrl)}
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <ArrowUpRight size={14} />
-            {t("browse.detail.open")}
-          </button>
-        </footer>
-      </aside>
-    </>
+            {model.tags.length > 0 && (
+              <Section title={t("browse.detail.tags")}>
+                <TagChips tags={model.tags} onSelectTag={onSelectTag} />
+              </Section>
+            )}
+          </div>
+
+          <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
+            <AddButton
+              state={addState}
+              label={t("browse.addLora")}
+              onAdd={() => onAdd(activeVersion?.id ?? versionId)}
+            />
+            <button
+              type="button"
+              onClick={() => void api.openUrl(pageUrl)}
+              className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
+            >
+              <ArrowUpRight size={14} />
+              {t("browse.detail.open")}
+            </button>
+          </footer>
+        </aside>
+      </div>
+
+      {galleryOpen && (
+        <CivitaiGallery
+          model={model}
+          version={activeVersion}
+          versionId={galleryVersionId}
+          domain={domain}
+          maxNsfw={maxNsfw}
+          reactions={reactions}
+          reactionBusy={reactionBusy}
+          heartDeltas={heartDeltas}
+          onReactImage={onReactImage}
+          fallback={galleryFallback}
+          pending={modelPending || (feedLoading && count === 0)}
+          fallbackFailed={failed || feedFailed}
+          onOpenImage={onOpenImage}
+          onClose={() => setGalleryOpen(false)}
+          onCloseCard={onClose}
+          suspended={suspended}
+        />
+      )}
+    </div>
   );
 }
 
