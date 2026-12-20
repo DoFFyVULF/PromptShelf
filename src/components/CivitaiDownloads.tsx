@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   Settings2,
+  Trash2,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -68,6 +69,9 @@ export function CivitaiDownloads({
   const trayRef = useRef<SVGPathElement | null>(null);
   const glyphTlRef = useRef<ReturnType<typeof createTimeline> | null>(null);
   const { tasks, activeCount } = downloads;
+  // Finished rows (installed, failed, cancelled) are the history the header
+  // button can clear; active downloads keep running.
+  const clearableCount = tasks.length - activeCount;
 
   // Drop-in animation: runs before paint so the first frame is already
   // tucked under the button, then rows cascade down one after another.
@@ -252,18 +256,31 @@ export function CivitaiDownloads({
           aria-label={t("downloads.title")}
           className="absolute top-[calc(100%+12px)] right-0 z-50 w-[min(92vw,380px)] origin-top-right overflow-hidden rounded-[20px] border border-hairline bg-card shadow-panel"
         >
-          <div className="flex items-center gap-2 border-b border-hairline px-4 py-3">
+          <div className="group/head flex items-center gap-2 border-b border-hairline px-4 py-3">
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-action/12 text-action">
               <Download size={14} strokeWidth={2.2} />
             </span>
             <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
               {t("downloads.title")}
             </span>
-            {activeCount > 0 && (
-              <span className="ml-auto rounded-full bg-action/12 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-action">
-                {t("downloads.active", { n: activeCount })}
-              </span>
-            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              {activeCount > 0 && (
+                <span className="rounded-full bg-action/12 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-action">
+                  {t("downloads.active", { n: activeCount })}
+                </span>
+              )}
+              {clearableCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void downloads.clearHistory().catch(() => undefined)}
+                  aria-label={t("downloads.clearHistory")}
+                  title={t("downloads.clearHistory")}
+                  className="pointer-events-none flex h-7 w-7 translate-x-1 cursor-pointer items-center justify-center rounded-full text-muted opacity-0 transition-[opacity,transform,background-color,color] duration-200 ease-out group-hover/head:pointer-events-auto group-hover/head:translate-x-0 group-hover/head:opacity-100 group-focus-within/head:pointer-events-auto group-focus-within/head:translate-x-0 group-focus-within/head:opacity-100 hover:bg-destructive-soft hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-action focus-visible:outline-offset-2 motion-reduce:translate-x-0 motion-reduce:transition-none pointer-coarse:pointer-events-auto pointer-coarse:translate-x-0 pointer-coarse:opacity-100"
+                >
+                  <Trash2 size={13.5} />
+                </button>
+              )}
+            </div>
           </div>
 
           {!hasModelsDir && (
@@ -443,8 +460,8 @@ export function CivitaiDownloads({
                           <button
                             type="button"
                             onClick={() => void downloads.clear(task.id)}
-                            aria-label={t("downloads.dismiss")}
-                            title={t("downloads.dismiss")}
+                            aria-label={t("downloads.clear")}
+                            title={t("downloads.clear")}
                             className={ICON_BTN}
                           >
                             <X size={13} />
