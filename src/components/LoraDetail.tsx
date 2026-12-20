@@ -530,6 +530,15 @@ export function LoraDetail({
                     {lora.primary_tag}
                   </span>
                 )}
+                {lora.downloaded && (
+                  <span
+                    title={t("lora.downloaded.hint")}
+                    className="inline-flex items-center gap-1 rounded-full border border-leaf-edge bg-leaf-soft px-2 py-[3px] text-[10px] font-bold tracking-wide text-leaf-strong uppercase"
+                  >
+                    <Check size={11} strokeWidth={2.8} />
+                    {t("lora.downloaded")}
+                  </span>
+                )}
               </div>
               <div className="mt-2 flex items-center gap-3">
                 <Stars value={editing ? rating : lora.rating} size={16} onChange={rate} />

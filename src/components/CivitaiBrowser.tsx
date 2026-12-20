@@ -21,6 +21,12 @@ import {
   X,
 } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
+import { api } from "../lib/api";
+import {
+  downloadErrorKey,
+  type DownloadRequest,
+} from "../lib/downloads";
+import type { DownloadsController } from "../lib/useDownloads";
 import {
   browseApi,
   compactCount,
@@ -43,6 +49,7 @@ import { useCivitaiReactions } from "../lib/useCivitaiReactions";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
 import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
+import { CivitaiDownloads } from "./CivitaiDownloads";
 import {
   BrowseFilterSheet,
   type BrowseFilterKey,
@@ -71,6 +78,11 @@ interface CivitaiBrowserProps {
     versionId: number | null,
     domain: BrowseDomain,
   ) => Promise<BrowseImportOutcome>;
+  /** Live model download queue, owned by the app shell. */
+  downloads: DownloadsController;
+  autoAddLora: boolean;
+  hasComfyDir: boolean;
+  onOpenComfySettings: () => void;
 }
 
 type Tab = "images" | "models";
@@ -732,6 +744,10 @@ export function CivitaiBrowser({
   onOpenKeySettings,
   onAddImage,
   onAddModel,
+  downloads,
+  autoAddLora,
+  hasComfyDir,
+  onOpenComfySettings,
 }: CivitaiBrowserProps) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -1133,6 +1149,71 @@ export function CivitaiBrowser({
       );
     }
   };
+
+  // ------------------------------------------------------------ downloads
+
+  const startDownload = useCallback(
+    async (input: DownloadRequest) => {
+      try {
+        await downloads.start(input);
+      } catch (e) {
+        const code = String(e);
+        toast(t(downloadErrorKey(code)), "error");
+        if (code.includes("COMFYUI_DIR_MISSING")) onOpenComfySettings();
+        else if (code.includes("CIVITAI_KEY_REQUIRED")) onOpenKeySettings();
+      }
+    },
+    [downloads, onOpenComfySettings, onOpenKeySettings, t, toast],
+  );
+  const pauseDownload = useCallback(
+    (id: string) => {
+      void downloads.pause(id).catch(() => toast(t("toast.error"), "error"));
+    },
+    [downloads, t, toast],
+  );
+  const resumeDownload = useCallback(
+    (id: string) => {
+      void downloads.resume(id).catch(() => toast(t("toast.error"), "error"));
+    },
+    [downloads, t, toast],
+  );
+  const cancelDownload = useCallback(
+    (id: string) => {
+      void downloads.cancel(id).catch(() => undefined);
+    },
+    [downloads],
+  );
+  const clearDownload = useCallback(
+    (id: string) => {
+      void downloads.clear(id).catch(() => undefined);
+    },
+    [downloads],
+  );
+  const revealDownload = useCallback((path: string) => {
+    void api.revealFile(path).catch(() => undefined);
+  }, []);
+  const downloadDetailProps = useMemo(
+    () => ({
+      tasks: downloads.tasks,
+      onDownload: startDownload,
+      onPauseDownload: pauseDownload,
+      onResumeDownload: resumeDownload,
+      onCancelDownload: cancelDownload,
+      onClearDownload: clearDownload,
+      onRevealDownload: revealDownload,
+      autoAddLora,
+    }),
+    [
+      downloads.tasks,
+      startDownload,
+      pauseDownload,
+      resumeDownload,
+      cancelDownload,
+      clearDownload,
+      revealDownload,
+      autoAddLora,
+    ],
+  );
 
   // ------------------------------------------------------------ selection
 
@@ -1574,6 +1655,13 @@ export function CivitaiBrowser({
             })}
           </div>
 
+          <CivitaiDownloads
+            downloads={downloads}
+            hasModelsDir={hasComfyDir}
+            onOpenSettings={onOpenComfySettings}
+            reduce={reduce}
+          />
+
           <CivitaiAccountButton
             snapshot={account}
             loading={accountLoading}
@@ -1843,6 +1931,7 @@ export function CivitaiBrowser({
                 selectedIndex >= 0 &&
                 selectedIndex < list.length - 1
               }
+              {...downloadDetailProps}
             />
           )}
           {openedImage && (
@@ -1870,6 +1959,7 @@ export function CivitaiBrowser({
               onNext={() => undefined}
               hasPrev={false}
               hasNext={false}
+              {...downloadDetailProps}
             />
           )}
         </AnimatePresence>

@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { ImageDown } from "lucide-react";
 import { I18nProvider, useI18n, type DictKey } from "./i18n";
 import { api, setLibraryDir } from "./lib/api";
+import { isLoraKind, type DownloadTask } from "./lib/downloads";
+import { useDownloads } from "./lib/useDownloads";
 import type {
   AppSettings,
   CardDetail as CardDetailData,
@@ -302,7 +304,7 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Which settings section to reveal when the dialog opens (the card's
   // "translation isn't set up" bubble lands on the translation row).
-  const [settingsFocus, setSettingsFocus] = useState<"translation" | "civitai" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"translation" | "civitai" | "downloads" | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // ---------------------------------------------------------------- updates
@@ -1634,6 +1636,26 @@ function Shell() {
     [createLoraFromImport],
   );
 
+  // Model downloads live at app level so finishing a lora still auto-adds it
+  // while the user is back on the shelf instead of Explore.
+  const onDownloadCompleted = useCallback(
+    (task: DownloadTask) => {
+      if (!isLoraKind(task.kind)) return;
+      if (!(settings?.auto_add_lora ?? true)) {
+        void loadLoras();
+        return;
+      }
+      void addModelFromBrowse(task.model_id, task.version_id, "red").then(
+        (outcome) => {
+          void loadLoras();
+          if (outcome === "added") toast(t("downloads.added"));
+        },
+      );
+    },
+    [settings?.auto_add_lora, addModelFromBrowse, loadLoras, toast, t],
+  );
+  const downloads = useDownloads(onDownloadCompleted);
+
   // Persist the room across launches; the shelf is still the default.
   useEffect(() => {
     window.localStorage.setItem("ps-view", view);
@@ -2132,14 +2154,22 @@ function Shell() {
           onExit={() => {
             setBrowseTagFocus(null);
             setView("shelf");
+            void loadLoras();
           }}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenKeySettings={() => {
             setSettingsFocus("civitai");
             setSettingsOpen(true);
           }}
+          onOpenComfySettings={() => {
+            setSettingsFocus("downloads");
+            setSettingsOpen(true);
+          }}
           onAddImage={addImageFromBrowse}
           onAddModel={addModelFromBrowse}
+          downloads={downloads}
+          autoAddLora={settings?.auto_add_lora ?? true}
+          hasComfyDir={Boolean(settings?.comfyui_models_dir?.trim())}
         />
         {settingsDialog}
         {updateDialog}
@@ -2438,6 +2468,16 @@ function Shell() {
         onAddImage={addImageFromBrowse}
         onAddModel={addModelFromBrowse}
         onSelectTag={searchTagInExplore}
+        downloads={downloads}
+        autoAddLora={settings?.auto_add_lora ?? true}
+        onOpenComfySettings={() => {
+          setSettingsFocus("downloads");
+          setSettingsOpen(true);
+        }}
+        onOpenKeySettings={() => {
+          setSettingsFocus("civitai");
+          setSettingsOpen(true);
+        }}
       />
 
       {loraDetail && loraDetailId && mode === "lora" && (

@@ -1809,6 +1809,91 @@ html.dark-gallery {
   flex: none;
 }
 
+/* The installed seal on an Explore lora card: a frosted capsule that blooms
+   out beside the model-type badge when the card is hovered or focused. The
+   emerald disc and hairline borrow the paper tile's check and the detail
+   header's pill, so "downloaded" reads the same in both card languages. Its
+   hidden state is CSS-owned until Anime.js takes over on the first reveal.
+   It collapses to zero width while idle so it never squeezes a long
+   model-type badge on narrow columns; the capsule itself is not clipped, so
+   the halo ring can leave the disc. */
+.xpl-dl {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  max-width: 0;
+  padding: 0;
+  border-radius: 9999px;
+  border: 0 solid rgb(167 243 208 / 0.26);
+  background: rgb(6 24 18 / 0.62);
+  color: rgb(236 253 245 / 0.96);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.84);
+  transform-origin: left center;
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 6px 16px -8px rgb(0 0 0 / 0.55);
+  transition:
+    max-width 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Hover and keyboard focus open the capsule, matching the seal's JS trigger. */
+.xpl-card:hover .xpl-dl,
+.xpl-card:focus-visible .xpl-dl,
+.xpl-card:has(:focus-visible) .xpl-dl {
+  max-width: 110px;
+  padding: 0 8px 0 2px;
+  border-width: 1px;
+}
+.xpl-dl__check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #10b981;
+  color: #fff;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.28),
+    0 1px 2px rgb(0 0 0 / 0.35);
+}
+.xpl-dl__check svg {
+  display: block;
+  width: 9px;
+  height: 9px;
+  overflow: visible;
+}
+/* The confirmation ring that leaves the disc on reveal (Anime.js owned). */
+.xpl-dl__halo {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  margin-top: -7.5px;
+  border-radius: 9999px;
+  border: 1.5px solid rgb(52 211 153 / 0.75);
+  opacity: 0;
+  pointer-events: none;
+}
+.xpl-dl__label {
+  position: relative;
+  flex: none;
+}
+
 .xpl-check {
   position: absolute;
   top: 10px;
@@ -1923,12 +2008,23 @@ html.dark-gallery {
   .xpl-media,
   .xpl-reveal,
   .xpl-scrim,
-  .xpl-pin-wrap {
+  .xpl-pin-wrap,
+  .xpl-dl {
     transition: none !important;
   }
   .xpl-card:hover,
   .xpl-card:hover .xpl-media {
     transform: none;
+  }
+  /* The seal is state, not decoration: keep it readable without the bloom. */
+  .xpl-card:hover .xpl-dl,
+  .xpl-card:focus-visible .xpl-dl,
+  .xpl-card:has(:focus-visible) .xpl-dl {
+    opacity: 1;
+    transform: none;
+  }
+  .xpl-dl__halo {
+    display: none;
   }
 }
 

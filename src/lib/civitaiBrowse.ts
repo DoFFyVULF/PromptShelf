@@ -87,6 +87,8 @@ export interface BrowseModel {
   id: number;
   name: string;
   kind: string;
+  /** Model has active Buzz-paid download access. */
+  paid: boolean;
   base_models: string[];
   username: string;
   created_at: string;
@@ -124,6 +126,23 @@ export interface BrowsePaidAccess {
   ends_at: string;
 }
 
+/** One downloadable file of a version. A version can ship several
+ *  variants (precision, quantization) sharing its version id. */
+export interface BrowseModelFile {
+  id: number;
+  name: string;
+  /** Size in KiB (null when Civitai omits it). */
+  size_kb: number | null;
+  /** File container format ("SafeTensor", "GGUF", …). */
+  format: string;
+  /** Civitai file type ("Model", "VAE", "Training Data", …). */
+  file_type: string;
+  /** The version's default download. */
+  primary: boolean;
+  /** Direct download link for this file. */
+  download_url: string;
+}
+
 export interface BrowseModelVersion {
   id: number;
   name: string;
@@ -135,6 +154,14 @@ export interface BrowseModelVersion {
   size_kb: number | null;
   /** Primary file container format ("SafeTensor", "GGUF", …). */
   format: string;
+  /** Civitai file id of the primary download (null when none). */
+  file_id: number | null;
+  /** Original file name of the primary download. */
+  file_name: string;
+  /** Direct download link for the primary file. */
+  download_url: string;
+  /** All downloadable files of this version, primary file first. */
+  files: BrowseModelFile[];
   /** Version changelog/notes (plain text, capped). */
   description: string;
   /** Buzz price for paid models; null when download access is free. */

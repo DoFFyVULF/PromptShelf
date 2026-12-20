@@ -220,6 +220,7 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
          {tail}"
     );
 
+    let installed = crate::downloads::list_installed(dir);
     let mut stmt = conn.prepare(&sql).map_err(es)?;
     let mapped = stmt
         .query_map(rusqlite::params_from_iter(vals.iter()), |r| {
@@ -255,6 +256,7 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
                 cover,
                 group_id: r.get::<_, Option<String>>(17)?.unwrap_or_default(),
                 pinned: r.get::<_, i64>(19)? != 0,
+                downloaded: crate::downloads::installed_path_for(&installed, &source_key).is_some(),
             })
         })
         .map_err(es)?;
@@ -318,6 +320,11 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     tags: Vec::new(),
                     images: Vec::new(),
                     cover: None,
+                    downloaded: crate::downloads::downloaded_path_for_key(
+                        dir,
+                        &r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                    )
+                    .is_some(),
                 })
             },
         )

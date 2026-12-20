@@ -3,6 +3,7 @@ mod browse;
 mod cards;
 mod civitai;
 mod dedup;
+mod downloads;
 mod group_style;
 mod images;
 mod loras;
@@ -101,6 +102,13 @@ pub fn run() {
             browse::civitai_browse_enums,
             browse::civitai_browse_tags,
             browse::civitai_browse_image_tags,
+            downloads::civitai_download_start,
+            downloads::civitai_downloads_list,
+            downloads::civitai_download_pause,
+            downloads::civitai_download_resume,
+            downloads::civitai_download_cancel,
+            downloads::civitai_download_clear,
+            downloads::civitai_downloads_clear_history,
             account::civitai_account,
             account::civitai_set_local_avatar,
             account::civitai_clear_local_avatar,

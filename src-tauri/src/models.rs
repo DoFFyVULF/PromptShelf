@@ -229,6 +229,9 @@ pub struct LoraSummary {
     pub tags: Vec<String>,
     /// Pinned loras sort before everything else on every sort order.
     pub pinned: bool,
+    /// True when the model file was downloaded into the ComfyUI folder and is
+    /// still on disk (`model_downloads`).
+    pub downloaded: bool,
 }
 
 #[derive(Serialize)]
@@ -255,6 +258,9 @@ pub struct LoraDetail {
     pub tags: Vec<String>,
     pub images: Vec<ImageInfo>,
     pub cover: Option<ImageInfo>,
+    /// True when the model file was downloaded into the ComfyUI folder and is
+    /// still on disk (`model_downloads`).
+    pub downloaded: bool,
 }
 
 #[derive(Deserialize)]
@@ -411,6 +417,11 @@ pub struct AppSettings {
     /// Language prompts are translated into ("" → translation not set up yet).
     /// A Google language tag: "ru", "de", "zh-CN".
     pub translate_lang: String,
+    /// Base ComfyUI `models` folder where downloaded models are installed
+    /// ("" → not chosen yet). Checkpoints go to `checkpoints`, loras to `loras`.
+    pub comfyui_models_dir: String,
+    /// Automatically add a downloaded lora to the LoraShelf.
+    pub auto_add_lora: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -428,6 +439,8 @@ pub struct SettingsPatch {
     pub lora_previews: Option<u32>,
     pub update_auto_check: Option<bool>,
     pub translate_lang: Option<String>,
+    pub comfyui_models_dir: Option<String>,
+    pub auto_add_lora: Option<bool>,
 }
 
 /// Valid values for the persisted `theme` setting.
@@ -543,6 +556,8 @@ pub fn app_settings_default() -> AppSettings {
         lora_previews: 1,
         update_auto_check: true,
         translate_lang: String::new(),
+        comfyui_models_dir: String::new(),
+        auto_add_lora: true,
     }
 }
 

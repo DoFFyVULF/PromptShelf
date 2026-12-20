@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Layers, Pin, Star } from "lucide-react";
+import { Check, Layers, Pin, Star } from "lucide-react";
 import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
 import { groupColorStyle } from "../lib/groupStyle";
@@ -170,6 +170,15 @@ function LoraTileBase({
           {lora.primary_tag && (
             <span className="absolute top-1.5 left-1.5 max-w-[calc(100%-3rem)] truncate rounded-md bg-action px-1.5 py-[2px] text-[9.5px] font-bold tracking-wide text-white uppercase shadow-chip">
               {lora.primary_tag}
+            </span>
+          )}
+          {lora.downloaded && (
+            <span
+              title={t("lora.downloaded.hint")}
+              aria-label={t("lora.downloaded")}
+              className="absolute bottom-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-leaf-soft text-leaf-strong shadow-chip ring-1 ring-leaf-edge"
+            >
+              <Check size={11} strokeWidth={2.8} />
             </span>
           )}
           {lora.base_model && (

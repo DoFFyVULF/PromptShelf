@@ -200,6 +200,10 @@ export interface AppSettings {
   update_auto_check: boolean;
   /** Google language tag prompts are translated into ("" → not set up). */
   translate_lang: string;
+  /** ComfyUI models folder downloads are installed into ("" = not picked). */
+  comfyui_models_dir: string;
+  /** Automatically add a downloaded lora to the LoraShelf. */
+  auto_add_lora: boolean;
 }
 
 export interface SettingsPatch {
@@ -216,6 +220,8 @@ export interface SettingsPatch {
   lora_previews?: number;
   update_auto_check?: boolean;
   translate_lang?: string;
+  comfyui_models_dir?: string;
+  auto_add_lora?: boolean;
 }
 
 export interface LibraryPaths {
@@ -281,6 +287,8 @@ export interface LoraSummary {
   tags: string[];
   /** Pinned loras always sort first, whatever the shelf order is. */
   pinned: boolean;
+  /** Model file installed into the ComfyUI folder and still on disk. */
+  downloaded: boolean;
 }
 
 export interface LoraDetail {
@@ -302,6 +310,8 @@ export interface LoraDetail {
   tags: string[];
   images: ImageInfo[];
   cover: ImageInfo | null;
+  /** Model file installed into the ComfyUI folder and still on disk. */
+  downloaded: boolean;
 }
 
 export interface NewLoraInput {
