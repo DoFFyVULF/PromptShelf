@@ -161,6 +161,26 @@ pub struct BrowsePaidAccess {
     pub ends_at: String,
 }
 
+/// One downloadable file attached to a model version. Civitai versions often
+/// ship several variants (precision, quantization, format) with the same
+/// version id but a different file id, so the detail view lets the user pick
+/// the exact file to install.
+#[derive(Serialize, Clone)]
+pub struct BrowseModelFile {
+    pub id: i64,
+    pub name: String,
+    /// Size in KiB.
+    pub size_kb: Option<f64>,
+    /// File container format reported by the uploader (e.g. SafeTensor, GGUF).
+    pub format: String,
+    /// Civitai file type ("Model", "VAE", "Training Data", …).
+    pub file_type: String,
+    /// The file Civitai marks as the version's main download.
+    pub primary: bool,
+    /// Direct download link for this file.
+    pub download_url: String,
+}
+
 #[derive(Serialize, Clone)]
 pub struct BrowseModelVersion {
     pub id: i64,
@@ -179,6 +199,8 @@ pub struct BrowseModelVersion {
     pub file_name: String,
     /// Direct download link for the primary file.
     pub download_url: String,
+    /// All downloadable files of this version, primary file first.
+    pub files: Vec<BrowseModelFile>,
     /// The version's own changelog/notes (plain text, capped).
     pub description: String,
     /// Creator-charged download access (Buzz price), when the version is paid.
@@ -2021,8 +2043,64 @@ pub(crate) fn paid_access_of(meta: Option<&Value>) -> Option<BrowsePaidAccess> {
 /// switcher needs (base model, file summary, changelog) plus preview images
 /// and the training/usage facts from the site's own model payload that the
 /// public REST response omits.
+fn file_from_value(version_id: i64, f: &Value) -> Option<BrowseModelFile> {
+    let id = int_opt(f, "id")?;
+    let name = {
+        let name = text(f, "name");
+        if name.is_empty() {
+            text(f, "overrideName")
+        } else {
+            name
+        }
+    };
+    let size_kb = num(f, "sizeKB").filter(|n| *n > 0.0);
+    let format = f
+        .pointer("/metadata/format")
+        .and_then(scalar)
+        .unwrap_or_default();
+    let raw_type = text(f, "type");
+    let file_type = if raw_type.is_empty() {
+        "Model".to_string()
+    } else {
+        raw_type
+    };
+    let raw_url = text(f, "downloadUrl");
+    let download_url = if raw_url.is_empty() {
+        format!("https://civitai.com/api/download/models/{version_id}?fileId={id}")
+    } else {
+        raw_url
+    };
+    let primary = f
+        .get("primary")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(BrowseModelFile {
+        id,
+        name,
+        size_kb,
+        format,
+        file_type,
+        primary,
+        download_url,
+    })
+}
+
 fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
     let files = ver.get("files").and_then(|x| x.as_array());
+    let version_id = int(ver, "id");
+    let mut model_files: Vec<BrowseModelFile> = Vec::new();
+    if let Some(list) = files {
+        for f in list {
+            if let Some(file) = file_from_value(version_id, f) {
+                if !model_files.iter().any(|existing| existing.id == file.id) {
+                    model_files.push(file);
+                }
+            }
+        }
+    }
+    // Keep the uploader's order inside each group, but always lead with the
+    // primary file so the default choice sits at the top of the picker.
+    model_files.sort_by_key(|file| !file.primary);
     let primary = files.and_then(|list| {
         list.iter()
             .find(|f| f.get("primary").and_then(Value::as_bool).unwrap_or(false))
@@ -2044,7 +2122,6 @@ fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
             }
         })
         .unwrap_or_default();
-    let version_id = int(ver, "id");
     let download_url = primary
         .map(|f| text(f, "downloadUrl"))
         .filter(|u| !u.is_empty())
@@ -2103,6 +2180,7 @@ fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
         file_id,
         file_name,
         download_url,
+        files: model_files,
         description: description.chars().take(1200).collect(),
         paid_access: paid_access_of(meta),
         training_steps,
@@ -2538,13 +2616,17 @@ mod tests {
             "stats": { "downloadCount": 120, "thumbsUpCount": 9 },
             "files": [
                 {
+                    "id": 99,
+                    "name": "v7-Q4.gguf",
+                    "type": "Model",
                     "sizeKB": 2048.5,
                     "primary": false,
-                    "metadata": { "format": "Other" }
+                    "metadata": { "format": "GGUF" }
                 },
                 {
                     "id": 100,
                     "name": "v7.safetensors",
+                    "type": "Model",
                     "downloadUrl": "https://civitai.com/api/download/models/3501136?fileId=100",
                     "sizeKB": 111649.68,
                     "primary": true,
@@ -2571,6 +2653,27 @@ mod tests {
         assert_eq!(
             v.download_url,
             "https://civitai.com/api/download/models/3501136?fileId=100"
+        );
+        // All files are returned for the variant picker, primary first; an
+        // optional file gets a fallback download link when Civitai omits one.
+        assert_eq!(v.files.len(), 2);
+        assert_eq!(v.files[0].id, 100);
+        assert_eq!(v.files[0].name, "v7.safetensors");
+        assert_eq!(v.files[0].size_kb, Some(111649.68));
+        assert_eq!(v.files[0].format, "SafeTensor");
+        assert_eq!(v.files[0].file_type, "Model");
+        assert!(v.files[0].primary);
+        assert_eq!(
+            v.files[0].download_url,
+            "https://civitai.com/api/download/models/3501136?fileId=100"
+        );
+        assert_eq!(v.files[1].id, 99);
+        assert_eq!(v.files[1].name, "v7-Q4.gguf");
+        assert_eq!(v.files[1].format, "GGUF");
+        assert!(!v.files[1].primary);
+        assert_eq!(
+            v.files[1].download_url,
+            "https://civitai.com/api/download/models/3501136?fileId=99"
         );
         assert_eq!(v.description, "Better at handling character LoRA");
         assert_eq!(v.training_steps, None);
