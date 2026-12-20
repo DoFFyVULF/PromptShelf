@@ -23,10 +23,11 @@ import { useToast } from "./Toasts";
 
 const DOMAIN: BrowseDomain = "red";
 
-export interface ModelPreviewTarget {
-  modelId: number;
-  versionId: number | null;
-}
+/** A CivitAI page opened over the shelf: a model card (prompt loras) or an
+ *  image page (prompt cards, whose origin link is `/images/<id>`). */
+export type ModelPreviewTarget =
+  | { kind: "model"; modelId: number; versionId: number | null }
+  | { kind: "image"; imageId: number };
 
 interface CivitaiModelPreviewProps {
   /** Null → closed. */
@@ -82,6 +83,37 @@ function placeholderModel(id: number, versionId: number | null): BrowseModel {
   };
 }
 
+/** Same idea for an image page: only the id is known up front, ImageDetail
+ *  fetches the media and swaps the placeholder out before painting details. */
+function placeholderImage(id: number): BrowseImage {
+  return {
+    id,
+    url: "",
+    display_url: "",
+    full_url: "",
+    media_type: "image",
+    thumbnail_url: "",
+    width: 0,
+    height: 0,
+    nsfw: "",
+    nsfw_level: 0,
+    username: "",
+    created_at: "",
+    base_model: "",
+    stats: {
+      likes: 0,
+      hearts: 0,
+      laughs: 0,
+      cries: 0,
+      comments: 0,
+      downloads: 0,
+      buzz: 0,
+    },
+    post_id: null,
+    prompt: "",
+  };
+}
+
 /** Match the model gallery to the NSFW preference saved in Explore, so a card
  *  opened from a prompt doesn't suddenly show more than the user chose. */
 function savedModelNsfwLimit(): number {
@@ -112,9 +144,12 @@ export function CivitaiModelPreview({
     <AnimatePresence>
       {preview && (
         <ModelPreviewModal
-          key={`${preview.modelId}:${preview.versionId ?? "latest"}`}
-          modelId={preview.modelId}
-          versionId={preview.versionId}
+          key={
+            preview.kind === "model"
+              ? `model:${preview.modelId}:${preview.versionId ?? "latest"}`
+              : `image:${preview.imageId}`
+          }
+          preview={preview}
           onClose={onClose}
           onAddImage={onAddImage}
           onAddModel={onAddModel}
@@ -130,8 +165,7 @@ export function CivitaiModelPreview({
 }
 
 function ModelPreviewModal({
-  modelId,
-  versionId,
+  preview,
   onClose,
   onAddImage,
   onAddModel,
@@ -140,7 +174,8 @@ function ModelPreviewModal({
   autoAddLora,
   onOpenComfySettings,
   onOpenKeySettings,
-}: ModelPreviewTarget & {
+}: {
+  preview: ModelPreviewTarget;
   onClose: () => void;
   onAddImage: (id: number, domain: BrowseDomain) => Promise<BrowseImportOutcome>;
   onAddModel: (
@@ -163,9 +198,16 @@ function ModelPreviewModal({
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
   const rootRef = useRef<HTMLDivElement | null>(null);
 
+  const modelId = preview.kind === "model" ? preview.modelId : null;
+  const versionId = preview.kind === "model" ? preview.versionId : null;
+  const imageId = preview.kind === "image" ? preview.imageId : null;
+
   const target = useMemo<BrowseTarget>(
-    () => ({ kind: "model", item: placeholderModel(modelId, versionId) }),
-    [modelId, versionId],
+    () =>
+      imageId !== null
+        ? { kind: "image", item: placeholderImage(imageId) }
+        : { kind: "model", item: placeholderModel(modelId ?? 0, versionId) },
+    [imageId, modelId, versionId],
   );
 
   const setAdd = (kind: "images" | "models", id: number, state: BrowseAddState) => {
@@ -288,36 +330,64 @@ function ModelPreviewModal({
   return (
     <div ref={rootRef}>
       <AnimatePresence>
-        <CivitaiDetail
-          key="preview-model"
-          target={target}
-          domain={DOMAIN}
-          addState={addStateOf("models", modelId)}
-          maxNsfw={maxNsfw}
-          reactions={reactions}
-          reactionBusy={reactionBusy}
-          heartDeltas={heartDeltas}
-          onReactImage={(imageId, reaction) =>
-            void react("image", imageId, reaction)
-          }
-          onAdd={(chosenVersion) => {
-            void add("models", modelId, () =>
-              onAddModel(modelId, chosenVersion ?? versionId, DOMAIN),
-            );
-          }}
-          onOpenImage={setOpenedImage}
-          suspended={openedImage !== null}
-          onClose={() => {
-            setOpenedImage(null);
-            onClose();
-          }}
-          onSelectTag={onSelectTag}
-          onPrev={() => undefined}
-          onNext={() => undefined}
-          hasPrev={false}
-          hasNext={false}
-          {...downloadDetailProps}
-        />
+        {imageId !== null ? (
+          <CivitaiDetail
+            key="preview-image"
+            target={target}
+            domain={DOMAIN}
+            addState={addStateOf("images", imageId)}
+            maxNsfw={maxNsfw}
+            reactions={reactions}
+            reactionBusy={reactionBusy}
+            heartDeltas={heartDeltas}
+            onReactImage={(id, reaction) =>
+              void react("image", id, reaction)
+            }
+            onAdd={() => {
+              void add("images", imageId, () => onAddImage(imageId, DOMAIN));
+            }}
+            onOpenImage={setOpenedImage}
+            onClose={onClose}
+            onSelectTag={onSelectTag}
+            onPrev={() => undefined}
+            onNext={() => undefined}
+            hasPrev={false}
+            hasNext={false}
+            {...downloadDetailProps}
+          />
+        ) : (
+          <CivitaiDetail
+            key="preview-model"
+            target={target}
+            domain={DOMAIN}
+            addState={addStateOf("models", modelId ?? 0)}
+            maxNsfw={maxNsfw}
+            reactions={reactions}
+            reactionBusy={reactionBusy}
+            heartDeltas={heartDeltas}
+            onReactImage={(id, reaction) =>
+              void react("image", id, reaction)
+            }
+            onAdd={(chosenVersion) => {
+              if (modelId === null) return;
+              void add("models", modelId, () =>
+                onAddModel(modelId, chosenVersion ?? versionId, DOMAIN),
+              );
+            }}
+            onOpenImage={setOpenedImage}
+            suspended={openedImage !== null}
+            onClose={() => {
+              setOpenedImage(null);
+              onClose();
+            }}
+            onSelectTag={onSelectTag}
+            onPrev={() => undefined}
+            onNext={() => undefined}
+            hasPrev={false}
+            hasNext={false}
+            {...downloadDetailProps}
+          />
+        )}
         {openedImage && (
           <CivitaiDetail
             key="preview-image"

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Compass, ExternalLink } from "lucide-react";
 import { useI18n } from "../i18n";
-import { parseCivitaiModelUrl } from "../lib/civitaiBrowse";
+import { parseCivitaiImageUrl, parseCivitaiModelUrl } from "../lib/civitaiBrowse";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 const MENU_W = 212;
@@ -24,16 +24,18 @@ interface CivitaiLinkButtonProps {
 }
 
 /**
- * "CivitAI page" link for the detail panels. A plain click on a link that
- * isn't a model page just opens the browser; a model page opens a small
- * anchored chooser first — model card in the app, or civitai.com in the
- * system browser. Portalled to <body> and anchored to the link, flipping
- * above when the panel leaves no room below.
+ * "CivitAI page" link for the detail panels. A model page (lora cards) or an
+ * image page (prompt cards) opens a small anchored chooser first — the page
+ * in the in-app viewer, or civitai.com in the system browser. Links the app
+ * can't show (e.g. posts) still go straight to the browser. Portalled to
+ * <body> and anchored to the link, flipping above when the panel leaves no
+ * room below.
  */
 export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: CivitaiLinkButtonProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion();
-  const canOpenInApp = parseCivitaiModelUrl(url) !== null;
+  const canOpenInApp =
+    parseCivitaiModelUrl(url) !== null || parseCivitaiImageUrl(url) !== null;
 
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);

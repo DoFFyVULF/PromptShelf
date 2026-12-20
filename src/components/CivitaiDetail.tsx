@@ -735,6 +735,9 @@ function ImageDetail({
   const stageSrc = isVideo
     ? image.thumbnail_url || image.display_url
     : image.display_url;
+  // Opened by id alone (from a prompt card's CivitAI link) the item arrives
+  // without media — hold the stage on a quiet loader instead of an empty src.
+  const awaitingImage = !detail && !item.display_url && !failed;
   const prompt = detail?.prompt ?? "";
   const negative = detail?.negative_prompt ?? "";
   const resources = detail?.resources ?? [];
@@ -749,14 +752,18 @@ function ImageDetail({
           sharp image stays contained and untouched. The stage is a parchment
           mat in the light theme and the near-black lightbox at night. */}
       <div className="browse-stage relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden md:min-h-0">
-        <img
-          src={stageSrc}
-          alt=""
-          aria-hidden
-          draggable={false}
-          className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
-        />
-        {isVideo ? (
+        {stageSrc && (
+          <img
+            src={stageSrc}
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
+          />
+        )}
+        {awaitingImage ? (
+          <Loader2 size={22} className="relative animate-spin text-faint" aria-hidden />
+        ) : isVideo ? (
           <video
             key={image.id}
             src={image.display_url}
@@ -769,7 +776,7 @@ function ImageDetail({
             aria-label={prompt || `Civitai video ${image.id}`}
             className="browse-stage-photo relative max-h-full max-w-full object-contain"
           />
-        ) : (
+        ) : stageSrc ? (
           <motion.img
             key={image.id}
             src={image.display_url}
@@ -780,6 +787,8 @@ function ImageDetail({
             transition={{ duration: 0.35, ease: EASE }}
             className="browse-stage-photo relative max-h-full max-w-full object-contain"
           />
+        ) : (
+          <ImageOff size={22} className="relative text-faint" aria-hidden />
         )}
 
         <button
@@ -802,9 +811,11 @@ function ImageDetail({
         </button>
 
         <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
-          <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium">
-            {image.width} × {image.height}
-          </span>
+          {image.width > 0 && image.height > 0 && (
+            <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium">
+              {image.width} × {image.height}
+            </span>
+          )}
           {image.nsfw && image.nsfw !== "None" && (
             <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide">
               {image.nsfw}

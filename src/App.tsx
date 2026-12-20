@@ -69,6 +69,7 @@ import {
   type ModelPreviewTarget,
 } from "./components/CivitaiModelPreview";
 import {
+  parseCivitaiImageUrl,
   parseCivitaiModelUrl,
   type BrowseDomain,
   type BrowseImportOutcome,
@@ -1263,16 +1264,22 @@ function Shell() {
     setLoraDetailId(id);
   }, []);
 
-  /** Opens a CivitAI model link in the in-app model card stacked over the
-   *  shelf. Links that aren't model pages fall back to the system browser. */
+  /** Opens a CivitAI page in the in-app detail stacked over the shelf: a
+   *  model card for `/models/<id>`, the image page for `/images/<id>` (the
+   *  link prompt cards keep). Any other link falls back to the browser. */
   const openModelInApp = useCallback(
     (url: string) => {
-      const link = parseCivitaiModelUrl(url);
-      if (!link) {
-        void api.openUrl(url).catch(() => toast(t("toast.error"), "error"));
+      const model = parseCivitaiModelUrl(url);
+      if (model) {
+        setModelPreview({ kind: "model", ...model });
         return;
       }
-      setModelPreview(link);
+      const image = parseCivitaiImageUrl(url);
+      if (image) {
+        setModelPreview({ kind: "image", ...image });
+        return;
+      }
+      void api.openUrl(url).catch(() => toast(t("toast.error"), "error"));
     },
     [t, toast],
   );

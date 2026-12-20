@@ -334,3 +334,16 @@ export function parseCivitaiModelUrl(
       versionId !== null && Number.isSafeInteger(versionId) ? versionId : null,
   };
 }
+
+/** Reads a CivitAI image page URL (`/images/<id>`) — the link a prompt card
+ *  keeps as its origin — into the image id Explore's image detail needs.
+ *  Returns null for any other link. */
+export function parseCivitaiImageUrl(url: string): { imageId: number } | null {
+  const match =
+    /^https?:\/\/(?:www\.)?civitai\.(?:com|red)\/images\/(\d+)(?:[/?#]|$)/i.exec(
+      url.trim(),
+    );
+  if (!match) return null;
+  const imageId = Number(match[1]);
+  return Number.isSafeInteger(imageId) ? { imageId } : null;
+}
