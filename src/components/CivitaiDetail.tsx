@@ -1437,6 +1437,7 @@ function ModelDetail({
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [startingDownload, setStartingDownload] = useState(false);
   const fileLineRef = useRef<HTMLSpanElement | null>(null);
+  const activeGroupRef = useRef<HTMLDivElement | null>(null);
   const prevFileIdRef = useRef<number | null>(null);
   const wasGalleryOpenRef = useRef(false);
   const underlayRef = useRef<HTMLDivElement | null>(null);
@@ -1558,6 +1559,23 @@ function ModelDetail({
       anim.revert();
     };
   }, [activeFile?.id, reduce]);
+
+  // Give the picker a moment to expand the selected version (its nested file
+  // variants grow the panel) before scrolling that version into view, so the
+  // optional files are visible without manually scrolling the list.
+  useEffect(() => {
+    if (!versionOpen) return;
+    const timer = window.setTimeout(
+      () => {
+        activeGroupRef.current?.scrollIntoView({
+          block: "nearest",
+          behavior: reduce ? "auto" : "smooth",
+        });
+      },
+      reduce ? 0 : 230,
+    );
+    return () => window.clearTimeout(timer);
+  }, [versionOpen, versionId, reduce]);
   const feedByKey = useMemo(() => {
     const map = new Map<string, BrowseImage>();
     for (const img of feedImages) {
@@ -1682,14 +1700,20 @@ function ModelDetail({
   }, [galleryOpen]);
 
   const pickVersion = (id: number) => {
-    setVersionId(id);
-    setFileId(null);
-    setVersionOpen(false);
-    setGalleryOpen(false);
-    setFeedImages([]);
-    setFeedFailed(false);
-    setInfoKey(null);
-    setIndex(0);
+    if (id !== versionId) {
+      setVersionId(id);
+      setFileId(null);
+      setGalleryOpen(false);
+      setFeedImages([]);
+      setFeedFailed(false);
+      setInfoKey(null);
+      setIndex(0);
+    }
+    const picked = versions.find((v) => v.id === id) ?? null;
+    // Keep the picker open when the picked version ships several files: its
+    // variants unfold directly under the row so they can be chosen at once.
+    // Single-file versions just close the picker.
+    setVersionOpen(versionFiles(picked).length > 1);
   };
 
   // Picking a variant keeps the panel open so sizes and formats stay easy to
@@ -2009,7 +2033,6 @@ function ModelDetail({
                 type="button"
                 onClick={() => setVersionOpen((v) => !v)}
                 aria-expanded={versionOpen}
-                aria-haspopup="listbox"
                 className="press flex w-full cursor-pointer items-start gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
               >
                 <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
@@ -2093,173 +2116,214 @@ function ModelDetail({
                   transition={{ duration: 0.22, ease: EASE }}
                   className="overflow-hidden"
                 >
-                  <div className="mt-2 max-h-[320px] overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5">
+                  <div className="mt-2 max-h-[min(440px,55vh)] overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5">
                     <div
-                      role="listbox"
+                      role="group"
                       aria-label={t("browse.detail.versionLabel")}
                       className="space-y-1"
                     >
                       {versions.map((v) => {
                         const selected = v.id === activeVersion?.id;
-                        const fileCount = versionFiles(v).length;
+                        const files = versionFiles(v);
+                        const showFiles = selected && files.length > 1;
                         return (
-                          <button
+                          <div
                             key={v.id}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            onClick={() => pickVersion(v.id)}
-                            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
-                              selected
-                                ? "bg-action/10"
-                                : "hover:bg-parchment/70"
-                            }`}
+                            ref={selected ? activeGroupRef : undefined}
                           >
-                            <span className="min-w-0 flex-1">
-                              <span
-                                className={`block truncate text-[12.5px] font-medium ${
-                                  selected ? "text-action" : "text-ink"
-                                }`}
-                              >
-                                {v.name || `#${v.id}`}
+                            <button
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => pickVersion(v.id)}
+                              className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                                selected
+                                  ? "bg-action/10"
+                                  : "hover:bg-parchment/70"
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block truncate text-[12.5px] font-medium ${
+                                    selected ? "text-action" : "text-ink"
+                                  }`}
+                                >
+                                  {v.name || `#${v.id}`}
+                                </span>
+                                <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
+                                  {v.base_model && <span>{v.base_model}</span>}
+                                  {v.size_kb != null && (
+                                    <span>{formatFileSize(v.size_kb)}</span>
+                                  )}
+                                  {v.format && <span>{v.format}</span>}
+                                  {!selected && files.length > 1 && (
+                                    <span>
+                                      {t("browse.detail.filesCount", {
+                                        n: files.length,
+                                      })}
+                                    </span>
+                                  )}
+                                  <span>{compactCount(v.downloads)} ↓</span>
+                                </span>
                               </span>
-                              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
-                                {v.base_model && <span>{v.base_model}</span>}
-                                {v.size_kb != null && (
-                                  <span>{formatFileSize(v.size_kb)}</span>
-                                )}
-                                {v.format && <span>{v.format}</span>}
-                                {fileCount > 1 && (
-                                  <span>
-                                    {t("browse.detail.filesCount", {
-                                      n: fileCount,
+                              {v.paid_access && (
+                                <PriceTag access={v.paid_access} compact />
+                              )}
+                              {selected && (
+                                <Check
+                                  size={14}
+                                  strokeWidth={2.6}
+                                  className="shrink-0 text-action"
+                                />
+                              )}
+                            </button>
+
+                            <AnimatePresence initial={false}>
+                              {showFiles && (
+                                <motion.div
+                                  key="files"
+                                  initial={
+                                    reduce
+                                      ? { opacity: 0 }
+                                      : { opacity: 0, height: 0 }
+                                  }
+                                  animate={
+                                    reduce
+                                      ? { opacity: 1 }
+                                      : { opacity: 1, height: "auto" }
+                                  }
+                                  exit={
+                                    reduce
+                                      ? { opacity: 0 }
+                                      : { opacity: 0, height: 0 }
+                                  }
+                                  transition={{ duration: 0.2, ease: EASE }}
+                                  className="overflow-hidden"
+                                >
+                                  <div
+                                    role="group"
+                                    aria-label={t("browse.detail.fileLabel")}
+                                    className="mt-1 mb-1.5 ml-4 space-y-1 border-l-2 border-action/25 pl-2"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-0.5 text-[10px] font-semibold tracking-[0.04em] text-faint uppercase">
+                                      <span>
+                                        {t("browse.detail.fileLabel")}
+                                      </span>
+                                      <span className="tabular-nums">
+                                        {files.length}
+                                      </span>
+                                    </div>
+                                    {files.map((file) => {
+                                      const fileSelected =
+                                        file.id === activeFile?.id;
+                                      const fileTask = tasks.find(
+                                        (task) =>
+                                          task.version_id === v.id &&
+                                          task.file_id === file.id,
+                                      );
+                                      return (
+                                        <button
+                                          key={file.id}
+                                          type="button"
+                                          aria-pressed={fileSelected}
+                                          onClick={() => pickFile(file.id)}
+                                          className={`flex w-full cursor-pointer items-start gap-2.5 rounded-[9px] px-2 py-1.5 text-left transition-colors ${
+                                            fileSelected
+                                              ? "bg-action/10"
+                                              : "hover:bg-parchment/70"
+                                          }`}
+                                        >
+                                          <span className="min-w-0 flex-1">
+                                            <span
+                                              className={`block text-[11.5px] leading-snug font-medium break-words ${
+                                                fileSelected
+                                                  ? "text-action"
+                                                  : "text-ink"
+                                              }`}
+                                            >
+                                              {file.name || `#${file.id}`}
+                                            </span>
+                                            <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] tabular-nums text-faint">
+                                              {file.primary && (
+                                                <span className="rounded-full bg-action/10 px-1.5 py-px text-[9.5px] font-semibold text-action">
+                                                  {t(
+                                                    "browse.detail.filePrimary",
+                                                  )}
+                                                </span>
+                                              )}
+                                              {file.file_type &&
+                                                file.file_type.toLowerCase() !==
+                                                  "model" && (
+                                                  <span>{file.file_type}</span>
+                                                )}
+                                              {file.size_kb != null && (
+                                                <span>
+                                                  {formatFileSize(
+                                                    file.size_kb,
+                                                  )}
+                                                </span>
+                                              )}
+                                              {file.format && (
+                                                <span>{file.format}</span>
+                                              )}
+                                              {fileTask && (
+                                                <span
+                                                  className={`inline-flex items-center gap-1 ${
+                                                    fileTask.status ===
+                                                    "completed"
+                                                      ? "text-leaf-icon"
+                                                      : fileTask.status ===
+                                                            "failed" ||
+                                                          fileTask.status ===
+                                                            "paused"
+                                                        ? "text-gold"
+                                                        : "text-action"
+                                                  }`}
+                                                >
+                                                  {fileTask.status ===
+                                                  "completed" ? (
+                                                    <Check
+                                                      size={10}
+                                                      strokeWidth={2.8}
+                                                    />
+                                                  ) : fileTask.status ===
+                                                    "failed" ? (
+                                                    <AlertCircle size={10} />
+                                                  ) : fileTask.status ===
+                                                    "paused" ? (
+                                                    <Pause size={10} />
+                                                  ) : (
+                                                    <Loader2
+                                                      size={10}
+                                                      className="spin"
+                                                    />
+                                                  )}
+                                                  {t(
+                                                    downloadStatusKey(
+                                                      fileTask.status,
+                                                    ),
+                                                  )}
+                                                </span>
+                                              )}
+                                            </span>
+                                          </span>
+                                          {fileSelected && (
+                                            <Check
+                                              size={14}
+                                              strokeWidth={2.6}
+                                              className="mt-0.5 shrink-0 text-action"
+                                            />
+                                          )}
+                                        </button>
+                                      );
                                     })}
-                                  </span>
-                                )}
-                                <span>{compactCount(v.downloads)} ↓</span>
-                              </span>
-                            </span>
-                            {v.paid_access && (
-                              <PriceTag access={v.paid_access} compact />
-                            )}
-                            {selected && (
-                              <Check
-                                size={14}
-                                strokeWidth={2.6}
-                                className="shrink-0 text-action"
-                              />
-                            )}
-                          </button>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
                         );
                       })}
                     </div>
-
-                    {activeVersion && activeFiles.length > 1 && (
-                      <div className="mt-2 border-t border-line-soft pt-2">
-                        <div className="mb-1 flex items-center justify-between gap-2 px-1.5">
-                          <span className="text-[10.5px] font-semibold tracking-[0.04em] text-faint uppercase">
-                            {t("browse.detail.fileLabel")}
-                          </span>
-                          <span className="text-[10.5px] tabular-nums text-faint">
-                            {activeFiles.length}
-                          </span>
-                        </div>
-                        <div
-                          role="listbox"
-                          aria-label={t("browse.detail.fileLabel")}
-                          className="space-y-1"
-                        >
-                          {activeFiles.map((file) => {
-                            const selected = file.id === activeFile?.id;
-                            const fileTask = tasks.find(
-                              (task) =>
-                                task.version_id === activeVersion.id &&
-                                task.file_id === file.id,
-                            );
-                            return (
-                              <button
-                                key={file.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                onClick={() => pickFile(file.id)}
-                                className={`flex w-full cursor-pointer items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
-                                  selected
-                                    ? "bg-action/10"
-                                    : "hover:bg-parchment/70"
-                                }`}
-                              >
-                                <span className="min-w-0 flex-1">
-                                  <span
-                                    className={`block text-[12px] leading-snug font-medium break-words ${
-                                      selected ? "text-action" : "text-ink"
-                                    }`}
-                                  >
-                                    {file.name || `#${file.id}`}
-                                  </span>
-                                  <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] tabular-nums text-faint">
-                                    {file.primary && (
-                                      <span className="rounded-full bg-action/10 px-1.5 py-px text-[9.5px] font-semibold text-action">
-                                        {t("browse.detail.filePrimary")}
-                                      </span>
-                                    )}
-                                    {file.file_type &&
-                                      file.file_type.toLowerCase() !==
-                                        "model" && (
-                                        <span>{file.file_type}</span>
-                                      )}
-                                    {file.size_kb != null && (
-                                      <span>
-                                        {formatFileSize(file.size_kb)}
-                                      </span>
-                                    )}
-                                    {file.format && (
-                                      <span>{file.format}</span>
-                                    )}
-                                    {fileTask && (
-                                      <span
-                                        className={`inline-flex items-center gap-1 ${
-                                          fileTask.status === "completed"
-                                            ? "text-leaf-icon"
-                                            : fileTask.status === "failed" ||
-                                                fileTask.status === "paused"
-                                              ? "text-gold"
-                                              : "text-action"
-                                        }`}
-                                      >
-                                        {fileTask.status === "completed" ? (
-                                          <Check
-                                            size={10}
-                                            strokeWidth={2.8}
-                                          />
-                                        ) : fileTask.status === "failed" ? (
-                                          <AlertCircle size={10} />
-                                        ) : fileTask.status === "paused" ? (
-                                          <Pause size={10} />
-                                        ) : (
-                                          <Loader2
-                                            size={10}
-                                            className="spin"
-                                          />
-                                        )}
-                                        {t(downloadStatusKey(fileTask.status))}
-                                      </span>
-                                    )}
-                                  </span>
-                                </span>
-                                {selected && (
-                                  <Check
-                                    size={14}
-                                    strokeWidth={2.6}
-                                    className="mt-0.5 shrink-0 text-action"
-                                  />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </motion.div>
               )}

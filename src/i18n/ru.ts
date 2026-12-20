@@ -560,7 +560,7 @@ export const ru: Record<DictKey, string> = {
   "browse.detail.loading": "Загружаю подробности…",
   "browse.detail.failed": "Не удалось загрузить подробности.",
   "browse.detail.versionLabel": "Версия",
-  "browse.detail.fileLabel": "Вариант файла",
+  "browse.detail.fileLabel": "Файлы версии",
   "browse.detail.filesCount": "Файлов: {n}",
   "browse.detail.filePrimary": "Основной",
   "browse.detail.priceTipPermanent": "{price} Buzz · доступ к скачиванию навсегда",

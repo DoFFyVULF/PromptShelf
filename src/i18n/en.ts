@@ -560,7 +560,7 @@ export const en = {
   "browse.detail.loading": "Loading details…",
   "browse.detail.failed": "Couldn't load the details.",
   "browse.detail.versionLabel": "Version",
-  "browse.detail.fileLabel": "File variant",
+  "browse.detail.fileLabel": "Version files",
   "browse.detail.filesCount": "{n} files",
   "browse.detail.filePrimary": "Primary",
   "browse.detail.priceTipPermanent": "{price} Buzz · permanent download access",
