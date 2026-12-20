@@ -706,11 +706,18 @@ fn finish_completed(ctx: &DownloadContext, downloaded: u64) {
             t.completed_at = Some(completed_at.clone());
             finished = Some(t.clone());
         },
-        true,
+        false,
     );
     if let Some(task) = finished {
+        // Record history before the completed event so listeners that inspect
+        // the DB right away (the LoraShelf auto-add) already see the row.
         record_completed(&ctx.data_dir, &task);
     }
+    let (app, snap) = {
+        let m = lock_manager();
+        (m.app.clone(), snapshot(&m))
+    };
+    emit(app.as_ref(), &snap);
 }
 
 fn run_download(ctx: DownloadContext) {

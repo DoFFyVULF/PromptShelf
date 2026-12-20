@@ -121,6 +121,8 @@ pub struct BrowseModel {
     pub name: String,
     /// Checkpoint / LORA / Controlnet / …
     pub kind: String,
+    /// Model has active Buzz-paid download access (`hasActivePaidAccess`).
+    pub paid: bool,
     pub base_models: Vec<String>,
     pub username: String,
     pub created_at: String,
@@ -1035,6 +1037,10 @@ fn model_from_value(v: &Value, host: &str) -> Option<BrowseModel> {
         id,
         name: text(v, "name"),
         kind: text(v, "type"),
+        paid: v
+            .get("hasActivePaidAccess")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         base_models: v
             .get("baseModels")
             .and_then(|x| x.as_array())
@@ -2537,6 +2543,9 @@ mod tests {
                     "metadata": { "format": "Other" }
                 },
                 {
+                    "id": 100,
+                    "name": "v7.safetensors",
+                    "downloadUrl": "https://civitai.com/api/download/models/3501136?fileId=100",
                     "sizeKB": 111649.68,
                     "primary": true,
                     "metadata": { "format": "SafeTensor" }
@@ -2557,6 +2566,12 @@ mod tests {
         assert_eq!(v.likes, 9);
         assert_eq!(v.size_kb, Some(111649.68));
         assert_eq!(v.format, "SafeTensor");
+        assert_eq!(v.file_id, Some(100));
+        assert_eq!(v.file_name, "v7.safetensors");
+        assert_eq!(
+            v.download_url,
+            "https://civitai.com/api/download/models/3501136?fileId=100"
+        );
         assert_eq!(v.description, "Better at handling character LoRA");
         assert_eq!(v.training_steps, None);
         assert_eq!(v.training_epochs, None);
