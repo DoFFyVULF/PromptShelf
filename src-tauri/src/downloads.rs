@@ -24,6 +24,10 @@ const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_REDIRECTS: usize = 8;
 const MAX_HISTORY: usize = 50;
 const PROGRESS_EMIT_MS: u64 = 120;
+/// Cutoff written by "clear history". Rows completed before it stay in
+/// `model_downloads` (installed badges keep working) but are hidden from the
+/// downloads popover across restarts.
+const HISTORY_CLEARED_KEY: &str = "downloads_history_cleared_at";
 
 // ---------------------------------------------------------------- payloads
 
@@ -346,6 +350,10 @@ fn record_completed(dir: &Path, task: &DownloadTask) {
 
 fn load_history(dir: &Path) -> Vec<DownloadTask> {
     let Ok(conn) = crate::store::open(dir) else { return Vec::new() };
+    let cleared_at = crate::store::read_setting(&conn, HISTORY_CLEARED_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok());
     let Ok(mut stmt) = conn.prepare(
         "SELECT id, model_id, version_id, file_id, model_name, version_name, kind, file_name,
                 target_subdir, target_path, total_bytes, created_at, completed_at
@@ -377,6 +385,15 @@ fn load_history(dir: &Path) -> Vec<DownloadTask> {
         Ok(iter) => iter
             .filter_map(|r| r.ok())
             .filter(|t| Path::new(&t.target_path).is_file())
+            .filter(|t| {
+                let Some(cleared) = cleared_at else {
+                    return true;
+                };
+                t.completed_at
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .is_some_and(|done| done > cleared)
+            })
             .collect(),
         Err(_) => Vec::new(),
     }
@@ -1198,6 +1215,32 @@ pub fn civitai_download_clear(id: String) -> Result<Vec<DownloadTask>, String> {
     Ok(snap)
 }
 
+/// Clears the finished download history: drops completed/failed/cancelled rows
+/// from the popover list and stores a cutoff so old history stays hidden after
+/// a restart. Installed files and their `model_downloads` records remain for
+/// the shelf badge; active downloads keep running.
+#[tauri::command]
+pub fn civitai_downloads_clear_history(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<DownloadTask>, String> {
+    let now = now_rfc3339();
+    if let Ok(conn) = crate::store::open(&state.dir) {
+        let _ = crate::store::put_setting(&conn, HISTORY_CLEARED_KEY, &now);
+    }
+    let (app, snap) = {
+        let mut m = lock_manager();
+        m.tasks.retain(|e| {
+            matches!(
+                e.task.status,
+                DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Paused
+            )
+        });
+        (m.app.clone(), snapshot(&m))
+    };
+    emit(app.as_ref(), &snap);
+    Ok(snap)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1315,6 +1358,48 @@ mod tests {
             Some(task.target_path.as_str())
         );
         assert!(downloaded_path_for_key(&dir, "civitai:model:999:1").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_cutoff_hides_old_rows_but_keeps_installed_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-history-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("model.safetensors");
+        fs::write(&file, b"model").unwrap();
+        let task = |id: &str, completed_at: &str| DownloadTask {
+            id: id.to_string(),
+            model_id: 1,
+            version_id: 2,
+            file_id: 3,
+            model_name: "Model".to_string(),
+            version_name: "v1".to_string(),
+            kind: "LORA".to_string(),
+            file_name: "model.safetensors".to_string(),
+            target_subdir: "loras".to_string(),
+            target_path: file.to_string_lossy().into_owned(),
+            status: DownloadStatus::Completed,
+            downloaded_bytes: 5,
+            total_bytes: 5,
+            error: None,
+            created_at: completed_at.to_string(),
+            completed_at: Some(completed_at.to_string()),
+        };
+        record_completed(&dir, &task("old", "2026-01-01T00:00:00+00:00"));
+        record_completed(&dir, &task("new", "2026-01-03T00:00:00+00:00"));
+        let conn = crate::store::open(&dir).unwrap();
+        crate::store::put_setting(&conn, HISTORY_CLEARED_KEY, "2026-01-02T00:00:00+00:00")
+            .unwrap();
+        drop(conn);
+        let history = load_history(&dir);
+        assert_eq!(
+            history.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["new"]
+        );
+        assert_eq!(list_installed(&dir).len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }

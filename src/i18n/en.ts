@@ -511,6 +511,8 @@ export const en = {
   "downloads.resume": "Resume",
   "downloads.cancel": "Cancel",
   "downloads.dismiss": "Dismiss",
+  "downloads.clear": "Clear",
+  "downloads.clearHistory": "Clear history",
   "downloads.reveal": "Show in folder",
   "downloads.active": "{n} active",
   "downloads.added": "Downloaded and added to LoraShelf",

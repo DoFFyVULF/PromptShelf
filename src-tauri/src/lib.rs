@@ -108,6 +108,7 @@ pub fn run() {
             downloads::civitai_download_resume,
             downloads::civitai_download_cancel,
             downloads::civitai_download_clear,
+            downloads::civitai_downloads_clear_history,
             account::civitai_account,
             account::civitai_set_local_avatar,
             account::civitai_clear_local_avatar,

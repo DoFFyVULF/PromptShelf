@@ -511,6 +511,8 @@ export const ru: Record<DictKey, string> = {
   "downloads.resume": "Продолжить",
   "downloads.cancel": "Отменить",
   "downloads.dismiss": "Убрать",
+  "downloads.clear": "Очистить",
+  "downloads.clearHistory": "Очистить историю",
   "downloads.reveal": "Показать в папке",
   "downloads.active": "Активно: {n}",
   "downloads.added": "Скачано и добавлено в LoraShelf",

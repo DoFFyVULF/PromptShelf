@@ -57,6 +57,8 @@ export const downloadsApi = {
   resume: (id: string) => invoke<void>("civitai_download_resume", { id }),
   cancel: (id: string) => invoke<void>("civitai_download_cancel", { id }),
   clear: (id: string) => invoke<DownloadTask[]>("civitai_download_clear", { id }),
+  clearHistory: () =>
+    invoke<DownloadTask[]>("civitai_downloads_clear_history"),
 };
 
 /** True for the Civitai types that live in ComfyUI's `loras` folder. */

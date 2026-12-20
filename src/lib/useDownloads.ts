@@ -16,6 +16,7 @@ export interface DownloadsController {
   resume: (id: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   clear: (id: string) => Promise<void>;
+  clearHistory: () => Promise<void>;
 }
 
 function sortTasks(list: DownloadTask[]): DownloadTask[] {
@@ -134,13 +135,27 @@ export function useDownloads(
     setTasks(sortTasks(list));
   }, []);
 
+  const clearHistory = useCallback(async () => {
+    const list = await downloadsApi.clearHistory();
+    setTasks(sortTasks(list));
+  }, []);
+
   const activeCount = useMemo(
     () => tasks.filter((t) => isActiveStatus(t.status)).length,
     [tasks],
   );
 
   return useMemo(
-    () => ({ tasks, activeCount, start, pause, resume, cancel, clear }),
-    [tasks, activeCount, start, pause, resume, cancel, clear],
+    () => ({
+      tasks,
+      activeCount,
+      start,
+      pause,
+      resume,
+      cancel,
+      clear,
+      clearHistory,
+    }),
+    [tasks, activeCount, start, pause, resume, cancel, clear, clearHistory],
   );
 }
