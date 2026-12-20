@@ -171,6 +171,12 @@ pub struct BrowseModelVersion {
     pub size_kb: Option<f64>,
     /// File container format reported by the uploader (e.g. SafeTensor).
     pub format: String,
+    /// Civitai file id of the primary download (for `/api/download/models/...`).
+    pub file_id: Option<i64>,
+    /// Original file name of the primary download.
+    pub file_name: String,
+    /// Direct download link for the primary file.
+    pub download_url: String,
     /// The version's own changelog/notes (plain text, capped).
     pub description: String,
     /// Creator-charged download access (Buzz price), when the version is paid.
@@ -1961,7 +1967,7 @@ fn models_page(dir: &Path, q: &ModelQuery) -> Result<BrowseModelPage, String> {
 /// Creator-charged download access. The public REST payload only says whether
 /// a version is paid; the Buzz price and any running sale live in the site's
 /// tRPC payload under `paidAccess.terms` / `paidAccess.sale`.
-fn paid_access_of(meta: Option<&Value>) -> Option<BrowsePaidAccess> {
+pub(crate) fn paid_access_of(meta: Option<&Value>) -> Option<BrowsePaidAccess> {
     let access = meta?
         .get("paidAccess")
         .filter(|v| v.is_object())?;
@@ -2021,6 +2027,25 @@ fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
         .and_then(|f| f.pointer("/metadata/format"))
         .and_then(scalar)
         .unwrap_or_default();
+    let file_id = primary.and_then(|f| int_opt(f, "id"));
+    let file_name = primary
+        .map(|f| {
+            let name = text(f, "name");
+            if name.is_empty() {
+                text(f, "overrideName")
+            } else {
+                name
+            }
+        })
+        .unwrap_or_default();
+    let version_id = int(ver, "id");
+    let download_url = primary
+        .map(|f| text(f, "downloadUrl"))
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| match file_id {
+            Some(fid) => format!("https://civitai.com/api/download/models/{version_id}?fileId={fid}"),
+            None => String::new(),
+        });
     let description = strip_html(&text(ver, "description"));
     // The tRPC payload carries the number the site prints, including legacy
     // rows that only stored it under trainingDetails.params.
@@ -2069,6 +2094,9 @@ fn version_from_value(ver: &Value, meta: Option<&Value>) -> BrowseModelVersion {
             .unwrap_or(0),
         size_kb,
         format,
+        file_id,
+        file_name,
+        download_url,
         description: description.chars().take(1200).collect(),
         paid_access: paid_access_of(meta),
         training_steps,

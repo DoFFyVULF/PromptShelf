@@ -115,6 +115,24 @@ CREATE TABLE IF NOT EXISTS lora_card_tags (
     PRIMARY KEY (lora_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS idx_lora_card_tags_tag ON lora_card_tags(tag_id);
+-- Civitai model downloads installed into the user's ComfyUI folder.
+CREATE TABLE IF NOT EXISTS model_downloads (
+    id TEXT PRIMARY KEY,
+    model_id INTEGER NOT NULL,
+    version_id INTEGER NOT NULL,
+    file_id INTEGER NOT NULL,
+    model_name TEXT NOT NULL DEFAULT '',
+    version_name TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT '',
+    file_name TEXT NOT NULL,
+    target_subdir TEXT NOT NULL DEFAULT '',
+    target_path TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_downloads_model ON model_downloads(model_id, version_id);
+CREATE INDEX IF NOT EXISTS idx_model_downloads_completed ON model_downloads(completed_at);
 "#;
 
 pub fn open(dir: &Path) -> Result<Connection, String> {
@@ -397,6 +415,8 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                     s.translate_lang = code;
                 }
             }
+            "comfyui_models_dir" => s.comfyui_models_dir = v.trim().to_string(),
+            "auto_add_lora" => s.auto_add_lora = v != "false", // absent → default true
             _ => {}
         }
     }
@@ -499,6 +519,12 @@ pub fn set_settings(
         } else if let Ok(code) = crate::translate::normalize_target(&v) {
             put_setting(&conn, "translate_lang", &code)?;
         }
+    }
+    if let Some(v) = patch.comfyui_models_dir {
+        put_setting(&conn, "comfyui_models_dir", v.trim())?;
+    }
+    if let Some(v) = patch.auto_add_lora {
+        put_setting(&conn, "auto_add_lora", if v { "true" } else { "false" })?;
     }
     read_settings(&conn)
 }
