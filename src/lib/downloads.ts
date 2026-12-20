@@ -44,6 +44,7 @@ export interface DownloadRequest {
   version_name?: string;
   kind?: string;
   file_name?: string;
+  format?: string;
   size_kb?: number | null;
   domain?: string | null;
 }
@@ -64,8 +65,19 @@ export function isLoraKind(kind: string): boolean {
 }
 
 /** Maps a Civitai model type to its `ComfyUI/models/<subdir>` folder.
- *  Mirrors `downloads::target_subdir` on the Rust side. */
-export function downloadTargetDir(kind: string): string | null {
+ *  Mirrors `downloads::target_subdir_for` on the Rust side: GGUF files always
+ *  go to `unet` for ComfyUI-GGUF. */
+export function downloadTargetDir(
+  kind: string,
+  format = "",
+  fileName = "",
+): string | null {
+  if (
+    format.trim().toLowerCase() === "gguf" ||
+    fileName.trim().toLowerCase().endsWith(".gguf")
+  ) {
+    return "unet";
+  }
   switch (kind.trim().toLowerCase()) {
     case "checkpoint":
       return "checkpoints";

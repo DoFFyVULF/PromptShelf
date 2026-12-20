@@ -1644,7 +1644,11 @@ function ModelDetail({
   const pageUrl = activeVersion
     ? `https://civitai.${domain}/models/${item.id}?modelVersionId=${activeVersion.id}`
     : model.page_url || `https://civitai.${domain}/models/${item.id}`;
-  const downloadDir = downloadTargetDir(model.kind);
+  const downloadDir = downloadTargetDir(
+    model.kind,
+    activeVersion?.format,
+    activeVersion?.file_name,
+  );
   const downloadPaid = Boolean(model.paid || activeVersion?.paid_access);
   const versionTask =
     activeVersion && activeVersion.file_id != null
@@ -1666,6 +1670,7 @@ function ModelDetail({
         version_name: activeVersion.name,
         kind: model.kind,
         file_name: activeVersion.file_name,
+        format: activeVersion.format,
         size_kb: activeVersion.size_kb,
         domain,
       });

@@ -404,7 +404,7 @@ export const en = {
   "settings.downloads.folder": "Models folder",
   "settings.downloads.folder.empty": "Not selected",
   "settings.downloads.folder.pick": "Choose ComfyUI models folder…",
-  "settings.downloads.folder.hint": "Pick the models folder of your ComfyUI install. Checkpoints go to checkpoints/, loras to loras/ and other types to their own folders.",
+  "settings.downloads.folder.hint": "Pick the models folder of your ComfyUI install. Checkpoints go to checkpoints/, GGUF to unet/, loras to loras/ and other types to their own folders.",
   "settings.downloads.autoAddLora": "Automatically add downloaded loras to LoraShelf",
   "settings.downloads.autoAddLora.hint": "After a lora finishes downloading, its card with previews appears on the LoraShelf.",
 

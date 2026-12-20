@@ -76,6 +76,9 @@ pub struct DownloadRequest {
     pub kind: String,
     #[serde(default)]
     pub file_name: String,
+    /// File container format from Civitai ("SafeTensor", "GGUF", …).
+    #[serde(default)]
+    pub format: String,
     /// Civitai `sizeKB` for the file (used before Content-Length is known).
     #[serde(default)]
     pub size_kb: Option<f64>,
@@ -219,6 +222,24 @@ pub(crate) fn target_subdir(kind: &str) -> Result<&'static str, String> {
         _ => return Err("UNSUPPORTED_MODEL_KIND".to_string()),
     };
     Ok(dir)
+}
+
+/// GGUF files are quantized diffusion models that ComfyUI-GGUF expects in
+/// `models/unet`, whatever Civitai types the upload as.
+fn is_gguf(format: &str, file_name: &str) -> bool {
+    format.trim().eq_ignore_ascii_case("gguf")
+        || file_name.trim().to_ascii_lowercase().ends_with(".gguf")
+}
+
+pub(crate) fn target_subdir_for(
+    kind: &str,
+    format: &str,
+    file_name: &str,
+) -> Result<&'static str, String> {
+    if is_gguf(format, file_name) {
+        return Ok("unet");
+    }
+    target_subdir(kind)
 }
 
 fn sanitize_file_name(raw: &str, fallback: &str) -> String {
@@ -911,7 +932,7 @@ fn start_download(
     if input.model_id <= 0 || input.version_id <= 0 || input.file_id <= 0 {
         return Err("CIVITAI_INVALID_REQUEST".to_string());
     }
-    let subdir = target_subdir(&input.kind)?;
+    let subdir = target_subdir_for(&input.kind, &input.format, &input.file_name)?;
 
     let (models_dir, api_key) = {
         let conn = crate::store::open(dir)?;
@@ -1194,6 +1215,18 @@ mod tests {
         assert_eq!(target_subdir("VAE"), Ok("vae"));
         assert_eq!(target_subdir("MotionModule"), Ok("animatediff_models"));
         assert_eq!(target_subdir("Poses"), Err("UNSUPPORTED_MODEL_KIND".to_string()));
+        assert_eq!(
+            target_subdir_for("Checkpoint", "GGUF", "flux-q4.gguf"),
+            Ok("unet")
+        );
+        assert_eq!(
+            target_subdir_for("Checkpoint", "", "flux-Q8_0.GGUF"),
+            Ok("unet")
+        );
+        assert_eq!(
+            target_subdir_for("Checkpoint", "SafeTensor", "a.safetensors"),
+            Ok("checkpoints")
+        );
         assert!(is_lora_kind("LORA"));
         assert!(is_lora_kind("dora"));
         assert!(!is_lora_kind("Checkpoint"));

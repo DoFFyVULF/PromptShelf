@@ -404,7 +404,7 @@ export const ru: Record<DictKey, string> = {
   "settings.downloads.folder": "Папка models",
   "settings.downloads.folder.empty": "Не выбрана",
   "settings.downloads.folder.pick": "Выбрать папку models ComfyUI…",
-  "settings.downloads.folder.hint": "Укажите папку models вашей установки ComfyUI. Чекпоинты сохраняются в checkpoints/, лоры — в loras/, остальные типы — в свои папки.",
+  "settings.downloads.folder.hint": "Укажите папку models вашей установки ComfyUI. Чекпоинты сохраняются в checkpoints/, GGUF — в unet/, лоры — в loras/, остальные типы — в свои папки.",
   "settings.downloads.autoAddLora": "Автоматически добавлять лору в LoraShelf",
   "settings.downloads.autoAddLora.hint": "После загрузки лоры в LoraShelf появится её карточка с превью.",
 
