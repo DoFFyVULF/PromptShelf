@@ -65,36 +65,37 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.3**
+            **What's new in v0.3.4**
 
-            **Search comes to Explore**
+            **Models install straight into ComfyUI**
 
-            - Explore now has a search pill beside **Filters**, and it works on both tabs. On the image wall a phrase goes through Civitai's semantic image search; on the model tab it goes through model search. Either way the query runs together with the filters you already picked rather than replacing them, so a narrow idea can be described in words instead of assembled by hand.
-            - The query is trimmed and waits a beat before it fires, so typing a sentence does not launch a request on every keystroke. A clear button empties the search without disturbing the filters.
-            - When nothing matches, Explore says so by name — “No images match …” or “No models match …” — and suggests a shorter phrase or a wider filter instead of leaving a blank wall.
+            - A model in Explore now has a **Download to ComfyUI** button. Pick your ComfyUI `models/` folder once in settings → *ComfyUI models*, and the file streams straight into the right subfolder: checkpoints to `checkpoints/`, LoRAs (LoCon, DoRA, LyCORIS) to `loras/`, ControlNet, embeddings, upscalers, VAE, CLIP Vision and diffusion models each to their own folder — and GGUF files always to `unet/`, whatever type Civitai calls them.
+            - Files are written under a `.part` name and renamed only when complete, so ComfyUI never sees a half-written model. **Pause** drops the connection, **Resume** asks the server for the remaining bytes with a Range request, and **Cancel**, **Retry** and **Show in folder** sit on every row.
+            - The **Downloads** popover in the Explore header drops out of the icon with a spring tap and a beat of the arrow. It shows the queue, per-file progress and the last 50 downloads — which survive a restart. Finished rows can be cleared in one go from a hover button on the header; active downloads keep running.
+            - Paid (Buzz) versions can't be downloaded yet, and the app says so plainly. Missing API key, missing folder, unsupported model type and lost connection each get their own message instead of a generic failure.
+            - Turn on **Automatically add downloaded loras to LoraShelf** and a finished LoRA arrives on the shelf with its previews. LoRA cards in Explore then wear a frosted *Downloaded* seal beside the type badge on hover, with a bloom, a self-drawing tick and a halo ring.
 
-            **Search that holds up when Civitai doesn't**
+            **Pick the exact file you want**
 
-            - Semantic search is fussy about auth: with an API key the endpoint answers in a different encoded envelope than it does signed out. The backend now decodes both, so a saved key no longer turns a search into an empty wall.
-            - A rejected key is no longer silently dropped. The public index clamps signed-out search to SFW, so falling back would make a Mature filter look empty; instead PromptShelf explains that Civitai refused the key or paused sign-ins and points you to Settings.
-            - Rate limits and transient server hiccups are retried with a short backoff before giving up, and a query Civitai blocks outright asks you to reword it or remove a filter.
+            - The version picker now floats over the model card and has a **search field** for versions and files. Each version nests its files underneath — size, format, a **Primary** marker and every variant — so you can choose a specific quantization or precision without leaving the panel.
+            - Paid versions show their **Buzz price** right on the card, including sale percentages and "until" dates when they apply.
+            - Training and usage tips are read for the selected version: switching versions reloads the previews, the **Training** rows (steps, epochs) and the **Usage tips** spec card — Strength highlighted, Clip skip, VAE, Perception, Precision, Velocity and the rest.
 
-            **The model card opens up**
+            **The whole gallery, one click away**
 
-            - Opening a model in Explore now shows a gallery carousel drawn from that version's real image feed. Step through the previews with the arrows, and each slide carries its own reactions — Like, Heart, Laugh, Cry — with live counts, plus a button to expand the image's info.
-            - A version switcher sits above the carousel. Each version lists its base model, file format and size, and downloads, and shows that version's own changelog; picking one reloads the carousel with its previews. Esc closes the open version menu before it closes the card, and the arrows stay reachable at every window size.
-            - Clicking an image in the model gallery opens its full detail card in-app, stacked over the model. Closing it — or pressing Esc — drops you back on the model card exactly where you left off.
+            - **Open gallery** turns the preview into an animated gallery built from the version's real image feed, with its own sort, period, media-type filter and **Metadata only** switch (only images published with generation parameters). Filter choices are remembered between openings, and **Back to card** drops you exactly where you left off.
+            - Previews are framed in uniform portrait cards, matching how the site presents them, and the carousel arrows stay reachable at every window size.
 
-            **LoRA links stay in the app**
+            **CivitAI links ask where to go**
 
-            - The LoRA chip menu now offers **Open in app** next to **Open in browser**. The in-app choice shows the model card and gallery stacked over PromptShelf itself, so the shelf and the card you were reading stay untouched underneath.
-            - Tags on that preview card are clickable and hand over to Explore already filtered by the tag. Links that are not model pages still open in your system browser.
+            - A CivitAI link on a **prompt** or LoRA card now opens a compact chooser instead of jumping straight to the browser: **Open in app** shows the model card and gallery stacked over PromptShelf, **Open in browser** hands the page to your system browser. Links that aren't model or image pages still open in the browser directly.
 
             **Small things**
 
-            - Auto-import receipts now slide away after 5 seconds instead of 15 — long enough to read, short enough not to linger over the shelf.
-            - The redundant Buzz badge is gone from model gallery slides, where it crowded the info button and repeated what the reaction row already tells you.
-            - The README, in English and Russian, documents the new Explore search.
+            - Drag ghosts on the Explore wall stay fully opaque under WebView2 (its drag-image resize kicks in around 300 px), keep a clear outline and the classic card sizing, and no longer show through the tile they were picked up from.
+            - The Explore filter sheet now accepts several model types at once, and multi-selected base models are sent as repeated query keys so the server reads all of them.
+            - Semantic search results now load their prompts, so a found image opens with its text already in place.
+            - The README, in English and Russian, documents ComfyUI downloads, the model gallery and version picker, usage tips, Buzz prices and the link chooser.
 
             ---
 
