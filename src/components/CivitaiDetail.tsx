@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { animate, utils } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertCircle,
@@ -9,6 +17,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileText,
   FolderOpen,
   Footprints,
   Frown,
@@ -57,6 +66,8 @@ import {
   type BrowseImageDetail,
   type BrowseModel,
   type BrowseModelDetail,
+  type BrowseModelFile,
+  type BrowseModelVersion,
   type BrowsePaidAccess,
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
@@ -1029,6 +1040,25 @@ function formatFileSize(kb: number): string {
   return `${Math.round(kb)} KB`;
 }
 
+/** Resolve the selectable files of a version. Newer payloads carry the full
+ *  `files` list; older or trimmed payloads fall back to the primary fields. */
+function versionFiles(version: BrowseModelVersion | null): BrowseModelFile[] {
+  if (!version) return [];
+  if (version.files && version.files.length > 0) return version.files;
+  if (version.file_id == null) return [];
+  return [
+    {
+      id: version.file_id,
+      name: version.file_name,
+      size_kb: version.size_kb,
+      format: version.format,
+      file_type: "Model",
+      primary: true,
+      download_url: version.download_url,
+    },
+  ];
+}
+
 /** CivitAI charges for some creators' models in Buzz. The price rides in an
  *  Action Blue capsule — the card's one accent — with the pre-sale list price
  *  struck through beside it while a creator sale runs. Stacked in the version
@@ -1403,8 +1433,11 @@ function ModelDetail({
   const [failed, setFailed] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
+  const [fileId, setFileId] = useState<number | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [startingDownload, setStartingDownload] = useState(false);
+  const fileLineRef = useRef<HTMLSpanElement | null>(null);
+  const prevFileIdRef = useRef<number | null>(null);
   const wasGalleryOpenRef = useRef(false);
   const underlayRef = useRef<HTMLDivElement | null>(null);
   const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1424,6 +1457,8 @@ function ModelDetail({
     setDetail(null);
     setFailed(false);
     setVersionOpen(false);
+    setFileId(null);
+    prevFileIdRef.current = null;
     setGalleryOpen(false);
     setFeedImages([]);
     setFeedLoading(false);
@@ -1492,7 +1527,37 @@ function ModelDetail({
 
   const versions = detail?.versions ?? [];
   const activeVersion = versions.find((v) => v.id === versionId) ?? null;
+  const activeFiles = useMemo(() => versionFiles(activeVersion), [activeVersion]);
+  const activeFile =
+    activeFiles.find((f) => f.id === fileId) ??
+    activeFiles.find((f) => f.primary) ??
+    activeFiles[0] ??
+    null;
   const model = detail?.model ?? item;
+
+  // Selecting another variant swaps the file line in the trigger; a short
+  // anime.js settle makes the change visible without moving the layout.
+  useLayoutEffect(() => {
+    const id = activeFile?.id ?? null;
+    if (prevFileIdRef.current == null) {
+      prevFileIdRef.current = id;
+      return;
+    }
+    if (prevFileIdRef.current === id) return;
+    prevFileIdRef.current = id;
+    const el = fileLineRef.current;
+    if (reduce || !el) return;
+    utils.set(el, { x: 5, opacity: 0.3 });
+    const anim = animate(el, {
+      x: 0,
+      opacity: 1,
+      duration: 260,
+      ease: "out(3)",
+    });
+    return () => {
+      anim.revert();
+    };
+  }, [activeFile?.id, reduce]);
   const feedByKey = useMemo(() => {
     const map = new Map<string, BrowseImage>();
     for (const img of feedImages) {
@@ -1618,12 +1683,19 @@ function ModelDetail({
 
   const pickVersion = (id: number) => {
     setVersionId(id);
+    setFileId(null);
     setVersionOpen(false);
     setGalleryOpen(false);
     setFeedImages([]);
     setFeedFailed(false);
     setInfoKey(null);
     setIndex(0);
+  };
+
+  // Picking a variant keeps the panel open so sizes and formats stay easy to
+  // compare; the check and the trigger line update in place.
+  const pickFile = (id: number) => {
+    setFileId(id);
   };
 
   const galleryVersionId = activeVersion?.id ?? versionId;
@@ -1646,32 +1718,34 @@ function ModelDetail({
     : model.page_url || `https://civitai.${domain}/models/${item.id}`;
   const downloadDir = downloadTargetDir(
     model.kind,
-    activeVersion?.format,
-    activeVersion?.file_name,
+    activeFile?.format,
+    activeFile?.name,
   );
+  const selectedSizeKb = activeFile?.size_kb ?? activeVersion?.size_kb ?? null;
+  const selectedFormat = activeFile?.format || activeVersion?.format || "";
   const downloadPaid = Boolean(model.paid || activeVersion?.paid_access);
   const versionTask =
-    activeVersion && activeVersion.file_id != null
+    activeVersion && activeFile
       ? tasks.find(
           (task) =>
             task.version_id === activeVersion.id &&
-            task.file_id === activeVersion.file_id,
+            task.file_id === activeFile.id,
         )
       : undefined;
   const startDownload = async () => {
-    if (!activeVersion || activeVersion.file_id == null || startingDownload) return;
+    if (!activeVersion || !activeFile || startingDownload) return;
     setStartingDownload(true);
     try {
       await onDownload({
         model_id: model.id,
         version_id: activeVersion.id,
-        file_id: activeVersion.file_id,
+        file_id: activeFile.id,
         model_name: model.name,
         version_name: activeVersion.name,
         kind: model.kind,
-        file_name: activeVersion.file_name,
-        format: activeVersion.format,
-        size_kb: activeVersion.size_kb,
+        file_name: activeFile.name,
+        format: activeFile.format,
+        size_kb: activeFile.size_kb,
         domain,
       });
     } finally {
@@ -1936,9 +2010,9 @@ function ModelDetail({
                 onClick={() => setVersionOpen((v) => !v)}
                 aria-expanded={versionOpen}
                 aria-haspopup="listbox"
-                className="press flex w-full cursor-pointer items-center gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+                className="press flex w-full cursor-pointer items-start gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
               >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
                   <Layers size={15} strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -1952,11 +2026,37 @@ function ModelDetail({
                       </span>
                     )}
                   </span>
-                  <span className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-muted">
-                    {activeVersion.size_kb != null && (
-                      <span>{formatFileSize(activeVersion.size_kb)}</span>
+                  <span
+                    ref={fileLineRef}
+                    className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] leading-snug text-muted"
+                  >
+                    <FileText
+                      size={11.5}
+                      strokeWidth={2}
+                      aria-hidden
+                      className="shrink-0 text-faint"
+                    />
+                    <span
+                      className="min-w-0 truncate font-medium"
+                      title={activeFile ? activeFile.name : undefined}
+                    >
+                      {activeFile
+                        ? activeFile.name || `#${activeFile.id}`
+                        : t("browse.download.noFile")}
+                    </span>
+                  </span>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-muted">
+                    {selectedSizeKb != null && (
+                      <span>{formatFileSize(selectedSizeKb)}</span>
                     )}
-                    {activeVersion.format && <span>{activeVersion.format}</span>}
+                    {selectedFormat && <span>{selectedFormat}</span>}
+                    {activeFiles.length > 1 && (
+                      <span>
+                        {t("browse.detail.filesCount", {
+                          n: activeFiles.length,
+                        })}
+                      </span>
+                    )}
                     <span className="inline-flex items-center gap-1">
                       <Download size={10.5} aria-hidden />
                       {compactCount(activeVersion.downloads)}
@@ -1969,7 +2069,7 @@ function ModelDetail({
                 <ChevronDown
                   size={15}
                   aria-hidden
-                  className={`shrink-0 text-muted transition-transform duration-300 ${
+                  className={`mt-0.5 shrink-0 text-muted transition-transform duration-300 ${
                     versionOpen ? "rotate-180" : ""
                   }`}
                 />
@@ -1993,56 +2093,173 @@ function ModelDetail({
                   transition={{ duration: 0.22, ease: EASE }}
                   className="overflow-hidden"
                 >
-                  <div
-                    role="listbox"
-                    aria-label={t("browse.detail.versionLabel")}
-                    className="mt-2 max-h-[240px] space-y-1 overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5"
-                  >
-                    {versions.map((v) => {
-                      const selected = v.id === activeVersion?.id;
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => pickVersion(v.id)}
-                          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
-                            selected
-                              ? "bg-action/10"
-                              : "hover:bg-parchment/70"
-                          }`}
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span
-                              className={`block truncate text-[12.5px] font-medium ${
-                                selected ? "text-action" : "text-ink"
-                              }`}
-                            >
-                              {v.name || `#${v.id}`}
+                  <div className="mt-2 max-h-[320px] overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5">
+                    <div
+                      role="listbox"
+                      aria-label={t("browse.detail.versionLabel")}
+                      className="space-y-1"
+                    >
+                      {versions.map((v) => {
+                        const selected = v.id === activeVersion?.id;
+                        const fileCount = versionFiles(v).length;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => pickVersion(v.id)}
+                            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                              selected
+                                ? "bg-action/10"
+                                : "hover:bg-parchment/70"
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span
+                                className={`block truncate text-[12.5px] font-medium ${
+                                  selected ? "text-action" : "text-ink"
+                                }`}
+                              >
+                                {v.name || `#${v.id}`}
+                              </span>
+                              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
+                                {v.base_model && <span>{v.base_model}</span>}
+                                {v.size_kb != null && (
+                                  <span>{formatFileSize(v.size_kb)}</span>
+                                )}
+                                {v.format && <span>{v.format}</span>}
+                                {fileCount > 1 && (
+                                  <span>
+                                    {t("browse.detail.filesCount", {
+                                      n: fileCount,
+                                    })}
+                                  </span>
+                                )}
+                                <span>{compactCount(v.downloads)} ↓</span>
+                              </span>
                             </span>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-faint">
-                              {v.base_model && <span>{v.base_model}</span>}
-                              {v.size_kb != null && (
-                                <span>{formatFileSize(v.size_kb)}</span>
-                              )}
-                              {v.format && <span>{v.format}</span>}
-                              <span>{compactCount(v.downloads)} ↓</span>
-                            </span>
+                            {v.paid_access && (
+                              <PriceTag access={v.paid_access} compact />
+                            )}
+                            {selected && (
+                              <Check
+                                size={14}
+                                strokeWidth={2.6}
+                                className="shrink-0 text-action"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activeVersion && activeFiles.length > 1 && (
+                      <div className="mt-2 border-t border-line-soft pt-2">
+                        <div className="mb-1 flex items-center justify-between gap-2 px-1.5">
+                          <span className="text-[10.5px] font-semibold tracking-[0.04em] text-faint uppercase">
+                            {t("browse.detail.fileLabel")}
                           </span>
-                          {v.paid_access && (
-                            <PriceTag access={v.paid_access} compact />
-                          )}
-                          {selected && (
-                            <Check
-                              size={14}
-                              strokeWidth={2.6}
-                              className="shrink-0 text-action"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
+                          <span className="text-[10.5px] tabular-nums text-faint">
+                            {activeFiles.length}
+                          </span>
+                        </div>
+                        <div
+                          role="listbox"
+                          aria-label={t("browse.detail.fileLabel")}
+                          className="space-y-1"
+                        >
+                          {activeFiles.map((file) => {
+                            const selected = file.id === activeFile?.id;
+                            const fileTask = tasks.find(
+                              (task) =>
+                                task.version_id === activeVersion.id &&
+                                task.file_id === file.id,
+                            );
+                            return (
+                              <button
+                                key={file.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => pickFile(file.id)}
+                                className={`flex w-full cursor-pointer items-start gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                                  selected
+                                    ? "bg-action/10"
+                                    : "hover:bg-parchment/70"
+                                }`}
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span
+                                    className={`block text-[12px] leading-snug font-medium break-words ${
+                                      selected ? "text-action" : "text-ink"
+                                    }`}
+                                  >
+                                    {file.name || `#${file.id}`}
+                                  </span>
+                                  <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] tabular-nums text-faint">
+                                    {file.primary && (
+                                      <span className="rounded-full bg-action/10 px-1.5 py-px text-[9.5px] font-semibold text-action">
+                                        {t("browse.detail.filePrimary")}
+                                      </span>
+                                    )}
+                                    {file.file_type &&
+                                      file.file_type.toLowerCase() !==
+                                        "model" && (
+                                        <span>{file.file_type}</span>
+                                      )}
+                                    {file.size_kb != null && (
+                                      <span>
+                                        {formatFileSize(file.size_kb)}
+                                      </span>
+                                    )}
+                                    {file.format && (
+                                      <span>{file.format}</span>
+                                    )}
+                                    {fileTask && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 ${
+                                          fileTask.status === "completed"
+                                            ? "text-leaf-icon"
+                                            : fileTask.status === "failed" ||
+                                                fileTask.status === "paused"
+                                              ? "text-gold"
+                                              : "text-action"
+                                        }`}
+                                      >
+                                        {fileTask.status === "completed" ? (
+                                          <Check
+                                            size={10}
+                                            strokeWidth={2.8}
+                                          />
+                                        ) : fileTask.status === "failed" ? (
+                                          <AlertCircle size={10} />
+                                        ) : fileTask.status === "paused" ? (
+                                          <Pause size={10} />
+                                        ) : (
+                                          <Loader2
+                                            size={10}
+                                            className="spin"
+                                          />
+                                        )}
+                                        {t(downloadStatusKey(fileTask.status))}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                                {selected && (
+                                  <Check
+                                    size={14}
+                                    strokeWidth={2.6}
+                                    className="mt-0.5 shrink-0 text-action"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -2113,7 +2330,7 @@ function ModelDetail({
             {activeVersion &&
               !downloadPaid &&
               downloadDir &&
-              activeVersion.file_id == null && (
+              !activeFile && (
                 <div className="flex items-start gap-2 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted">
                   <Info size={13.5} className="mt-0.5 shrink-0 text-faint" />
                   <span>{t("browse.download.noFile")}</span>
@@ -2122,7 +2339,7 @@ function ModelDetail({
             {activeVersion &&
               !downloadPaid &&
               downloadDir &&
-              activeVersion.file_id != null &&
+              activeFile &&
               (versionTask ? (
                 <>
                   <ModelDownloadCard
