@@ -1,12 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { animate, utils } from "animejs";
+import { animate, stagger, utils } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertCircle,
@@ -35,6 +36,7 @@ import {
   Play,
   Plus,
   Repeat,
+  Search,
   SlidersHorizontal,
   Sparkles,
   ThumbsUp,
@@ -1433,11 +1435,24 @@ function ModelDetail({
   const [failed, setFailed] = useState(false);
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
+  const [versionQuery, setVersionQuery] = useState("");
+  const [pickerBox, setPickerBox] = useState<{
+    top: number;
+    maxHeight: number;
+  } | null>(null);
   const [fileId, setFileId] = useState<number | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [startingDownload, setStartingDownload] = useState(false);
+  const versionPickerId = useId();
   const fileLineRef = useRef<HTMLSpanElement | null>(null);
   const activeGroupRef = useRef<HTMLDivElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const versionListRef = useRef<HTMLDivElement | null>(null);
+  const versionSearchRef = useRef<HTMLInputElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const prevFileIdRef = useRef<number | null>(null);
   const wasGalleryOpenRef = useRef(false);
   const underlayRef = useRef<HTMLDivElement | null>(null);
@@ -1458,6 +1473,8 @@ function ModelDetail({
     setDetail(null);
     setFailed(false);
     setVersionOpen(false);
+    setVersionQuery("");
+    setPickerBox(null);
     setFileId(null);
     prevFileIdRef.current = null;
     setGalleryOpen(false);
@@ -1560,22 +1577,170 @@ function ModelDetail({
     };
   }, [activeFile?.id, reduce]);
 
-  // Give the picker a moment to expand the selected version (its nested file
-  // variants grow the panel) before scrolling that version into view, so the
-  // optional files are visible without manually scrolling the list.
+  const filteredVersions = useMemo(() => {
+    const q = versionQuery.trim().toLowerCase();
+    if (!q) return versions;
+    const terms = q.split(/\s+/);
+    return versions.filter((v) => {
+      const hay = [
+        v.name ?? "",
+        v.base_model ?? "",
+        `#${v.id}`,
+        String(v.id),
+        ...versionFiles(v).map((f) => f.name ?? ""),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((term) => hay.includes(term));
+    });
+  }, [versions, versionQuery]);
+
+  const pickerReady = versionOpen && pickerBox != null && versions.length > 0;
+
+  // The picker floats over the scrollable details between the trigger and the
+  // footer instead of expanding the fixed sections, so the footer actions
+  // (Add to LoraShelf, Open on Civitai) never move. Measure that slot on open
+  // and whenever the aside or footer changes size.
+  useLayoutEffect(() => {
+    if (!versionOpen || versions.length === 0) {
+      setPickerBox(null);
+      return;
+    }
+    const aside = asideRef.current;
+    const trigger = triggerRef.current;
+    const footer = footerRef.current;
+    if (!aside || !trigger || !footer) return;
+    const update = () => {
+      const a = aside.getBoundingClientRect();
+      const t = trigger.getBoundingClientRect();
+      const f = footer.getBoundingClientRect();
+      const gap = 8;
+      const belowTop = Math.round(t.bottom - a.top + gap);
+      const limit = Math.round(f.top - a.top - gap);
+      // On short windows there is too little room under the trigger; let the
+      // picker use the whole aside above the footer, with its own close button.
+      const roomBelow = limit - belowTop;
+      const top = roomBelow >= 220 ? belowTop : 10;
+      const maxHeight = Math.max(160, limit - top);
+      setPickerBox((prev) =>
+        prev && prev.top === top && prev.maxHeight === maxHeight
+          ? prev
+          : { top, maxHeight },
+      );
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(aside);
+    ro.observe(trigger);
+    ro.observe(footer);
+    window.addEventListener("resize", update);
+    const raf = window.requestAnimationFrame(() => {
+      versionSearchRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", update);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [versionOpen, versions.length]);
+
+  // Reopening starts with a clean filter.
   useEffect(() => {
-    if (!versionOpen) return;
+    if (!versionOpen) setVersionQuery("");
+  }, [versionOpen]);
+
+  // The picker is a non-modal popover: clicking anywhere outside it (trigger
+  // excluded, it toggles itself) dismisses it and leaves the rest interactive.
+  useEffect(() => {
+    if (!versionOpen || suspended || galleryOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (pickerRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target)) return;
+      setVersionOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [versionOpen, suspended, galleryOpen]);
+
+  // Keep the covered details out of the tab order and accessibility tree
+  // while the popover sits over them.
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (pickerReady) el.setAttribute("inert", "");
+    else el.removeAttribute("inert");
+  }, [pickerReady]);
+
+  const revealActiveVersion = useCallback(
+    (smooth: boolean) => {
+      const scroller = versionListRef.current;
+      const el = activeGroupRef.current;
+      if (!scroller || !el) return;
+      const sr = scroller.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      const margin = 6;
+      let next = scroller.scrollTop;
+      if (er.height >= sr.height - margin * 2) {
+        next = scroller.scrollTop + (er.top - sr.top) - margin;
+      } else if (er.top < sr.top + margin) {
+        next = scroller.scrollTop + (er.top - sr.top) - margin;
+      } else if (er.bottom > sr.bottom - margin) {
+        next = scroller.scrollTop + (er.bottom - sr.bottom) + margin;
+      } else {
+        return;
+      }
+      scroller.scrollTo({
+        top: Math.max(0, next),
+        behavior: smooth ? "smooth" : "auto",
+      });
+    },
+    [],
+  );
+
+  // Bring the selected version's group into view right away when the picker
+  // opens (its files are already expanded), then nudge it again once a newly
+  // picked version has finished unfolding its file rows.
+  useEffect(() => {
+    if (!pickerReady) return;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (!cancelled) revealActiveVersion(false);
+    });
     const timer = window.setTimeout(
       () => {
-        activeGroupRef.current?.scrollIntoView({
-          block: "nearest",
-          behavior: reduce ? "auto" : "smooth",
-        });
+        if (!cancelled) revealActiveVersion(!reduce);
       },
-      reduce ? 0 : 230,
+      reduce ? 60 : 240,
     );
-    return () => window.clearTimeout(timer);
-  }, [versionOpen, versionId, reduce]);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [pickerReady, versionId, versionQuery, reduce, revealActiveVersion]);
+
+  // Reveal the selected version's file rows with a restrained anime.js
+  // cascade; reduced motion keeps them static and immediately readable.
+  useEffect(() => {
+    if (!pickerReady || reduce) return;
+    const scopeEl = activeGroupRef.current;
+    if (!scopeEl) return;
+    const rows = scopeEl.querySelectorAll<HTMLElement>("[data-version-file]");
+    if (rows.length === 0) return;
+    utils.set(rows, { opacity: 0, y: 4 });
+    const anim = animate(rows, {
+      opacity: 1,
+      y: 0,
+      duration: 240,
+      delay: stagger(26, { start: 50 }),
+      ease: "out(3)",
+    });
+    return () => {
+      anim.revert();
+    };
+  }, [pickerReady, activeVersion?.id, reduce]);
   const feedByKey = useMemo(() => {
     const map = new Map<string, BrowseImage>();
     for (const img of feedImages) {
@@ -1668,19 +1833,24 @@ function ModelDetail({
     return () => window.removeEventListener("keydown", onKey);
   }, [go, suspended, galleryOpen]);
 
-  // Esc closes the open version list before the modal's own Esc handler can
-  // dismiss the whole card.
+  // Esc closes the open version picker before the modal's own Esc handler can
+  // dismiss the whole card; inside the search field it clears the query first.
   useEffect(() => {
     if (!versionOpen || suspended || galleryOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (versionQuery && document.activeElement === versionSearchRef.current) {
+        setVersionQuery("");
+        return;
+      }
       setVersionOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [versionOpen, suspended, galleryOpen]);
+  }, [versionOpen, versionQuery, suspended, galleryOpen]);
 
   // The gallery covers the stage and aside; keep the covered card out of the
   // tab order and accessibility tree while it is open.
@@ -1713,7 +1883,9 @@ function ModelDetail({
     // Keep the picker open when the picked version ships several files: its
     // variants unfold directly under the row so they can be chosen at once.
     // Single-file versions just close the picker.
-    setVersionOpen(versionFiles(picked).length > 1);
+    const keepOpen = versionFiles(picked).length > 1;
+    setVersionOpen(keepOpen);
+    if (!keepOpen) triggerRef.current?.focus({ preventScroll: true });
   };
 
   // Picking a variant keeps the panel open so sizes and formats stay easy to
@@ -1941,7 +2113,10 @@ function ModelDetail({
         )}
         </div>
 
-        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l">
+        <aside
+          ref={asideRef}
+          className="relative flex min-h-0 w-full flex-1 flex-col border-t border-hairline bg-card md:flex-none md:w-[40%] md:min-w-[360px] md:max-w-[460px] md:border-t-0 md:border-l"
+        >
           <header className="flex shrink-0 items-start justify-between gap-3 border-b border-line-soft px-5 py-4">
             <div className="min-w-0">
               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -2018,8 +2193,8 @@ function ModelDetail({
             )}
           </div>
 
-          <div className="shrink-0 border-b border-line-soft px-4 py-3">
-            <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+          <div className="shrink-0 border-b border-line-soft px-4 pt-3 pb-3">
+            <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <span className="t-section">{t("browse.detail.versionLabel")}</span>
               {versions.length > 0 && (
                 <span className="text-[11px] tabular-nums text-faint">
@@ -2030,21 +2205,25 @@ function ModelDetail({
 
             {activeVersion ? (
               <button
+                ref={triggerRef}
                 type="button"
                 onClick={() => setVersionOpen((v) => !v)}
                 aria-expanded={versionOpen}
-                className="press flex w-full cursor-pointer items-start gap-3 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-left transition-colors hover:border-line-hover"
+                aria-haspopup="dialog"
+                aria-controls={versionOpen ? versionPickerId : undefined}
+                className={`group flex w-full cursor-pointer items-center gap-3 rounded-[16px] border px-3 py-2.5 text-left transition-[border-color,background-color,box-shadow] duration-200 ${
+                  versionOpen
+                    ? "border-action/35 bg-action/[0.05] shadow-focus"
+                    : "border-hairline bg-canvas/40 hover:border-line-hover hover:bg-card"
+                }`}
               >
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-action">
-                  <Layers size={15} strokeWidth={2} />
-                </span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="truncate text-[13px] font-semibold text-ink">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
                       {activeVersion.name || `#${activeVersion.id}`}
                     </span>
                     {activeVersion.base_model && (
-                      <span className="truncate text-[11px] text-faint">
+                      <span className="max-w-[44%] shrink-0 truncate rounded-full bg-parchment px-2 py-0.5 text-[10px] font-medium text-muted">
                         {activeVersion.base_model}
                       </span>
                     )}
@@ -2068,7 +2247,7 @@ function ModelDetail({
                         : t("browse.download.noFile")}
                     </span>
                   </span>
-                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-muted">
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-faint">
                     {selectedSizeKb != null && (
                       <span>{formatFileSize(selectedSizeKb)}</span>
                     )}
@@ -2089,16 +2268,24 @@ function ModelDetail({
                 {activeVersion.paid_access && (
                   <PriceTag access={activeVersion.paid_access} stacked />
                 )}
-                <ChevronDown
-                  size={15}
+                <span
                   aria-hidden
-                  className={`mt-0.5 shrink-0 text-muted transition-transform duration-300 ${
-                    versionOpen ? "rotate-180" : ""
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color,color] duration-200 ${
+                    versionOpen
+                      ? "border-action/25 bg-action/12 text-action"
+                      : "border-hairline bg-card text-muted group-hover:border-line-hover group-hover:text-ink"
                   }`}
-                />
+                >
+                  <ChevronDown
+                    size={14}
+                    className={`transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      versionOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </span>
               </button>
             ) : modelPending ? (
-              <div className="rounded-[14px] border border-hairline bg-canvas/40 px-3 py-3">
+              <div className="rounded-[16px] border border-hairline bg-canvas/40 px-3 py-3">
                 <Lines n={2} />
               </div>
             ) : (
@@ -2106,24 +2293,134 @@ function ModelDetail({
                 {failed ? t("browse.detail.failed") : t("browse.detail.noParams")}
               </p>
             )}
+          </div>
 
-            <AnimatePresence initial={false}>
-              {versionOpen && versions.length > 0 && (
-                <motion.div
-                  initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
-                  exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  transition={{ duration: 0.22, ease: EASE }}
-                  className="overflow-hidden"
+          <AnimatePresence>
+            {pickerReady && activeVersion && pickerBox && (
+              <motion.div
+                key="version-picker"
+                id={versionPickerId}
+                ref={pickerRef}
+                role="dialog"
+                aria-label={t("browse.detail.versionLabel")}
+                initial={
+                  reduce
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: -8, scale: 0.975 }
+                }
+                animate={
+                  reduce ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }
+                }
+                exit={
+                  reduce
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: -6, scale: 0.98 }
+                }
+                transition={
+                  reduce
+                    ? { duration: 0.16, ease: EASE }
+                    : {
+                        type: "spring",
+                        stiffness: 440,
+                        damping: 36,
+                        mass: 0.72,
+                      }
+                }
+                style={{ top: pickerBox.top, maxHeight: pickerBox.maxHeight }}
+                className="absolute inset-x-3 z-40 flex origin-top flex-col overflow-hidden rounded-[18px] border border-hairline bg-card/95 shadow-tile-hover backdrop-blur-2xl md:inset-x-4"
+              >
+                <div className="flex shrink-0 items-center gap-2 border-b border-line-soft px-3 py-2.5">
+                  <div className="relative flex min-w-0 flex-1 items-center">
+                    <Search
+                      size={13}
+                      strokeWidth={2.2}
+                      aria-hidden
+                      className="pointer-events-none absolute left-3 text-faint"
+                    />
+                    <input
+                      ref={versionSearchRef}
+                      type="text"
+                      value={versionQuery}
+                      onChange={(e) => setVersionQuery(e.target.value)}
+                      placeholder={t("browse.detail.versionSearch")}
+                      aria-label={t("browse.detail.versionSearch")}
+                      spellCheck={false}
+                      autoComplete="off"
+                      className="h-8 w-full rounded-full border border-hairline bg-canvas/60 pr-8 pl-8 text-[12px] text-ink transition-[border-color,box-shadow,background-color] duration-200 placeholder:text-faint hover:border-line-hover focus:border-line-active focus:bg-card focus:shadow-focus focus:outline-none"
+                    />
+                    <AnimatePresence initial={false}>
+                      {versionQuery.length > 0 && (
+                        <motion.button
+                          key="clear-version-search"
+                          type="button"
+                          onClick={() => {
+                            setVersionQuery("");
+                            versionSearchRef.current?.focus();
+                          }}
+                          aria-label={t("browse.detail.versionSearchClear")}
+                          title={t("browse.detail.versionSearchClear")}
+                          initial={
+                            reduce ? false : { opacity: 0, scale: 0.72 }
+                          }
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={
+                            reduce
+                              ? { opacity: 0 }
+                              : { opacity: 0, scale: 0.72 }
+                          }
+                          transition={{
+                            duration: reduce ? 0 : 0.15,
+                            ease: EASE,
+                          }}
+                          className="absolute top-1/2 right-1.5 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-faint transition-colors duration-150 hover:bg-parchment hover:text-ink active:scale-95"
+                        >
+                          <X size={11.5} strokeWidth={2.7} />
+                        </motion.button>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVersionOpen(false);
+                      triggerRef.current?.focus({ preventScroll: true });
+                    }}
+                    aria-label={t("browse.detail.close")}
+                    className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-canvas/50 text-muted transition-colors hover:border-line-hover hover:text-ink"
+                  >
+                    <X size={13.5} />
+                  </button>
+                </div>
+
+                <div
+                  ref={versionListRef}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
                 >
-                  <div className="mt-2 max-h-[min(440px,55vh)] overflow-y-auto overscroll-contain rounded-[14px] border border-hairline bg-canvas/50 p-1.5">
+                  {filteredVersions.length === 0 ? (
+                    <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
+                      <Search size={18} className="text-faint" aria-hidden />
+                      <p className="text-[12px] text-muted">
+                        {t("browse.detail.versionNoMatch")}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVersionQuery("");
+                          versionSearchRef.current?.focus();
+                        }}
+                        className="cursor-pointer text-[11.5px] font-medium text-action hover:underline"
+                      >
+                        {t("browse.detail.versionSearchClear")}
+                      </button>
+                    </div>
+                  ) : (
                     <div
                       role="group"
                       aria-label={t("browse.detail.versionLabel")}
                       className="space-y-1"
                     >
-                      {versions.map((v) => {
-                        const selected = v.id === activeVersion?.id;
+                      {filteredVersions.map((v) => {
+                        const selected = v.id === activeVersion.id;
                         const files = versionFiles(v);
                         const showFiles = selected && files.length > 1;
                         return (
@@ -2135,7 +2432,7 @@ function ModelDetail({
                               type="button"
                               aria-pressed={selected}
                               onClick={() => pickVersion(v.id)}
-                              className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                              className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-colors ${
                                 selected
                                   ? "bg-action/10"
                                   : "hover:bg-parchment/70"
@@ -2224,6 +2521,7 @@ function ModelDetail({
                                         <button
                                           key={file.id}
                                           type="button"
+                                          data-version-file
                                           aria-pressed={fileSelected}
                                           onClick={() => pickFile(file.id)}
                                           className={`flex w-full cursor-pointer items-start gap-2.5 rounded-[9px] px-2 py-1.5 text-left transition-colors ${
@@ -2324,19 +2622,16 @@ function ModelDetail({
                         );
                       })}
                     </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {versionOpen && activeVersion?.description && (
-              <p className="mt-2 max-h-[110px] overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted select-text">
-                {activeVersion.description}
-              </p>
+                  )}
+                </div>
+              </motion.div>
             )}
-          </div>
+          </AnimatePresence>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+<div
+            ref={contentRef}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
             {trainingRows.length > 0 && (
               <Section title={t("browse.detail.training")}>
                 <FactRows rows={trainingRows} />
@@ -2349,7 +2644,7 @@ function ModelDetail({
               </Section>
             )}
 
-            {!versionOpen && activeVersion?.description && (
+            {activeVersion?.description && (
               <Section title={t("browse.detail.aboutVersion")}>
                 <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-body">
                   {activeVersion.description}
@@ -2378,7 +2673,10 @@ function ModelDetail({
             )}
           </div>
 
-          <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
+          <footer
+            ref={footerRef}
+            className="shrink-0 space-y-2 border-t border-line-soft p-4"
+          >
             {activeVersion && downloadPaid && (
               <div className="flex items-start gap-2 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted">
                 <Zap size={13.5} className="mt-0.5 shrink-0 text-gold" />
