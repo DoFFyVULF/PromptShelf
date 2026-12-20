@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { animate, stagger, utils } from "animejs";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { animate, createTimeline, stagger, utils } from "animejs";
+import { motion } from "motion/react";
 import {
   AlertCircle,
   Check,
@@ -62,25 +63,11 @@ export function CivitaiDownloads({
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const glyphRef = useRef<HTMLSpanElement | null>(null);
+  const arrowRef = useRef<SVGGElement | null>(null);
+  const trayRef = useRef<SVGPathElement | null>(null);
+  const glyphTlRef = useRef<ReturnType<typeof createTimeline> | null>(null);
   const { tasks, activeCount } = downloads;
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   // Drop-in animation: runs before paint so the first frame is already
   // tucked under the button, then rows cascade down one after another.
@@ -90,7 +77,7 @@ export function CivitaiDownloads({
     if (!panel) return;
     if (reduce) return;
     utils.set(panel, { opacity: 0, y: -26, scale: 0.92 });
-    animate(panel, {
+    const panelAnim = animate(panel, {
       opacity: [0, 1],
       y: [-26, 0],
       scale: [0.92, 1],
@@ -100,9 +87,10 @@ export function CivitaiDownloads({
     const rows = Array.from(
       panel.querySelectorAll<HTMLElement>("[data-drop-row]"),
     );
+    let rowsAnim: ReturnType<typeof animate> | null = null;
     if (rows.length > 0) {
       utils.set(rows, { opacity: 0, y: -12 });
-      animate(rows, {
+      rowsAnim = animate(rows, {
         opacity: 1,
         y: 0,
         duration: 400,
@@ -110,7 +98,87 @@ export function CivitaiDownloads({
         ease: EASE_OUT,
       });
     }
+    return () => {
+      panelAnim.revert();
+      rowsAnim?.revert();
+    };
   }, [open, reduce]);
+
+  // The download glyph itself reacts to every click: opening lifts the arrow,
+  // drops it into the tray and lets the tray take the hit with a small
+  // overshoot; closing softly retracts. Reduced motion keeps the instant state.
+  const playGlyph = useCallback(
+    (opening: boolean) => {
+      const glyph = glyphRef.current;
+      const arrow = arrowRef.current;
+      const tray = trayRef.current;
+      glyphTlRef.current?.revert();
+      glyphTlRef.current = null;
+      if (reduce || !glyph || !arrow || !tray) return;
+      const tl = createTimeline({
+        onComplete: () => {
+          if (glyphTlRef.current === tl) glyphTlRef.current = null;
+        },
+      });
+      glyphTlRef.current = tl;
+      if (opening) {
+        tl.add(arrow, { y: [0, -4.5], duration: 120, ease: "out(2)" }, 0)
+          .add(glyph, { scale: [1, 1.05], duration: 140, ease: "out(2)" }, 0)
+          .add(arrow, { y: [-4.5, 2.4], duration: 180, ease: "in(2)" }, 90)
+          .add(tray, { y: [0, 1.3], duration: 160, ease: "out(2)" }, 250)
+          .add(glyph, { scale: [1.05, 1], duration: 420, ease: "outBack(1.3)" }, 250)
+          .add(arrow, { y: [2.4, 0], duration: 320, ease: "outBack(1.6)" }, 270)
+          .add(tray, { y: [1.3, 0], duration: 320, ease: "outBack(1.8)" }, 270);
+      } else {
+        tl.add(arrow, { y: [0, -3, 0], duration: 340, ease: "out(3)" }, 0).add(
+          glyph,
+          { scale: [1, 0.93, 1], duration: 340, ease: "out(3)" },
+          0,
+        );
+      }
+    },
+    [reduce],
+  );
+
+  useEffect(
+    () => () => {
+      glyphTlRef.current?.revert();
+      glyphTlRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!reduce) return;
+    glyphTlRef.current?.revert();
+    glyphTlRef.current = null;
+  }, [reduce]);
+
+  // Every way of closing the popover runs the retract beat so the glyph never
+  // freezes mid-pose. Refs keep the window listeners stable while open.
+  const close = useCallback(() => {
+    if (!open) return;
+    setOpen(false);
+    playGlyph(false);
+  }, [open, playGlyph]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        close();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, close]);
 
   const reveal = (task: DownloadTask) => {
     void api.revealFile(task.target_path).catch(() => undefined);
@@ -118,14 +186,24 @@ export function CivitaiDownloads({
 
   return (
     <div ref={wrapRef} className="relative shrink-0">
-      <button
+      <motion.button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          playGlyph(next);
+        }}
         aria-label={t("downloads.button")}
         title={t("downloads.button")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`press relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors ${
+        whileTap={reduce ? undefined : { scale: 0.92 }}
+        transition={
+          reduce
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 540, damping: 26, mass: 0.6 }
+        }
+        className={`relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors ${
           open || activeCount > 0
             ? "border-action/35 bg-action/10 text-action"
             : "border-hairline bg-card/55 text-muted hover:border-line-hover hover:text-ink"
@@ -134,14 +212,38 @@ export function CivitaiDownloads({
         {activeCount > 0 ? (
           <Loader2 size={15} className="spin" />
         ) : (
-          <Download size={15} />
+          <span
+            ref={glyphRef}
+            className="pointer-events-none inline-flex origin-center"
+            aria-hidden
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path
+                ref={trayRef}
+                d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"
+              />
+              <g ref={arrowRef}>
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </g>
+            </svg>
+          </span>
         )}
         {activeCount > 0 && (
           <span className="absolute -top-1 -right-1 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-action px-1 text-[9.5px] font-bold tabular-nums text-white shadow-chip">
             {activeCount}
           </span>
         )}
-      </button>
+      </motion.button>
 
       {open && (
         <div
@@ -174,7 +276,7 @@ export function CivitaiDownloads({
                 <button
                   type="button"
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     onOpenSettings();
                   }}
                   className="mt-1.5 cursor-pointer text-[11.5px] font-semibold text-action hover:underline"
