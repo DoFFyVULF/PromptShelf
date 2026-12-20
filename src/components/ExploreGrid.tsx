@@ -1,5 +1,6 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { createTimeline, svg } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
@@ -82,6 +83,143 @@ function WallPin({ pinned, onToggle, labelOn, labelOff, reduced }: WallPinProps)
 /** Shared hover overlay: the scrim, the top badge row and the bottom caption
  * are one gesture, so they share one transition and one reduced-motion path. */
 const REVEAL_CLASS = "xpl-reveal";
+
+/**
+ * "Downloaded" seal for the Explore lora card.
+ *
+ * The mark sits beside the model-type badge and waits for the card to be
+ * addressed by pointer or keyboard — the photo stays the card. Anime.js owns
+ * the reveal: the frosted capsule blooms out of the badge row, a soft emerald
+ * ring leaves the check disc, and the tick strokes itself. Everything is
+ * transform / opacity / SVG draw, scoped to the tile and cancelled on leave
+ * or unmount. Reduced motion skips the choreography; CSS shows the final state.
+ */
+function useDownloadedSeal(enabled: boolean, reduced: boolean | null) {
+  const badgeRef = useRef<HTMLSpanElement | null>(null);
+  const tickRef = useRef<SVGPathElement | null>(null);
+  const haloRef = useRef<HTMLSpanElement | null>(null);
+  const tlRef = useRef<ReturnType<typeof createTimeline> | null>(null);
+  const drawableRef = useRef<ReturnType<typeof svg.createDrawable>[number] | null>(null);
+  const wantedRef = useRef(false);
+
+  const stop = useCallback(() => {
+    tlRef.current?.cancel();
+    tlRef.current = null;
+  }, []);
+
+  // A recycled wall tile must not leave a tween behind in the engine.
+  useEffect(
+    () => () => {
+      stop();
+      drawableRef.current = null;
+    },
+    [stop],
+  );
+
+  // Select mode / download state changes unmount the seal (or swap its node).
+  useEffect(() => {
+    if (enabled) return;
+    tlRef.current?.revert();
+    tlRef.current = null;
+    drawableRef.current = null;
+    wantedRef.current = false;
+  }, [enabled]);
+
+  const play = useCallback(
+    (on: boolean) => {
+      if (!enabled || reduced) return;
+      if (wantedRef.current === on) return;
+      wantedRef.current = on;
+      const badge = badgeRef.current;
+      if (!badge) return;
+      stop();
+      const tl = createTimeline();
+
+      if (!on) {
+        // Tween back from wherever the entrance may have been interrupted.
+        tl.add(badge, {
+          opacity: 0,
+          y: -3,
+          scale: 0.86,
+          duration: 170,
+          ease: "in(2)",
+        });
+        tlRef.current = tl;
+        return;
+      }
+
+      const tick = tickRef.current;
+      const halo = haloRef.current;
+      let drawable: ReturnType<typeof svg.createDrawable>[number] | null = null;
+      if (tick) {
+        if (!drawableRef.current) {
+          drawableRef.current = svg.createDrawable(tick)[0] ?? null;
+        }
+        drawable = drawableRef.current;
+        // Hide the tick before its draw tween starts on the timeline.
+        if (drawable) tl.set(drawable, { draw: "0 0" }, 0);
+      }
+
+      tl.add(
+        badge,
+        {
+          opacity: [0, 1],
+          y: [-5, 0],
+          scale: [0.8, 1],
+          duration: 380,
+          ease: "outBack(1.35)",
+        },
+        0,
+      );
+      if (halo) {
+        tl.add(
+          halo,
+          {
+            opacity: [0.65, 0],
+            scale: [0.55, 2.05],
+            duration: 480,
+            ease: "out(3)",
+          },
+          50,
+        );
+      }
+      if (drawable) {
+        tl.add(
+          drawable,
+          { draw: ["0 0", "0 1"], duration: 260, ease: "out(2)" },
+          130,
+        );
+      }
+      tlRef.current = tl;
+    },
+    [enabled, reduced, stop],
+  );
+
+  // Hover and keyboard focus both reveal the card's details; the seal follows
+  // the same rules and stays up while either one still holds the card.
+  const bind = {
+    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "touch") play(true);
+    },
+    onPointerLeave: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType === "touch") return;
+      const el = e.currentTarget;
+      if (el.matches(":focus-visible") || el.querySelector(":focus-visible")) return;
+      play(false);
+    },
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (e.target instanceof Element && e.target.matches(":focus-visible")) play(true);
+    },
+    onBlur: (e: React.FocusEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (el.contains(e.relatedTarget as Node | null)) return;
+      if (el.matches(":hover")) return;
+      play(false);
+    },
+  };
+
+  return { badgeRef, tickRef, haloRef, bind };
+}
 
 // ------------------------------------------------------------------ prompt card
 
@@ -362,6 +500,7 @@ function ExploreLoraCardBase({
   const [stagger] = useState(() => Math.min(delay, 320));
   const [entrance] = useState(enter);
   const lines = height < 196 ? 2 : 3;
+  const seal = useDownloadedSeal(lora.downloaded && !selectMode, reduced);
 
   const activate = () => {
     if (selectMode) onToggleSelect(lora.id);
@@ -401,6 +540,7 @@ function ExploreLoraCardBase({
       draggable={!selectMode}
       onDragStartCapture={onDragStart}
       onDragEndCapture={() => setDragging(false)}
+      {...seal.bind}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -447,10 +587,35 @@ function ExploreLoraCardBase({
       <span aria-hidden className="xpl-scrim" />
 
       {/* The model type is identity, not hover detail — it stays on the photo
-          like CivitAI's own model label. */}
-      {lora.primary_tag && !selectMode && (
+          like CivitAI's own model label. The installed seal joins it only while
+          the card is addressed, then hands the photo back on leave. */}
+      {!selectMode && (lora.primary_tag || lora.downloaded) && (
         <div className="xpl-static-top">
-          <span className="xpl-kind">{lora.primary_tag}</span>
+          {lora.primary_tag && <span className="xpl-kind">{lora.primary_tag}</span>}
+          {lora.downloaded && (
+            <span
+              ref={seal.badgeRef}
+              className="xpl-dl"
+              role="img"
+              aria-label={t("lora.downloaded")}
+              title={t("lora.downloaded.hint")}
+            >
+              <span ref={seal.haloRef} aria-hidden className="xpl-dl__halo" />
+              <span aria-hidden className="xpl-dl__check">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path
+                    ref={seal.tickRef}
+                    d="M5.5 12.7 10 17.2 18.6 7.6"
+                    stroke="currentColor"
+                    strokeWidth="3.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+              <span className="xpl-dl__label">{t("lora.downloaded")}</span>
+            </span>
+          )}
         </div>
       )}
 
