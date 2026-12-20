@@ -37,8 +37,9 @@ interface SettingsDialogProps {
   onUpdateOpen: () => void;
   onUpdateDismissed: () => void;
   onUpdateFound: (a: UpdateAvailability) => void;
-  /** Section to reveal on open (translation setup bubble, Civitai API key). */
-  focusSection?: "translation" | "civitai" | null;
+  /** Section to reveal on open (translation setup bubble, Civitai API key,
+   *  ComfyUI downloads folder). */
+  focusSection?: "translation" | "civitai" | "downloads" | null;
 }
 
 /** A soft checkbox: the box fills with ink and the checkmark draws itself,
@@ -99,6 +100,8 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   const [translationFlash, setTranslationFlash] = useState(false);
   const civitaiRef = useRef<HTMLElement>(null);
   const [civitaiFlash, setCivitaiFlash] = useState(false);
+  const downloadsRef = useRef<HTMLElement>(null);
+  const [downloadsFlash, setDownloadsFlash] = useState(false);
   const [darkHover, setDarkHover] = useState(false);
   const darkHoverRef = useRef<HTMLDivElement>(null);
   const darkCloseTimer = useRef<number | null>(null);
@@ -144,10 +147,12 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
     const targets = {
       translation: { ref: translationRef, flash: setTranslationFlash },
       civitai: { ref: civitaiRef, flash: setCivitaiFlash },
+      downloads: { ref: downloadsRef, flash: setDownloadsFlash },
     } as const;
     if (!open || focusSection == null) {
       setTranslationFlash(false);
       setCivitaiFlash(false);
+      setDownloadsFlash(false);
       return;
     }
     const { ref, flash } = targets[focusSection];
@@ -178,7 +183,9 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           ...(apiKey !== undefined ? { civitai_api_key: apiKey } : {}),
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
-          translate_lang: next.translate_lang ?? ""
+          translate_lang: next.translate_lang ?? "",
+          comfyui_models_dir: next.comfyui_models_dir ?? "",
+          auto_add_lora: next.auto_add_lora ?? true
         });
         onSaved(s);
         toast(t("toast.settingsSaved"));
@@ -229,6 +236,22 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   const removeKey = useCallback(() => {
     void save(draft, "");
   }, [draft, save]);
+
+  const pickComfyDir = useCallback(async () => {
+    try {
+      const picked = await openFileDialog({
+        title: t("settings.downloads.folder.pick"),
+        directory: true,
+        multiple: false
+      });
+      if (!picked || typeof picked !== "string") return;
+      const next = { ...draft, comfyui_models_dir: picked.trim() };
+      setDraft(next);
+      void save(next);
+    } catch {
+      toast(t("toast.error"), "error");
+    }
+  }, [draft, save, t, toast]);
 
   const doExport = useCallback(async () => {
     try {
@@ -763,6 +786,60 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
               )}
             </div>
             <p className="text-[11.5px] text-faint">{t("settings.civitaiKey.hint")}</p>
+          </div>
+        </section>
+
+        <section
+          ref={downloadsRef}
+          className={`-mx-2 rounded-xl px-2 py-2 ring-1 transition-all duration-500 ${
+            downloadsFlash ? "bg-action/[0.05] ring-action/25" : "bg-transparent ring-transparent"
+          }`}
+        >
+          <h3 className="t-section">{t("settings.downloads")}</h3>
+          <div className="mt-3 space-y-3">
+            <div>
+              <label className="block text-[13.5px] font-medium text-ink">
+                {t("settings.downloads.folder")}
+              </label>
+              <div className="mt-1.5 flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-lg bg-parchment px-3 py-2 font-mono text-[11.5px] text-muted select-text">
+                  {draft.comfyui_models_dir?.trim() ? (
+                    draft.comfyui_models_dir
+                  ) : (
+                    <span className="text-faint">{t("settings.downloads.folder.empty")}</span>
+                  )}
+                </code>
+                <button
+                  type="button"
+                  className="btn-icon press shrink-0 cursor-pointer"
+                  aria-label={t("settings.downloads.folder.pick")}
+                  title={t("settings.downloads.folder.pick")}
+                  onClick={() => void pickComfyDir()}
+                >
+                  <FolderUp size={15} />
+                </button>
+                {draft.comfyui_models_dir?.trim() && (
+                  <button
+                    type="button"
+                    className="btn-icon press shrink-0 cursor-pointer"
+                    aria-label={t("settings.reveal")}
+                    title={t("settings.reveal")}
+                    onClick={() => api.revealFile(draft.comfyui_models_dir)}
+                  >
+                    <FolderOpen size={15} />
+                  </button>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11.5px] text-faint">{t("settings.downloads.folder.hint")}</p>
+            </div>
+          </div>
+          <div className="mt-3 overflow-hidden rounded-xl border border-hairline bg-card">
+            <FancyCheckbox
+              checked={draft.auto_add_lora ?? true}
+              onChange={(v) => update({ auto_add_lora: v })}
+              label={t("settings.downloads.autoAddLora")}
+              hint={t("settings.downloads.autoAddLora.hint")}
+            />
           </div>
         </section>
 

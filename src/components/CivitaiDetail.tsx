@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
+  AlertCircle,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FolderOpen,
   Footprints,
   Frown,
   Gauge,
@@ -20,6 +22,8 @@ import {
   Loader2,
   MessageCircle,
   Palette,
+  Pause,
+  Play,
   Plus,
   Repeat,
   SlidersHorizontal,
@@ -33,6 +37,16 @@ import type { LucideIcon } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import { api } from "../lib/api";
 import type { BuzzReaction } from "../lib/civitaiAccount";
+import {
+  downloadErrorKey,
+  downloadStatusKey,
+  downloadTargetDir,
+  formatBytes,
+  isActiveStatus,
+  isLoraKind,
+  type DownloadRequest,
+  type DownloadTask,
+} from "../lib/downloads";
 import {
   browseApi,
   compactCount,
@@ -55,7 +69,7 @@ export type BrowseTarget =
   | { kind: "image"; item: BrowseImage }
   | { kind: "model"; item: BrowseModel };
 
-interface CivitaiDetailProps {
+interface DetailBaseProps {
   target: BrowseTarget;
   domain: BrowseDomain;
   addState: BrowseAddState;
@@ -82,6 +96,21 @@ interface CivitaiDetailProps {
   hasNext: boolean;
 }
 
+interface DownloadDetailProps {
+  /** Live download queue shared with the Explore header popover. */
+  tasks: DownloadTask[];
+  onDownload: (input: DownloadRequest) => Promise<void>;
+  onPauseDownload: (id: string) => void;
+  onResumeDownload: (id: string) => void;
+  onCancelDownload: (id: string) => void;
+  onClearDownload: (id: string) => void;
+  onRevealDownload: (path: string) => void;
+  /** Whether finished loras are added to the LoraShelf automatically. */
+  autoAddLora: boolean;
+}
+
+type CivitaiDetailProps = DetailBaseProps & DownloadDetailProps;
+
 const EASE = [0.32, 0.72, 0, 1] as const;
 
 /** Filled Action Blue is the one primary action in the gallery. On the dark
@@ -89,6 +118,14 @@ const EASE = [0.32, 0.72, 0, 1] as const;
  *  white — the same contrast trick the app uses on `bg-ink` buttons. */
 const PRIMARY =
   "flex h-10 w-full items-center justify-center gap-2 rounded-full bg-action text-[13px] text-white transition-[background-color,transform] duration-200 hover:bg-action/90 active:scale-[0.98] disabled:cursor-default disabled:opacity-70";
+
+/** Quiet Action Blue companion to the filled primary action: acquiring the
+ *  model file is a secondary offer next to saving the card to LoraShelf. */
+const DOWNLOAD_BTN =
+  "flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-action/30 bg-action/[0.08] text-[13px] font-medium text-action transition-[background-color,border-color,transform] duration-200 hover:border-action/45 hover:bg-action/[0.13] active:scale-[0.98] disabled:cursor-default disabled:opacity-70";
+
+const SMALL_ICON_BTN =
+  "press flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/70 text-muted transition-colors hover:border-line-hover hover:text-ink";
 
 function initials(name: string): string {
   const clean = name.replace(/[^a-zA-Z0-9а-яА-Я]/g, "");
@@ -468,6 +505,168 @@ function AddButton({
   );
 }
 
+/** Progress / result card for the active version's download in the model
+ *  footer: a hairline card with the progress bar and pause/resume/cancel. */
+function ModelDownloadCard({
+  task,
+  onPause,
+  onResume,
+  onCancel,
+  onClear,
+  onReveal,
+}: {
+  task: DownloadTask;
+  onPause: () => void;
+  onResume: () => void;
+  onCancel: () => void;
+  onClear: () => void;
+  onReveal: () => void;
+}) {
+  const { t } = useI18n();
+  const active = isActiveStatus(task.status);
+  const completed = task.status === "completed";
+  const failed = task.status === "failed";
+  const cancelled = task.status === "cancelled";
+  const pct =
+    task.total_bytes > 0
+      ? Math.min(100, Math.max(0, (task.downloaded_bytes / task.total_bytes) * 100))
+      : 0;
+  const statusText = t(downloadStatusKey(task.status));
+  return (
+    <div className="rounded-[16px] border border-hairline bg-canvas/40 px-3.5 py-3">
+      <div className="flex items-start gap-2.5">
+        <span
+          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-hairline bg-card ${
+            completed
+              ? "text-leaf-icon"
+              : failed
+                ? "text-gold"
+                : task.status === "paused"
+                  ? "text-gold"
+                  : "text-action"
+          }`}
+        >
+          {completed ? (
+            <Check size={14} strokeWidth={2.8} />
+          ) : failed ? (
+            <AlertCircle size={14} />
+          ) : task.status === "paused" ? (
+            <Pause size={13} />
+          ) : cancelled ? (
+            <X size={13} className="text-faint" />
+          ) : task.status === "queued" ? (
+            <Loader2 size={14} className="spin" />
+          ) : (
+            <Download size={14} />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12.5px] font-semibold text-ink" title={task.file_name}>
+            {statusText}
+          </p>
+          <p className="mt-0.5 truncate text-[11px] leading-relaxed text-muted">
+            {failed ? (
+              t(downloadErrorKey(task.error))
+            ) : active ? (
+              t("browse.download.progress", {
+                done: formatBytes(task.downloaded_bytes),
+                total: task.total_bytes > 0 ? formatBytes(task.total_bytes) : "…",
+              })
+            ) : (
+              <span title={task.file_name}>{task.file_name}</span>
+            )}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {(task.status === "downloading" || task.status === "queued") && (
+            <>
+              <button
+                type="button"
+                onClick={onPause}
+                aria-label={t("downloads.pause")}
+                title={t("downloads.pause")}
+                className={SMALL_ICON_BTN}
+              >
+                <Pause size={12.5} />
+              </button>
+              <button
+                type="button"
+                onClick={onCancel}
+                aria-label={t("downloads.cancel")}
+                title={t("downloads.cancel")}
+                className={SMALL_ICON_BTN}
+              >
+                <X size={13} />
+              </button>
+            </>
+          )}
+          {task.status === "paused" && (
+            <>
+              <button
+                type="button"
+                onClick={onResume}
+                aria-label={t("downloads.resume")}
+                title={t("downloads.resume")}
+                className={SMALL_ICON_BTN}
+              >
+                <Play size={12.5} />
+              </button>
+              <button
+                type="button"
+                onClick={onCancel}
+                aria-label={t("downloads.cancel")}
+                title={t("downloads.cancel")}
+                className={SMALL_ICON_BTN}
+              >
+                <X size={13} />
+              </button>
+            </>
+          )}
+          {completed && (
+            <button
+              type="button"
+              onClick={onReveal}
+              aria-label={t("browse.download.reveal")}
+              title={t("browse.download.reveal")}
+              className={SMALL_ICON_BTN}
+            >
+              <FolderOpen size={13} />
+            </button>
+          )}
+          {(failed || cancelled) && (
+            <button
+              type="button"
+              onClick={onClear}
+              aria-label={t("downloads.dismiss")}
+              title={t("downloads.dismiss")}
+              className={SMALL_ICON_BTN}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {active && (
+        <>
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-parchment">
+            <div
+              className={`h-full rounded-full transition-[width] duration-200 ease-out ${
+                task.status === "paused" ? "bg-gold" : "bg-action"
+              }`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <p className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] tabular-nums text-faint">
+            <span>{t("browse.download.target", { dir: task.target_subdir })}</span>
+            {task.total_bytes > 0 && <span>{Math.round(pct)}%</span>}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- image
 
 function ImageDetail({
@@ -486,7 +685,7 @@ function ImageDetail({
   hasPrev,
   hasNext,
 }: Omit<
-  CivitaiDetailProps,
+  DetailBaseProps,
   "target" | "maxNsfw" | "onOpenImage" | "suspended"
 > & { item: BrowseImage }) {
   const { t, formatDate } = useI18n();
@@ -1181,6 +1380,14 @@ function ModelDetail({
   suspended = false,
   onClose,
   onSelectTag,
+  tasks,
+  onDownload,
+  onPauseDownload,
+  onResumeDownload,
+  onCancelDownload,
+  onClearDownload,
+  onRevealDownload,
+  autoAddLora,
 }: Omit<
   CivitaiDetailProps,
   "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext"
@@ -1197,6 +1404,7 @@ function ModelDetail({
   const [versionId, setVersionId] = useState<number | null>(item.version_id);
   const [versionOpen, setVersionOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [startingDownload, setStartingDownload] = useState(false);
   const wasGalleryOpenRef = useRef(false);
   const underlayRef = useRef<HTMLDivElement | null>(null);
   const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1436,6 +1644,35 @@ function ModelDetail({
   const pageUrl = activeVersion
     ? `https://civitai.${domain}/models/${item.id}?modelVersionId=${activeVersion.id}`
     : model.page_url || `https://civitai.${domain}/models/${item.id}`;
+  const downloadDir = downloadTargetDir(model.kind);
+  const downloadPaid = Boolean(model.paid || activeVersion?.paid_access);
+  const versionTask =
+    activeVersion && activeVersion.file_id != null
+      ? tasks.find(
+          (task) =>
+            task.version_id === activeVersion.id &&
+            task.file_id === activeVersion.file_id,
+        )
+      : undefined;
+  const startDownload = async () => {
+    if (!activeVersion || activeVersion.file_id == null || startingDownload) return;
+    setStartingDownload(true);
+    try {
+      await onDownload({
+        model_id: model.id,
+        version_id: activeVersion.id,
+        file_id: activeVersion.file_id,
+        model_name: model.name,
+        version_name: activeVersion.name,
+        kind: model.kind,
+        file_name: activeVersion.file_name,
+        size_kb: activeVersion.size_kb,
+        domain,
+      });
+    } finally {
+      setStartingDownload(false);
+    }
+  };
   const description = detail?.description ?? model.description;
   const hasPrev = start > 0;
   const hasNext = start < maxStart;
@@ -1856,6 +2093,87 @@ function ModelDetail({
           </div>
 
           <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
+            {activeVersion && downloadPaid && (
+              <div className="flex items-start gap-2 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted">
+                <Zap size={13.5} className="mt-0.5 shrink-0 text-gold" />
+                <span>{t("browse.download.paid")}</span>
+              </div>
+            )}
+            {activeVersion && !downloadPaid && !downloadDir && (
+              <div className="flex items-start gap-2 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted">
+                <Info size={13.5} className="mt-0.5 shrink-0 text-faint" />
+                <span>{t("browse.download.unsupported")}</span>
+              </div>
+            )}
+            {activeVersion &&
+              !downloadPaid &&
+              downloadDir &&
+              activeVersion.file_id == null && (
+                <div className="flex items-start gap-2 rounded-[14px] border border-hairline bg-canvas/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-muted">
+                  <Info size={13.5} className="mt-0.5 shrink-0 text-faint" />
+                  <span>{t("browse.download.noFile")}</span>
+                </div>
+              )}
+            {activeVersion &&
+              !downloadPaid &&
+              downloadDir &&
+              activeVersion.file_id != null &&
+              (versionTask ? (
+                <>
+                  <ModelDownloadCard
+                    task={versionTask}
+                    onPause={() => onPauseDownload(versionTask.id)}
+                    onResume={() => onResumeDownload(versionTask.id)}
+                    onCancel={() => onCancelDownload(versionTask.id)}
+                    onClear={() => onClearDownload(versionTask.id)}
+                    onReveal={() => onRevealDownload(versionTask.target_path)}
+                  />
+                  {(versionTask.status === "failed" ||
+                    versionTask.status === "cancelled") && (
+                    <button
+                      type="button"
+                      onClick={() => void startDownload()}
+                      disabled={startingDownload}
+                      className={DOWNLOAD_BTN}
+                    >
+                      {startingDownload ? (
+                        <Loader2 size={15} className="spin" />
+                      ) : (
+                        <Download size={15} />
+                      )}
+                      {t("browse.download.retry")}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void startDownload()}
+                    disabled={startingDownload}
+                    className={DOWNLOAD_BTN}
+                  >
+                    {startingDownload ? (
+                      <Loader2 size={15} className="spin" />
+                    ) : (
+                      <Download size={15} />
+                    )}
+                    {startingDownload
+                      ? t("browse.download.starting")
+                      : t("browse.download.button")}
+                  </button>
+                  <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center text-[11px] text-faint">
+                    <span>
+                      {t("browse.download.target", { dir: downloadDir })}
+                    </span>
+                    {isLoraKind(model.kind) && autoAddLora && (
+                      <span className="text-leaf-icon">
+                        · {t("browse.download.autoAddHint")}
+                      </span>
+                    )}
+                  </p>
+                </>
+              ))}
             <AddButton
               state={addState}
               label={t("browse.addLora")}
@@ -1938,6 +2256,14 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
         suspended={props.suspended}
         onClose={props.onClose}
         onSelectTag={props.onSelectTag}
+        tasks={props.tasks}
+        onDownload={props.onDownload}
+        onPauseDownload={props.onPauseDownload}
+        onResumeDownload={props.onResumeDownload}
+        onCancelDownload={props.onCancelDownload}
+        onClearDownload={props.onClearDownload}
+        onRevealDownload={props.onRevealDownload}
+        autoAddLora={props.autoAddLora}
       />
     );
   }, [
@@ -1958,6 +2284,14 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.hasNext,
     props.onClose,
     props.onSelectTag,
+    props.tasks,
+    props.onDownload,
+    props.onPauseDownload,
+    props.onResumeDownload,
+    props.onCancelDownload,
+    props.onClearDownload,
+    props.onRevealDownload,
+    props.autoAddLora,
   ]);
 
   return (

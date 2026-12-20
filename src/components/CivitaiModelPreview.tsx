@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "motion/react";
 import { useI18n } from "../i18n";
+import { api } from "../lib/api";
 import type {
   BrowseDomain,
   BrowseImage,
   BrowseImportOutcome,
   BrowseModel,
 } from "../lib/civitaiBrowse";
+import {
+  downloadErrorKey,
+  type DownloadRequest,
+} from "../lib/downloads";
+import type { DownloadsController } from "../lib/useDownloads";
 import { useCivitaiReactions } from "../lib/useCivitaiReactions";
 import {
   CivitaiDetail,
@@ -34,6 +40,11 @@ interface CivitaiModelPreviewProps {
   ) => Promise<BrowseImportOutcome>;
   /** A tag chip was clicked: hand over to Explore's tag search. */
   onSelectTag: (tag: string) => void;
+  /** Live model download queue, owned by the app shell. */
+  downloads: DownloadsController;
+  autoAddLora: boolean;
+  onOpenComfySettings: () => void;
+  onOpenKeySettings: () => void;
 }
 
 /** The placeholder only carries the ids; ModelDetail loads the real card and
@@ -43,6 +54,7 @@ function placeholderModel(id: number, versionId: number | null): BrowseModel {
     id,
     name: "",
     kind: "",
+    paid: false,
     base_models: [],
     username: "",
     created_at: "",
@@ -91,6 +103,10 @@ export function CivitaiModelPreview({
   onAddImage,
   onAddModel,
   onSelectTag,
+  downloads,
+  autoAddLora,
+  onOpenComfySettings,
+  onOpenKeySettings,
 }: CivitaiModelPreviewProps) {
   return (
     <AnimatePresence>
@@ -103,6 +119,10 @@ export function CivitaiModelPreview({
           onAddImage={onAddImage}
           onAddModel={onAddModel}
           onSelectTag={onSelectTag}
+          downloads={downloads}
+          autoAddLora={autoAddLora}
+          onOpenComfySettings={onOpenComfySettings}
+          onOpenKeySettings={onOpenKeySettings}
         />
       )}
     </AnimatePresence>
@@ -116,6 +136,10 @@ function ModelPreviewModal({
   onAddImage,
   onAddModel,
   onSelectTag,
+  downloads,
+  autoAddLora,
+  onOpenComfySettings,
+  onOpenKeySettings,
 }: ModelPreviewTarget & {
   onClose: () => void;
   onAddImage: (id: number, domain: BrowseDomain) => Promise<BrowseImportOutcome>;
@@ -125,6 +149,10 @@ function ModelPreviewModal({
     domain: BrowseDomain,
   ) => Promise<BrowseImportOutcome>;
   onSelectTag: (tag: string) => void;
+  downloads: DownloadsController;
+  autoAddLora: boolean;
+  onOpenComfySettings: () => void;
+  onOpenKeySettings: () => void;
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -217,6 +245,46 @@ function ModelPreviewModal({
   const addStateOf = (kind: "images" | "models", id: number): BrowseAddState =>
     addStates[`${kind}:${id}`] ?? "idle";
 
+  const downloadDetailProps = useMemo(() => {
+    const startDownload = async (input: DownloadRequest) => {
+      try {
+        await downloads.start(input);
+      } catch (e) {
+        const code = String(e);
+        toast(t(downloadErrorKey(code)), "error");
+        if (code.includes("COMFYUI_DIR_MISSING")) onOpenComfySettings();
+        else if (code.includes("CIVITAI_KEY_REQUIRED")) onOpenKeySettings();
+      }
+    };
+    return {
+      tasks: downloads.tasks,
+      onDownload: startDownload,
+      onPauseDownload: (id: string) => {
+        void downloads.pause(id).catch(() => toast(t("toast.error"), "error"));
+      },
+      onResumeDownload: (id: string) => {
+        void downloads.resume(id).catch(() => toast(t("toast.error"), "error"));
+      },
+      onCancelDownload: (id: string) => {
+        void downloads.cancel(id).catch(() => undefined);
+      },
+      onClearDownload: (id: string) => {
+        void downloads.clear(id).catch(() => undefined);
+      },
+      onRevealDownload: (path: string) => {
+        void api.revealFile(path).catch(() => undefined);
+      },
+      autoAddLora,
+    };
+  }, [
+    downloads,
+    autoAddLora,
+    onOpenComfySettings,
+    onOpenKeySettings,
+    t,
+    toast,
+  ]);
+
   return (
     <div ref={rootRef}>
       <AnimatePresence>
@@ -248,6 +316,7 @@ function ModelPreviewModal({
           onNext={() => undefined}
           hasPrev={false}
           hasNext={false}
+          {...downloadDetailProps}
         />
         {openedImage && (
           <CivitaiDetail
@@ -273,6 +342,7 @@ function ModelPreviewModal({
             onNext={() => undefined}
             hasPrev={false}
             hasNext={false}
+            {...downloadDetailProps}
           />
         )}
       </AnimatePresence>

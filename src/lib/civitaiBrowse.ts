@@ -87,6 +87,8 @@ export interface BrowseModel {
   id: number;
   name: string;
   kind: string;
+  /** Model has active Buzz-paid download access. */
+  paid: boolean;
   base_models: string[];
   username: string;
   created_at: string;
@@ -135,6 +137,12 @@ export interface BrowseModelVersion {
   size_kb: number | null;
   /** Primary file container format ("SafeTensor", "GGUF", …). */
   format: string;
+  /** Civitai file id of the primary download (null when none). */
+  file_id: number | null;
+  /** Original file name of the primary download. */
+  file_name: string;
+  /** Direct download link for the primary file. */
+  download_url: string;
   /** Version changelog/notes (plain text, capped). */
   description: string;
   /** Buzz price for paid models; null when download access is free. */
