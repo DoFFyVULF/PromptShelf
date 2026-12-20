@@ -2495,6 +2495,7 @@ function Shell() {
           onClose={() => setLoraDetailId(null)}
           onChanged={onLoraDetailChanged}
           onDeleted={() => void handleDeleteLora()}
+          onOpenModelInApp={openModelInApp}
           onSelectTag={searchLorasByTag}
           groupOffer={detailFamilyOffer}
           onGroupFamily={groupFamilyFromDetail}

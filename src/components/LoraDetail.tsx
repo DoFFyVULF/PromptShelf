@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Copy,
   Cpu,
-  ExternalLink,
   Gauge,
   ImageOff,
   Info,
@@ -35,6 +34,7 @@ import { RichText } from "./RichText";
 import { Stars } from "./Stars";
 import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
+import { CivitaiLinkButton } from "./CivitaiLinkButton";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { DetailPinControl } from "./DetailPinControl";
 import { IMAGE_EXTS } from "./Editor";
@@ -53,6 +53,8 @@ interface LoraDetailProps {
   onClose: () => void;
   onChanged: (lora: LoraDetailData) => void;
   onDeleted: () => void;
+  /** Opens a CivitAI model page in the in-app model card stacked over the shelf. */
+  onOpenModelInApp: (url: string) => void;
   /** A tag chip was clicked: close the page and search the shelf by it. */
   onSelectTag?: (tag: string) => void;
   /** A declined family this lora still belongs to — grouping stays reachable
@@ -111,6 +113,7 @@ export function LoraDetail({
   onClose,
   onChanged,
   onDeleted,
+  onOpenModelInApp,
   onSelectTag,
   groupOffer,
   onGroupFamily
@@ -719,16 +722,12 @@ export function LoraDetail({
                       </span>
                     )}
                     {lora.source_url && (
-                      <button
-                        type="button"
-                        onClick={() => void api.openUrl(lora.source_url).catch(() => toast(t("toast.error"), "error"))}
-                        title={lora.source_url}
-                        aria-label={t("lora.civitaiPage")}
-                        className="press -mx-1 flex cursor-pointer items-center gap-1.5 rounded-md px-1 text-[12.5px] text-action transition-opacity hover:opacity-80"
-                      >
-                        <ExternalLink size={12.5} className="shrink-0" />
-                        {t("lora.civitaiPage")}
-                      </button>
+                      <CivitaiLinkButton
+                        url={lora.source_url}
+                        label={t("lora.civitaiPage")}
+                        onOpenInApp={onOpenModelInApp}
+                        onOpenInBrowser={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
+                      />
                     )}
                   </section>
                 )}

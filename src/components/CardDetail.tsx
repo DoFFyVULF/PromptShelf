@@ -29,6 +29,7 @@ import { useImagePaste } from "../lib/useImagePaste";
 import { Stars } from "./Stars";
 import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
+import { CivitaiLinkButton } from "./CivitaiLinkButton";
 import { LoraMenu, resKindLabel } from "./LoraMenu";
 import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { PromptPager } from "./PromptPager";
@@ -836,16 +837,12 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                       </span>
                     )}
                     {card.source_url && (
-                      <button
-                        type="button"
-                        onClick={() => void api.openUrl(card.source_url).catch(() => toast(t("toast.error"), "error"))}
-                        title={card.source_url}
-                        aria-label={t("detail.civitaiPage")}
-                        className="press -mx-1 flex cursor-pointer items-center gap-1.5 rounded-md px-1 text-[12.5px] text-action transition-opacity hover:opacity-80"
-                      >
-                        <ExternalLink size={12.5} className="shrink-0" />
-                        {t("detail.civitaiPage")}
-                      </button>
+                      <CivitaiLinkButton
+                        url={card.source_url}
+                        label={t("detail.civitaiPage")}
+                        onOpenInApp={onOpenModelInApp}
+                        onOpenInBrowser={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
+                      />
                     )}
                   </section>
                 )}
