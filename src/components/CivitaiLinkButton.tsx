@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Compass, ExternalLink } from "lucide-react";
 import { useI18n } from "../i18n";
 import { parseCivitaiModelUrl } from "../lib/civitaiBrowse";
-import { MenuRow } from "./LoraMenu";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
-const MENU_W = 252;
-/** Two hint rows (2 × 52px) + 6px padding + 1px border each side. */
-const MENU_H = 118;
-const MENU_H_SINGLE = 60;
+const MENU_W = 212;
+/** Two 34px rows + 4px padding + 1px border each side. */
+const MENU_H = 80;
+const MENU_H_SINGLE = 48;
 
 interface CivitaiLinkButtonProps {
   /** CivitAI page behind the card/lora. */
@@ -204,21 +203,19 @@ export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: 
                   transformOrigin: box.up ? "bottom left" : "top left",
                   ...(box.up ? { bottom: box.bottom } : { top: box.top }),
                 }}
-                className="overflow-hidden rounded-card border border-hairline bg-card/95 p-1.5 shadow-tile-hover backdrop-blur-xl"
+                className="overflow-hidden rounded-card border border-hairline bg-card/95 p-1 shadow-tile-hover backdrop-blur-xl"
               >
                 {canOpenInApp && (
-                  <MenuRow
-                    icon={<Compass size={13.5} />}
+                  <ChoiceRow
+                    icon={<Compass size={13} />}
                     label={t("detail.lora.openInApp")}
-                    hint={t("detail.lora.openInApp.hint")}
                     accent
                     onClick={() => act(() => onOpenInApp(url))}
                   />
                 )}
-                <MenuRow
-                  icon={<ExternalLink size={13.5} />}
+                <ChoiceRow
+                  icon={<ExternalLink size={13} />}
                   label={t("detail.lora.openInBrowser")}
-                  hint={t("detail.lora.openInBrowser.hint")}
                   onClick={() => act(() => onOpenInBrowser(url))}
                 />
               </motion.div>
@@ -228,5 +225,41 @@ export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: 
         document.body,
       )}
     </>
+  );
+}
+
+/** Compact one-line option: a quiet icon tile + label, sized for a popover
+ *  that should read as a quick two-way choice, not a full action sheet. */
+function ChoiceRow({
+  icon,
+  label,
+  accent,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  accent?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className={`press group/row flex h-[34px] w-full cursor-pointer items-center gap-2 rounded-[9px] px-1.5 text-left text-[12.5px] font-medium transition-colors duration-150 ${
+        accent ? "text-action hover:bg-action/[0.07]" : "text-body hover:bg-parchment hover:text-ink"
+      }`}
+    >
+      <span
+        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] transition-colors duration-150 ${
+          accent
+            ? "bg-action/10 text-action group-hover/row:bg-action/15"
+            : "bg-parchment text-faint group-hover/row:bg-card group-hover/row:text-muted"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
   );
 }

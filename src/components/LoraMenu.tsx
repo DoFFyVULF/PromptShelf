@@ -195,7 +195,7 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenInApp, onOpenP
   );
 }
 
-export function MenuRow({
+function MenuRow({
   icon,
   label,
   hint,
