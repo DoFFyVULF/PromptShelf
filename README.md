@@ -59,9 +59,23 @@ nothing deletes it.
   LoRA tiles support the same multi-select, drag & drop into groups, search and filters
   as prompts.
 - **CivitAI LoRA import** — paste a model page link: the app pulls the name, base model,
-  publish date, trigger words, usage tips (Strength, Clip skip and other version settings),
-  the primary tag, tags and preview images (how many previews to fetch is configurable
-  in settings).
+  publish date, trigger words, usage tips (Strength, Clip skip and other version settings,
+  read from CivitAI's tRPC payload and kept at the recommended strength), the primary tag,
+  tags and preview images (how many previews to fetch is configurable in settings).
+- **CivitAI page links** — a CivitAI model link on a prompt or LoRA card opens a compact
+  chooser: view the model card and its gallery inside the app, or open civitai.com in the
+  system browser. Links that are not model pages open in the browser directly.
+- **ComfyUI model downloads** — install a model straight from Explore into your ComfyUI
+  `models/` folder. Files stream under a `.part` name and are renamed on completion, so
+  ComfyUI never sees a half-written model; pause drops the connection and resume continues
+  with an HTTP Range request. Files are routed by type (`checkpoints/`, `loras/`,
+  `controlnet/`, `embeddings/`, `upscale_models/`, `vae/`, `clip_vision/`,
+  `diffusion_models/`; GGUF always goes to `unet/`). The **Downloads** popover in the Explore
+  header shows the queue, progress, pause/resume/cancel/retry, "Show in folder" and a
+  history of the last 50 downloads (clearing history keeps active downloads running). Paid
+  (Buzz) versions show their price and cannot be downloaded yet. Optional "Automatically
+  add downloaded loras to LoraShelf"; a LoRA that was installed this way wears a
+  *Downloaded* seal on hover.
 - **Explore CivitAI** — a browsing room of its own (the compass in the header): **Images**
   and **Models** tabs, a masonry wall of covers, a filter sheet and a detail panel with one
   button to save. See [Explore](#explore) below.
@@ -165,10 +179,30 @@ the wall and a copy button for the prompt. One click turns it into a card — **
 PromptShelf** for an image, **Add to LoraShelf** for a model — and the normal import pipeline
 (compression, duplicate check) takes it from there. Videos play in place.
 
+Opening a model in Explore shows a preview carousel drawn from that version's image feed:
+slides are framed in uniform portrait cards, ← / → step through them, and each slide carries
+its own reactions with live counts. The model card mirrors the rows CivitAI prints on the
+model page — **Training** (steps, epochs) and **Usage tips** as a compact spec card
+(Strength highlighted, Clip skip, VAE, Perception, Precision, Velocity…) — for the selected
+version. Paid versions show their Buzz price, with sale and "until" dates when they apply.
+
+A version switcher floats over the card with a search field for versions and files. Each
+version lists its files nested underneath — size, format, a *Primary* marker and every file
+variant — and picking one reloads the previews and the tips for that version. **Open
+gallery** turns the preview into an animated gallery of the version's images with its own
+sort, period, media-type and **Metadata only** (images published with generation params)
+filters, remembered between openings; **Back to card** returns to the detail panel.
+
+The **Downloads** popover in the Explore header queues model installs into ComfyUI: progress
+per file, pause/resume/cancel/retry, "Show in folder", and a clearable history. A paid
+version, a missing folder or a refused key each get their own message. The models folder
+and the "auto-add downloaded loras to LoraShelf" switch live in settings → *ComfyUI models*.
+
 A CivitAI API key is optional: browsing works without one, and the key only unlocks gated or
 region-locked content (on import it also brings the popular community tags). Everything
 Explore shows lives in the panel until you save it — nothing is written to your library
-without that click.
+without that click. Downloaded models are the one thing that does leave the library: they
+go straight into your ComfyUI folder, and `.promptshelf` exports do not include them.
 
 <div align="center">
   <img src="docs/Explore_CivitAi_Account_preview.png" alt="CivitAI account dialog: Buzz balance in three pools (blue, green, yellow), the Claim 25 Buzz button and the daily hearts run" width="100%">
@@ -246,7 +280,7 @@ you pick):
 - Windows: `%APPDATA%\app.promptshelf.desktop\`
 
 ```
-library.db            # SQLite (cards, LoRAs, images, tags, groups, settings)
+library.db            # SQLite (cards, LoRAs, images, tags, groups, settings, download history)
 images/<uuid>.jpg     # compressed images (prompts and LoRAs)
 images/<uuid>.t.webp  # thumbnails
 images/originals/     # optional originals
@@ -254,6 +288,10 @@ Workflows/            # ComfyUI graphs saved from imported cards
 ```
 
 Export: `.promptshelf` = ZIP with a snapshot of `library.db` + the `images` folder.
+
+Downloaded models are not stored in the library: they land in the ComfyUI models folder you
+pick in settings, while `library.db` keeps only the download history (`model_downloads`) and
+the timestamp of the last history clear. Export and library moves do not carry those files.
 
 ## Development
 
@@ -270,8 +308,8 @@ npm run icons          # regenerate the icon set from app-icon.png
 Frontend only (no native window): `npm run dev` → http://localhost:5173
 
 Tests (compression pipeline, cards & LoRAs, groups, migrations, the description sanitizer,
-CivitAI link parsing and dedup; 59 of them, 4 networked ones marked `#[ignore]` and run
-manually):
+CivitAI link parsing and dedup, the Explore payloads and the ComfyUI download manager; 107 of
+them, 8 live networked ones marked `#[ignore]` and run manually):
 
 ```bash
 cd src-tauri && cargo test --lib
@@ -281,9 +319,9 @@ cd src-tauri && cargo test --lib
 
 | Layer    | Technologies                                                                                                                                       |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shell    | **Tauri 2** — native window, IPC, dialogs. File drag & drop runs via HTML5 inside the webview (Tauri's native handler is off via `dragDropEnabled: false`) |
-| Backend  | **Rust**: `rusqlite` (bundled SQLite), `image` + `webp` (compression, EXIF rotation), `ureq` (CivitAI API), `translators` (prompt translation), `arboard` (clipboard), `zip` (export), `kamadak-exif`, `sha2` + `unicode-normalization` (duplicate fingerprints), `ammonia` (LoRA description HTML sanitizer) |
-| Frontend | **React 18 + TypeScript + Vite + Tailwind CSS 4**, icons by Lucide, fonts Inter (UI) and Manrope (header wordmark), served locally, Cyrillic + Latin |
+| Shell    | **Tauri 2** — native window, IPC, dialogs. File drag & drop runs via HTML5 inside the webview (Tauri's native handler is off via `dragDropEnabled: false`); drag ghost bitmaps stay under WebView2's ~300 px drag-image ceiling |
+| Backend  | **Rust**: `rusqlite` (bundled SQLite), `image` + `webp` (compression, EXIF rotation), `ureq` (CivitAI API, Explore payloads and streaming model downloads), `translators` (prompt translation), `arboard` (clipboard), `zip` (export), `kamadak-exif`, `sha2` + `unicode-normalization` (duplicate fingerprints), `ammonia` (LoRA description HTML sanitizer) |
+| Frontend | **React 18 + TypeScript + Vite + Tailwind CSS 4**, icons by Lucide, fonts Inter (UI) and Manrope (header wordmark), served locally, Cyrillic + Latin; `motion` for transitions, `anime.js` for the gallery, downloads popover and seal animations |
 
 ---
 
