@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
@@ -1411,9 +1412,11 @@ fn semantic_search_payload(q: &ImageQuery) -> Value {
     if let Some(posted_after) = period_cutoff(q.period.as_deref(), Utc::now()) {
         body.insert("postedAfter".into(), Value::String(posted_after));
     }
-    if q.meta_only == Some(true) {
-        body.insert("withMeta".into(), Value::Bool(true));
-    }
+    // Search rows omit `meta` in the anonymous payload; ask for it anyway so
+    // signed-in responses can carry prompts directly (withMeta stays harmless
+    // when the endpoint ignores it, and the missing-prompt fill below covers
+    // every row that still arrives without one).
+    body.insert("withMeta".into(), Value::Bool(true));
     Value::Object(body)
 }
 
@@ -1462,6 +1465,89 @@ fn sort_semantic_items(items: &mut [Value], sort: Option<&str>) {
         }
         _ => {}
     }
+}
+
+/// Whether the semantic-search row claims to have a positive prompt. Older
+/// payloads omit the flag; only an explicit `false` lets us skip the lookup.
+fn search_row_has_prompt(item: &Value) -> bool {
+    if let Some(has) = item.get("hasPositivePrompt").and_then(Value::as_bool) {
+        return has;
+    }
+    item.get("hasMeta").and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// Session cache for prompts of semantic-search rows. The endpoint returns
+/// `meta: null` even when the image has a prompt, so those rows are filled
+/// from `/api/v1/images?imageId=…`; caching by id keeps paging and repeated
+/// searches from asking for the same cards again.
+fn search_prompt_cache() -> &'static Mutex<HashMap<i64, String>> {
+    static CACHE: OnceLock<Mutex<HashMap<i64, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_search_prompt(id: i64) -> Option<String> {
+    search_prompt_cache().lock().ok()?.get(&id).cloned()
+}
+
+fn remember_search_prompt(id: i64, prompt: &str) {
+    let head: String = prompt.chars().take(280).collect();
+    if head.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut cache) = search_prompt_cache().lock() {
+        cache.insert(id, head);
+    }
+}
+
+/// Pull the prompt out of one `/api/v1/images?imageId=` response, accepting
+/// both the wrapped `meta: { id, meta: { prompt } }` and the flat shape.
+fn prompt_from_image_payload(v: &Value, id: i64) -> Option<String> {
+    let items = v.get("items").and_then(Value::as_array)?;
+    let item = items
+        .iter()
+        .find(|x| x.get("id").and_then(Value::as_i64) == Some(id))
+        .or_else(|| items.first())?;
+    let meta = meta_view(item)?;
+    pick(meta, &["prompt", "positivePrompt"])
+}
+
+fn fetch_search_prompt(
+    agent: &ureq::Agent,
+    domain: Option<&str>,
+    api_key: &str,
+    id: i64,
+) -> Option<String> {
+    let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
+    let v = get_json(agent, domain, &path, api_key).ok()?;
+    prompt_from_image_payload(&v, id)
+}
+
+/// Fill the prompt cache for search rows that arrived without `meta`. The
+/// public endpoint takes one image id per call, so a small worker pool keeps
+/// a 36-card page from stalling the whole search; a failed lookup only leaves
+/// that card promptless, never fails the page.
+fn prefetch_search_prompts(domain: Option<&str>, api_key: &str, ids: &[i64]) {
+    if ids.is_empty() {
+        return;
+    }
+    const WORKERS: usize = 6;
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS.min(ids.len()) {
+            scope.spawn(|| {
+                let agent = agent(domain);
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&id) = ids.get(at) else {
+                        break;
+                    };
+                    if let Some(prompt) = fetch_search_prompt(&agent, domain, api_key, id) {
+                        remember_search_prompt(id, &prompt);
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Search rows carry the CDN object key in `url`; the feed API returns the
@@ -1518,12 +1604,44 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
                     .unwrap_or_else(|| has_metadata(item)))
     });
     sort_semantic_items(&mut items, q.sort.as_deref());
-    let items = items
+
+    // The search payload normally ships `meta: null`, so its tiles would have
+    // no prompt on hover. Fetch the missing prompt heads for rows that claim
+    // to have one, then reuse them when building the tiles.
+    let missing: Vec<i64> = {
+        let mut out = Vec::new();
+        for item in &items {
+            let Some(id) = item.get("id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let has_embedded = meta_view(item)
+                .and_then(|m| pick(m, &["prompt", "positivePrompt"]))
+                .is_some();
+            if !has_embedded
+                && search_row_has_prompt(item)
+                && cached_search_prompt(id).is_none()
+                && !out.contains(&id)
+            {
+                out.push(id);
+            }
+        }
+        out
+    };
+    prefetch_search_prompts(domain, &key, &missing);
+
+    let mut images: Vec<BrowseImage> = items
         .iter()
         .filter_map(search_image_from_value)
         .collect();
+    for image in &mut images {
+        if image.prompt.is_empty() {
+            if let Some(prompt) = cached_search_prompt(image.id) {
+                image.prompt = prompt;
+            }
+        }
+    }
     Ok(BrowseImagePage {
-        items,
+        items: images,
         next_cursor: result.get("nextCursor").and_then(scalar),
     })
 }
@@ -2561,6 +2679,35 @@ mod tests {
     }
 
     #[test]
+    fn search_prompt_lookup_reads_wrapped_and_flat_meta() {
+        // `/api/v1/images?imageId=` wraps the generation meta one level deeper.
+        let wrapped = json!({
+            "items": [{
+                "id": 42,
+                "meta": { "id": 42, "meta": { "prompt": "a wrapped prompt", "seed": 7 } }
+            }]
+        });
+        assert_eq!(
+            prompt_from_image_payload(&wrapped, 42).as_deref(),
+            Some("a wrapped prompt")
+        );
+        let flat = json!({
+            "items": [{ "id": 42, "meta": { "prompt": "a flat prompt" } }]
+        });
+        assert_eq!(
+            prompt_from_image_payload(&flat, 42).as_deref(),
+            Some("a flat prompt")
+        );
+        assert_eq!(prompt_from_image_payload(&json!({ "items": [] }), 42), None);
+
+        assert!(search_row_has_prompt(&json!({ "hasPositivePrompt": true })));
+        assert!(!search_row_has_prompt(&json!({ "hasPositivePrompt": false })));
+        assert!(search_row_has_prompt(&json!({ "hasMeta": true })));
+        assert!(!search_row_has_prompt(&json!({ "hasMeta": false })));
+        assert!(search_row_has_prompt(&json!({})));
+    }
+
+    #[test]
     fn trpc_errors_classify_rate_limit_and_transient_failures() {
         assert_eq!(
             trpc_status_error(429, "Too Many Requests"),
@@ -2948,6 +3095,10 @@ mod tests {
         let page = images_page(&dir, &base).expect("search with key");
         assert!(!page.items.is_empty());
         assert!(page.next_cursor.is_some());
+        assert!(
+            page.items.iter().any(|item| !item.prompt.is_empty()),
+            "search tiles should carry prompts for hover"
+        );
 
         let newest = images_page(
             &dir,
