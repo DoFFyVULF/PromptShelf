@@ -63,6 +63,7 @@ import {
   compactCount,
   imageAssetKey,
   resourceKindLabel,
+  resourceWeightLabel,
   type BrowseDomain,
   type BrowseImage,
   type BrowseImageDetail,
@@ -928,24 +929,42 @@ function ImageDetail({
           {resources.length > 0 && (
             <Section title={t("browse.detail.resources")}>
               <div className="space-y-1.5">
-                {resources.map((r) => (
-                  <div
-                    key={`${r.kind}-${r.name}-${r.model_version_id ?? ""}`}
-                    className="flex items-center gap-2 rounded-[10px] border border-line-soft bg-canvas/40 px-2.5 py-2"
-                  >
-                    <span className="shrink-0 rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
-                      {resourceKindLabel(r.kind)}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-body">
-                      {r.name || `#${r.model_version_id ?? "?"}`}
-                    </span>
-                    {r.weight != null && (
-                      <span className="shrink-0 text-[11px] tabular-nums text-faint">
-                        ×{r.weight}
+                {resources.map((r, i) => {
+                  const title =
+                    r.name || r.version_name || `#${r.model_version_id ?? "?"}`;
+                  const version =
+                    r.version_name && r.version_name !== title
+                      ? r.version_name
+                      : "";
+                  const weight = resourceWeightLabel(r);
+                  return (
+                    <div
+                      key={`${r.kind}-${r.model_version_id ?? r.name}-${i}`}
+                      className="flex items-center gap-2 rounded-[10px] border border-line-soft bg-canvas/40 px-2.5 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[12px] font-medium text-body">
+                          {title}
+                        </p>
+                        {version && (
+                          <p className="mt-0.5 truncate text-[11px] text-faint">
+                            {version}
+                          </p>
+                        )}
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
+                          {resourceKindLabel(r.kind)}
+                        </span>
+                        {weight && (
+                          <span className="rounded-full bg-parchment px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted">
+                            {weight}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </Section>
           )}

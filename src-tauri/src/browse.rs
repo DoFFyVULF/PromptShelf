@@ -85,7 +85,13 @@ pub struct BrowseImagePage {
 #[derive(Serialize, Clone)]
 pub struct BrowseResource {
     pub kind: String,
+    /// Model title ("Krea 2 NSFW V5"), or the version title when the model
+    /// title is unknown. The card prints this as the primary line.
     pub name: String,
+    /// Version title ("v3"); empty when unknown or already shown as `name`.
+    pub version_name: String,
+    /// Parent model id, so the card can link to `/models/<id>`.
+    pub model_id: Option<i64>,
     pub weight: Option<f64>,
     pub model_version_id: Option<i64>,
 }
@@ -1111,71 +1117,117 @@ fn model_from_value(v: &Value, host: &str) -> Option<BrowseModel> {
 /// `meta.civitaiResources` (type/weight/modelVersionId/modelVersionName) and
 /// the legacy `meta.resources` (type/name/weight/hash). Merge both, preferring
 /// the richer entry, and keep the list stable for the detail panel.
+/// Merge one resource row into the list. The current schema arrives first and
+/// the legacy `meta.resources` row only fills in what it missed (usually the
+/// weight), so an image never lists the same LoRA twice.
+fn push_resource(
+    out: &mut Vec<BrowseResource>,
+    kind: String,
+    model_name: String,
+    version_name: String,
+    weight: Option<f64>,
+    model_id: Option<i64>,
+    vid: Option<i64>,
+) {
+    let kind = if kind.is_empty() {
+        "other".into()
+    } else {
+        kind
+    };
+    // Without a model title the version title is all we have; don't print it
+    // on both lines of the card.
+    let (name, ver) = if model_name.is_empty() {
+        (version_name, String::new())
+    } else {
+        (model_name, version_name)
+    };
+    if name.is_empty() && vid.is_none() {
+        return;
+    }
+    let existing = out.iter_mut().find(|r| {
+        if !r.kind.eq_ignore_ascii_case(&kind) {
+            return false;
+        }
+        let same_version = vid.is_some() && r.model_version_id == vid;
+        let versions_differ =
+            vid.is_some() && r.model_version_id.is_some() && r.model_version_id != vid;
+        let same_model =
+            !versions_differ && model_id.is_some() && r.model_id == model_id;
+        // A name match is only safe when at least one row has no version id;
+        // two explicit versions of one model are two different rows.
+        let same_name = (vid.is_none() || r.model_version_id.is_none())
+            && !name.is_empty()
+            && (r.name.eq_ignore_ascii_case(&name)
+                || (!ver.is_empty() && r.name.eq_ignore_ascii_case(&ver)));
+        same_version || same_model || same_name
+    });
+    if let Some(r) = existing {
+        if r.name.is_empty() {
+            r.name = name;
+        }
+        if r.version_name.is_empty()
+            && !ver.is_empty()
+            && !ver.eq_ignore_ascii_case(&r.name)
+        {
+            r.version_name = ver;
+        }
+        if r.model_id.is_none() {
+            r.model_id = model_id;
+        }
+        if r.model_version_id.is_none() {
+            r.model_version_id = vid;
+        }
+        if r.weight.is_none() {
+            r.weight = weight;
+        }
+        return;
+    }
+    out.push(BrowseResource {
+        kind,
+        name,
+        version_name: ver,
+        model_id,
+        weight,
+        model_version_id: vid,
+    });
+}
+
 fn resources_of(meta: &Value) -> Vec<BrowseResource> {
     let mut out: Vec<BrowseResource> = Vec::new();
-    let mut seen: Vec<(String, String)> = Vec::new();
-
-    let push = |out: &mut Vec<BrowseResource>,
-                seen: &mut Vec<(String, String)>,
-                kind: String,
-                name: String,
-                weight: Option<f64>,
-                vid: Option<i64>| {
-        let kind = if kind.is_empty() {
-            "other".into()
-        } else {
-            kind
-        };
-        let key = (
-            kind.to_lowercase(),
-            if name.is_empty() {
-                vid.map(|v| v.to_string()).unwrap_or_default()
-            } else {
-                name.to_lowercase()
-            },
-        );
-        if key.1.is_empty() || seen.iter().any(|s| *s == key) {
-            return;
-        }
-        seen.push(key);
-        out.push(BrowseResource {
-            kind,
-            name,
-            weight,
-            model_version_id: vid,
-        });
-    };
 
     if let Some(list) = meta.get("civitaiResources").and_then(|x| x.as_array()) {
         for r in list {
-            let kind = text(r, "type");
-            let name = {
-                let n = text(r, "modelVersionName");
-                if n.is_empty() {
-                    text(r, "modelName")
-                } else {
-                    n
-                }
-            };
-            push(
+            push_resource(
                 &mut out,
-                &mut seen,
-                kind,
-                name,
-                num(r, "weight"),
-                r.get("modelVersionId").and_then(|n| n.as_i64()),
+                text(r, "type"),
+                text(r, "modelName"),
+                text(r, "modelVersionName"),
+                num(r, "weight").or_else(|| num(r, "strength")),
+                int_opt(r, "modelId"),
+                int_opt(r, "modelVersionId"),
             );
         }
     }
     if let Some(list) = meta.get("resources").and_then(|x| x.as_array()) {
         for r in list {
-            push(
+            // Legacy rows carry only one title; treat it as the model name
+            // unless the row itself distinguishes the two.
+            let model_name = {
+                let n = text(r, "modelName");
+                if n.is_empty() {
+                    text(r, "name")
+                } else {
+                    n
+                }
+            };
+            push_resource(
                 &mut out,
-                &mut seen,
                 text(r, "type"),
-                text(r, "name"),
-                num(r, "weight"),
-                r.get("modelVersionId").and_then(|n| n.as_i64()),
+                model_name,
+                text(r, "modelVersionName"),
+                num(r, "weight").or_else(|| num(r, "strength")),
+                int_opt(r, "modelId"),
+                int_opt(r, "modelVersionId"),
             );
         }
     }
@@ -1839,21 +1891,20 @@ fn auto_react_query(domain: Option<&str>, limit: u32) -> ImageQuery {
     }
 }
 
-/// A model-version response carries both a version title and the parent
-/// model's title. Prefer the version title, as Civitai's own resource list does.
-fn version_name(v: &Value) -> String {
-    let name = text(v, "name");
-    if !name.is_empty() {
-        return name;
-    }
+/// Civitai's own resource list prints the parent model's title first and the
+/// version title underneath ("Krea 2 NSFW V5" / "v3"). The version endpoint
+/// carries both, plus the model id the page link needs.
+fn version_titles(v: &Value) -> (Option<i64>, String, String) {
     let model = v.get("model").unwrap_or(&Value::Null);
-    text(model, "name")
+    let model_id = int_opt(v, "modelId").or_else(|| int_opt(model, "id"));
+    (model_id, text(model, "name"), text(v, "name"))
 }
 
-/// New Civitai metadata stores only `modelVersionId` for each resource, so the
-/// detail panel would otherwise show a bare `#123` instead of a model name.
-/// Resolve those ids through the public API; a failed lookup just keeps the id.
-/// When the post itself has no tags, also collect the tags of the models used.
+/// New Civitai metadata stores only `modelVersionId` for each resource (or a
+/// version title without its model), so the detail panel would otherwise show
+/// a bare `#123` or just "v3". Resolve those ids through the public API; a
+/// failed lookup just keeps what the metadata gave us. When the post itself
+/// has no tags, also collect the tags of the models used.
 fn enrich_resources(
     agent: &ureq::Agent,
     domain: Option<&str>,
@@ -1882,16 +1933,31 @@ fn enrich_resources(
         ) else {
             continue;
         };
-        let name = version_name(&v);
-        if !name.is_empty() {
-            for r in resources.iter_mut() {
-                if r.name.is_empty() && r.model_version_id == Some(id) {
-                    r.name = name.clone();
+        let (model_id, model_name, ver_name) = version_titles(&v);
+        for r in resources.iter_mut() {
+            if r.model_version_id != Some(id) {
+                continue;
+            }
+            if r.model_id.is_none() {
+                r.model_id = model_id;
+            }
+            if r.name.is_empty() {
+                if !model_name.is_empty() {
+                    r.name = model_name.clone();
+                } else if !ver_name.is_empty() {
+                    r.name = ver_name.clone();
+                    r.version_name.clear();
                 }
+            }
+            if r.version_name.is_empty()
+                && !ver_name.is_empty()
+                && !ver_name.eq_ignore_ascii_case(&r.name)
+            {
+                r.version_name = ver_name.clone();
             }
         }
         if with_tags {
-            if let Some(mid) = v.get("modelId").and_then(|n| n.as_i64()) {
+            if let Some(mid) = model_id {
                 if !model_ids.contains(&mid) {
                     model_ids.push(mid);
                 }
@@ -3217,11 +3283,58 @@ mod tests {
     }
 
     #[test]
+    fn resources_keep_model_title_and_version_separately() {
+        let meta = json!({
+            "civitaiResources": [
+                { "type": "checkpoint", "modelName": "Krea 2 TURBO", "modelId": 2723583, "modelVersionId": 3060999 },
+                { "type": "lora", "modelName": "Krea 2 NSFW V5", "modelVersionName": "v3", "weight": 1.0, "modelId": 2725430, "modelVersionId": 3071760 },
+                { "type": "lora", "modelName": "Krea 2 NSFW V5", "modelVersionName": "v2", "weight": 0.65, "modelId": 2725430, "modelVersionId": 3071759 }
+            ],
+            "resources": [
+                { "type": "lora", "name": "Krea 2 NSFW V5", "weight": 0.65 }
+            ]
+        });
+        let res = resources_of(&meta);
+        assert_eq!(res.len(), 3);
+        assert_eq!(res[0].name, "Krea 2 TURBO");
+        assert_eq!(res[0].version_name, "");
+        assert_eq!(res[0].model_id, Some(2723583));
+        assert_eq!(res[1].name, "Krea 2 NSFW V5");
+        assert_eq!(res[1].version_name, "v3");
+        assert_eq!(res[1].weight, Some(1.0));
+        assert_eq!(res[2].version_name, "v2");
+        assert_eq!(res[2].weight, Some(0.65));
+        assert_eq!(res[2].model_version_id, Some(3071759));
+    }
+
+    #[test]
+    fn version_titles_split_model_and_version() {
+        let v = json!({
+            "name": "v3",
+            "modelId": 2725430,
+            "model": { "id": 2725430, "name": "Krea 2 NSFW V5" }
+        });
+        let (mid, model, ver) = version_titles(&v);
+        assert_eq!(mid, Some(2725430));
+        assert_eq!(model, "Krea 2 NSFW V5");
+        assert_eq!(ver, "v3");
+        let v = json!({ "name": "Solo version" });
+        let (mid, model, ver) = version_titles(&v);
+        assert_eq!(mid, None);
+        assert_eq!(model, "");
+        assert_eq!(ver, "Solo version");
+    }
+
+    #[test]
     fn version_name_prefers_title_and_falls_back_to_model() {
         let v = json!({ "name": "V7 FP8", "model": { "name": "FinePorn v7" } });
-        assert_eq!(version_name(&v), "V7 FP8");
-        let v = json!({ "name": "", "model": { "name": "Parent model" } });
-        assert_eq!(version_name(&v), "Parent model");
+        let (_, model, ver) = version_titles(&v);
+        assert_eq!(model, "FinePorn v7");
+        assert_eq!(ver, "V7 FP8");
+        let v = json!({ "name": "V7 FP8" });
+        let (_, model, ver) = version_titles(&v);
+        assert_eq!(model, "");
+        assert_eq!(ver, "V7 FP8");
     }
 
     #[test]

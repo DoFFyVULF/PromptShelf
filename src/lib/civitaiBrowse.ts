@@ -52,7 +52,11 @@ export interface BrowseImagePage {
 
 export interface BrowseResource {
   kind: string;
+  /** Model title ("Krea 2 NSFW V5"); the version title when the model is unknown. */
   name: string;
+  /** Version title ("v3"); empty when unknown or already shown as `name`. */
+  version_name: string;
+  model_id: number | null;
   weight: number | null;
   model_version_id: number | null;
 }
@@ -309,6 +313,28 @@ export function resourceKindLabel(kind: string): string {
   if (k === "upscaler") return "Upscaler";
   if (k === "controlnet") return "ControlNet";
   return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "Resource";
+}
+
+/** Public model page for a resource; null when the metadata kept no model id
+ *  (legacy rows), so the card can render a quiet non-clickable row. */
+export function resourcePageUrl(
+  r: Pick<BrowseResource, "model_id" | "model_version_id">,
+  domain: BrowseDomain,
+): string | null {
+  if (r.model_id == null) return null;
+  const version =
+    r.model_version_id != null ? `?modelVersionId=${r.model_version_id}` : "";
+  return `https://civitai.${domain}/models/${r.model_id}${version}`;
+}
+
+/** Compact weight badge ("1", "0.65"); checkpoints carry no weight badge on
+ *  Civitai, so they stay quiet here too. */
+export function resourceWeightLabel(
+  r: Pick<BrowseResource, "kind" | "weight">,
+): string | null {
+  if (r.weight == null || !Number.isFinite(r.weight)) return null;
+  if (r.kind.toLowerCase() === "checkpoint") return null;
+  return String(Number(r.weight.toFixed(3)));
 }
 
 /** Compact count for hover chips: 17 209 → 17.2K, 1 234 567 → 1.2M. */
