@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { RefObject } from "react";
 import { animate, stagger, utils } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -694,6 +695,7 @@ function ImageDetail({
   onReactImage,
   onAdd,
   onOpenModelInApp,
+  boundaryRef,
   onClose,
   onSelectTag,
   onPrev,
@@ -703,7 +705,7 @@ function ImageDetail({
 }: Omit<
   DetailBaseProps,
   "target" | "maxNsfw" | "onOpenImage" | "suspended"
-> & { item: BrowseImage }) {
+> & { item: BrowseImage; boundaryRef?: RefObject<HTMLElement> }) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const reduce = useReducedMotion() ?? false;
@@ -934,6 +936,7 @@ function ImageDetail({
               <ResourceList
                 resources={resources}
                 domain={domain}
+                boundaryRef={boundaryRef}
                 onOpenInApp={onOpenModelInApp}
                 onOpenInBrowser={(url) =>
                   void api
@@ -2813,6 +2816,8 @@ function ModelDetail({
 export function CivitaiDetail(props: CivitaiDetailProps) {
   const reduce = useReducedMotion() ?? false;
   const { target } = props;
+  /** Dialog panel the resource action bubbles are confined to. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const body = useMemo(() => {
     if (target.kind === "image") {
       return (
@@ -2826,6 +2831,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           onReactImage={props.onReactImage}
           onAdd={props.onAdd}
           onOpenModelInApp={props.onOpenModelInApp}
+          boundaryRef={panelRef}
           onClose={props.onClose}
           onSelectTag={props.onSelectTag}
           onPrev={props.onPrev}
@@ -2904,6 +2910,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
         aria-hidden
       />
       <motion.div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         initial={reduce ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.975 }}

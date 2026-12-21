@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  ReactNode,
+  RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown, Compass, ExternalLink } from "lucide-react";
@@ -17,6 +22,9 @@ const EASE = [0.32, 0.72, 0, 1] as const;
 const MENU_W = 272;
 const ANCHOR_GAP = 7;
 const VIEWPORT_EDGE = 8;
+/** Keep the bubble this far inside the confining panel so its rounded
+ *  corners never tuck under the panel's own radius. */
+const PANEL_EDGE = 12;
 /** Fallback height until the bubble is measured (one frame, before paint). */
 const ESTIMATE_H = 196;
 /** Ignore the mouseup click that lands on the trigger right after the backdrop
@@ -52,6 +60,8 @@ const INITIAL_BOX: MenuBox = {
 interface ResourceListProps {
   resources: BrowseResource[];
   domain: BrowseDomain;
+  /** Panel the action bubble must stay inside (falls back to the viewport). */
+  boundaryRef?: RefObject<HTMLElement>;
   /** Opens the model card inside the app (stacked over the current view). */
   onOpenInApp: (url: string) => void;
   /** Opens the CivitAI page in the system browser. */
@@ -67,6 +77,7 @@ interface ResourceListProps {
 export function ResourceList({
   resources,
   domain,
+  boundaryRef,
   onOpenInApp,
   onOpenInBrowser,
 }: ResourceListProps) {
@@ -207,6 +218,7 @@ export function ResourceList({
       </div>
       <ResourceMenu
         menu={menu}
+        boundaryRef={boundaryRef}
         onClose={closeMenu}
         onOpenInApp={(url) => {
           setMenu(null);
@@ -224,6 +236,8 @@ export function ResourceList({
 interface ResourceMenuProps {
   /** Null → closed. */
   menu: ResourceRowState | null;
+  /** Panel the bubble must stay inside (falls back to the viewport). */
+  boundaryRef?: RefObject<HTMLElement>;
   onClose: () => void;
   onOpenInApp: (url: string) => void;
   onOpenInBrowser: (url: string) => void;
@@ -234,7 +248,7 @@ interface ResourceMenuProps {
  * aside's scroll container never clips it; flips above when the panel leaves
  * no room below.
  */
-function ResourceMenu({ menu, onClose, onOpenInApp, onOpenInBrowser }: ResourceMenuProps) {
+function ResourceMenu({ menu, boundaryRef, onClose, onOpenInApp, onOpenInBrowser }: ResourceMenuProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion();
   const open = menu !== null;
@@ -250,6 +264,21 @@ function ResourceMenu({ menu, onClose, onOpenInApp, onOpenInBrowser }: ResourceM
       return;
     }
 
+    // Confine to the host panel when there is one, and always to the viewport.
+    let left = VIEWPORT_EDGE;
+    let right = window.innerWidth - VIEWPORT_EDGE;
+    let top = VIEWPORT_EDGE;
+    let bottom = window.innerHeight - VIEWPORT_EDGE;
+    const boundary = boundaryRef?.current;
+    if (boundary && boundary.isConnected) {
+      const b = boundary.getBoundingClientRect();
+      left = Math.max(left, b.left + PANEL_EDGE);
+      right = Math.min(right, b.right - PANEL_EDGE);
+      top = Math.max(top, b.top + PANEL_EDGE);
+      bottom = Math.min(bottom, b.bottom - PANEL_EDGE);
+    }
+
+    const width = Math.max(0, Math.min(MENU_W, right - left));
     const r = el.getBoundingClientRect();
     const node = menuRef.current;
     // Natural height, even while a previous placement's max-height clamps it.
@@ -258,31 +287,33 @@ function ResourceMenu({ menu, onClose, onOpenInApp, onOpenInBrowser }: ResourceM
       : ESTIMATE_H;
     const contentH = natural || ESTIMATE_H;
 
-    const left = Math.max(
-      VIEWPORT_EDGE,
-      Math.min(r.left, window.innerWidth - VIEWPORT_EDGE - MENU_W),
-    );
-    const spaceBelow = window.innerHeight - VIEWPORT_EDGE - (r.bottom + ANCHOR_GAP);
-    const spaceAbove = r.top - ANCHOR_GAP - VIEWPORT_EDGE;
-    const up = spaceBelow < contentH && spaceAbove > spaceBelow;
+    const spaceBelow = bottom - (r.bottom + ANCHOR_GAP);
+    const spaceAbove = r.top - ANCHOR_GAP - top;
+
+    let up: boolean;
+    if (spaceBelow >= contentH) up = false;
+    else if (spaceAbove >= contentH) up = true;
+    else up = spaceAbove > spaceBelow;
+
     const space = Math.max(0, up ? spaceAbove : spaceBelow);
     const maxHeight = space < contentH ? space : null;
     const usedH = maxHeight ?? contentH;
-    const top = up
-      ? Math.max(VIEWPORT_EDGE, r.top - ANCHOR_GAP - usedH)
-      : r.bottom + ANCHOR_GAP;
+
+    const y = up ? r.top - ANCHOR_GAP - usedH : r.bottom + ANCHOR_GAP;
+    const clampedY = Math.min(Math.max(y, top), Math.max(top, bottom - usedH));
+    const clampedX = Math.min(Math.max(r.left, left), Math.max(left, right - width));
 
     setBox((prev) =>
-      prev.left === left &&
-      prev.top === top &&
-      prev.width === MENU_W &&
+      prev.left === clampedX &&
+      prev.top === clampedY &&
+      prev.width === width &&
       prev.maxHeight === maxHeight &&
       prev.up === up &&
       prev.ready
         ? prev
-        : { left, top, width: MENU_W, maxHeight, up, ready: true },
+        : { left: clampedX, top: clampedY, width, maxHeight, up, ready: true },
     );
-  }, [menu, onClose]);
+  }, [menu, boundaryRef, onClose]);
 
   useLayoutEffect(() => {
     if (!open) {
