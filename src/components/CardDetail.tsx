@@ -82,6 +82,8 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   const [zoom, setZoom] = useState(false);
   /** Open lora action bubble: the chip it anchors to. */
   const [loraMenu, setLoraMenu] = useState<{ lora: LoraItem; anchor: HTMLElement } | null>(null);
+  /** Dialog panel the lora bubble is confined to. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [workflowSaving, setWorkflowSaving] = useState(false);
 
   const promptPages = [card.prompt, ...card.variants];
@@ -439,6 +441,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
       )}
 
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         style={{ width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
@@ -962,6 +965,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
       {loraMenu && <div className="fixed inset-0 z-[125]" onMouseDown={() => setLoraMenu(null)} aria-hidden />}
       <LoraMenu
         menu={loraMenu}
+        boundaryRef={panelRef}
         onClose={() => setLoraMenu(null)}
         onCopy={copyLora}
         onImport={(url) => {

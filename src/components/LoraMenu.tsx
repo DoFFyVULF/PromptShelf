@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, Compass, Copy, Download, ExternalLink, Link2Off } from "lucide-react";
@@ -8,6 +8,13 @@ import { isLoraKind, type LoraItem } from "../lib/types";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 const MENU_W = 256;
+/** Keep the bubble this far inside the confining panel so its rounded
+ *  corners never tuck under the panel's own 22px radius. */
+const PANEL_EDGE = 12;
+const VIEWPORT_EDGE = 8;
+const ANCHOR_GAP = 7;
+/** Fallback height until the bubble is measured (one frame, before paint). */
+const ESTIMATE_H = 264;
 
 /** Human label for a non-lora CivitAI resource kind ("upscaler" → "Upscaler",
  * "textualinversion" → "Embedding"); unknown kinds fall back to the raw type. */
@@ -33,6 +40,8 @@ interface LoraMenuState {
 interface LoraMenuProps {
   /** Null → closed. */
   menu: LoraMenuState | null;
+  /** Panel the bubble must stay inside (falls back to the viewport). */
+  boundaryRef?: RefObject<HTMLElement>;
   onClose: () => void;
   onCopy: (lora: LoraItem) => void;
   onImport: (url: string) => void;
@@ -40,18 +49,37 @@ interface LoraMenuProps {
   onOpenPage: (url: string) => void;
 }
 
+interface MenuBox {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number | null;
+  up: boolean;
+  ready: boolean;
+}
+
+const INITIAL_BOX: MenuBox = {
+  left: 0,
+  top: 0,
+  width: MENU_W,
+  maxHeight: null,
+  up: false,
+  ready: false
+};
+
 /**
  * Action bubble for a lora chip in the card detail: copy the invocation tag,
  * import the model into LoraShelf, open its CivitAI page. Portalled to
  * <body> and anchored to the chip — flips above when the panel leaves no
  * room below, so it is never clipped by the dialog's scroll area.
  */
-export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenInApp, onOpenPage }: LoraMenuProps) {
+export function LoraMenu({ menu, boundaryRef, onClose, onCopy, onImport, onOpenInApp, onOpenPage }: LoraMenuProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion();
   const open = menu !== null;
 
-  const [box, setBox] = useState({ left: 0, top: 0, bottom: 0, up: false });
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState<MenuBox>(INITIAL_BOX);
   const [copied, setCopied] = useState(false);
 
   const measure = useCallback(() => {
@@ -61,19 +89,65 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenInApp, onOpenP
       onClose();
       return;
     }
+
+    // Confine to the host panel when there is one, and always to the viewport.
+    let left = VIEWPORT_EDGE;
+    let right = window.innerWidth - VIEWPORT_EDGE;
+    let top = VIEWPORT_EDGE;
+    let bottom = window.innerHeight - VIEWPORT_EDGE;
+    const boundary = boundaryRef?.current;
+    if (boundary && boundary.isConnected) {
+      const b = boundary.getBoundingClientRect();
+      left = Math.max(left, b.left + PANEL_EDGE);
+      right = Math.min(right, b.right - PANEL_EDGE);
+      top = Math.max(top, b.top + PANEL_EDGE);
+      bottom = Math.min(bottom, b.bottom - PANEL_EDGE);
+    }
+
+    const width = Math.max(0, Math.min(MENU_W, right - left));
     const r = el.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom - 10;
-    const above = r.top - 10;
-    setBox({
-      left: Math.max(8, Math.min(r.left, window.innerWidth - MENU_W - 8)),
-      top: r.bottom + 7,
-      bottom: window.innerHeight - r.top + 7,
-      up: below < 264 && above > below
-    });
-  }, [menu, onClose]);
+
+    // Measure the natural content height even when a max-height from a
+    // previous placement is currently clamping the bubble.
+    const node = menuRef.current;
+    const natural = node
+      ? Math.max(node.scrollHeight + (node.offsetHeight - node.clientHeight), node.offsetHeight)
+      : ESTIMATE_H;
+    const contentH = natural || ESTIMATE_H;
+
+    const spaceBelow = bottom - (r.bottom + ANCHOR_GAP);
+    const spaceAbove = r.top - ANCHOR_GAP - top;
+
+    let up: boolean;
+    if (spaceBelow >= contentH) up = false;
+    else if (spaceAbove >= contentH) up = true;
+    else up = spaceAbove > spaceBelow;
+
+    const space = Math.max(0, up ? spaceAbove : spaceBelow);
+    const maxHeight = space < contentH ? space : null;
+    const usedH = maxHeight ?? contentH;
+
+    const y = up ? r.top - ANCHOR_GAP - usedH : r.bottom + ANCHOR_GAP;
+    const clampedY = Math.min(Math.max(y, top), Math.max(top, bottom - usedH));
+    const clampedX = Math.min(Math.max(r.left, left), Math.max(left, right - width));
+
+    setBox((prev) =>
+      prev.left === clampedX &&
+      prev.top === clampedY &&
+      prev.width === width &&
+      prev.maxHeight === maxHeight &&
+      prev.up === up &&
+      prev.ready
+        ? prev
+        : { left: clampedX, top: clampedY, width, maxHeight, up, ready: true }
+    );
+  }, [menu, boundaryRef, onClose]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setBox(INITIAL_BOX);
+      return;
+    }
     measure();
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
@@ -124,18 +198,21 @@ export function LoraMenu({ menu, onClose, onCopy, onImport, onOpenInApp, onOpenP
       {menu && (
         <motion.div
           key="lora-menu"
+          ref={menuRef}
           role="menu"
           aria-label={menu.lora.name}
           {...motionProps}
           style={{
             position: "fixed",
             left: box.left,
-            width: MENU_W,
+            top: box.top,
+            width: box.width,
+            maxHeight: box.maxHeight ?? undefined,
             zIndex: 130,
             transformOrigin: box.up ? "bottom left" : "top left",
-            ...(box.up ? { bottom: box.bottom } : { top: box.top })
+            visibility: box.ready ? undefined : "hidden"
           }}
-          className="overflow-hidden rounded-card border border-hairline bg-card/95 shadow-tile-hover backdrop-blur-xl"
+          className="overflow-x-hidden overflow-y-auto overscroll-contain rounded-card border border-hairline bg-card/95 shadow-tile-hover backdrop-blur-xl"
         >
           {/* header: the model name + its weight (or kind, for non-lora resources) */}
           <div className="flex items-center justify-between gap-2 border-b border-line-soft px-3.5 py-2.5">
