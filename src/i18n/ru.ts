@@ -546,6 +546,8 @@ export const ru: Record<DictKey, string> = {
   "browse.detail.workflowCopy": "Скопировать JSON",
   "browse.detail.workflowCopied": "JSON воркфлоу скопирован",
   "browse.detail.workflowCopiedShort": "Готово",
+  "browse.workflowSeal": "Воркфлоу",
+  "browse.workflowSealHint": "Воркфлоу ComfyUI · {n} нод",
   "browse.detail.copy": "Скопировать промпт",
   "browse.detail.copied": "Промпт скопирован",
   "browse.detail.open": "Открыть на Civitai",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createTimeline, stagger, svg as animeSvg } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
@@ -46,6 +47,7 @@ import {
   type BuzzReaction,
 } from "../lib/civitaiAccount";
 import { useCivitaiReactions } from "../lib/useCivitaiReactions";
+import { workflowGeometry } from "../lib/workflowGeometry";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
 import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
@@ -319,6 +321,161 @@ function aspectOf(width: number, height: number): string {
 
 // ---------------------------------------------------------------- tiles
 
+/**
+ * The workflow seal on an image tile. Anime.js owns the reveal so the language
+ * matches the shelf's downloaded seal: the capsule blooms out of the chip row,
+ * a soft ring leaves the constellation, then the graph draws itself in — edges
+ * stroked, nodes popped with a short stagger. It follows the overlay's hover
+ * and focus states and cancels on leave, unmount or reduced motion; CSS shows
+ * the final state whenever no choreography runs.
+ */
+function useWorkflowSeal(enabled: boolean, reduced: boolean) {
+  const sealRef = useRef<HTMLSpanElement | null>(null);
+  const haloRef = useRef<HTMLSpanElement | null>(null);
+  const graphRef = useRef<SVGSVGElement | null>(null);
+  const tlRef = useRef<ReturnType<typeof createTimeline> | null>(null);
+  const wantedRef = useRef(false);
+
+  const stop = useCallback(() => {
+    tlRef.current?.cancel();
+    tlRef.current = null;
+  }, []);
+
+  // A recycled or unmounted tile must not leave a tween behind in the engine.
+  useEffect(
+    () => () => {
+      stop();
+    },
+    [stop],
+  );
+
+  // Reduced motion / cards without a workflow release Anime.js inline styles
+  // so the seal stays CSS-controlled.
+  useEffect(() => {
+    if (enabled && !reduced) return;
+    tlRef.current?.revert();
+    tlRef.current = null;
+    wantedRef.current = false;
+  }, [enabled, reduced]);
+
+  const play = useCallback(
+    (on: boolean) => {
+      if (!enabled || reduced) return;
+      if (wantedRef.current === on) return;
+      wantedRef.current = on;
+      const seal = sealRef.current;
+      if (!seal) return;
+      stop();
+      const tl = createTimeline();
+
+      if (!on) {
+        // Tween back from wherever an interrupted entrance left the capsule.
+        tl.add(seal, {
+          opacity: 0,
+          y: -3,
+          scale: 0.88,
+          duration: 170,
+          ease: "in(2)",
+        });
+        tlRef.current = tl;
+        return;
+      }
+
+      const halo = haloRef.current;
+      const graph = graphRef.current;
+      const edges = graph
+        ? Array.from(graph.querySelectorAll<SVGLineElement>(".browse-wf__edge"))
+        : [];
+      const nodes = graph
+        ? Array.from(graph.querySelectorAll<SVGCircleElement>(".browse-wf__node"))
+        : [];
+      let drawables: ReturnType<typeof animeSvg.createDrawable> = [];
+      if (edges.length > 0) {
+        drawables = animeSvg.createDrawable(edges);
+        // Hide the edges before their draw tween starts on the timeline.
+        if (drawables.length > 0) tl.set(drawables, { draw: "0 0" }, 0);
+      }
+      if (nodes.length > 0) {
+        tl.set(nodes, { opacity: 0, scale: 0.2 }, 0);
+      }
+
+      tl.add(
+        seal,
+        {
+          opacity: [0, 1],
+          y: [-4, 0],
+          scale: [0.84, 1],
+          duration: 360,
+          ease: "outBack(1.3)",
+        },
+        0,
+      );
+      if (halo) {
+        tl.add(
+          halo,
+          {
+            opacity: [0.6, 0],
+            scale: [0.5, 2],
+            duration: 520,
+            ease: "out(3)",
+          },
+          50,
+        );
+      }
+      if (drawables.length > 0) {
+        tl.add(
+          drawables,
+          {
+            draw: ["0 0", "0 1"],
+            duration: 280,
+            ease: "out(2)",
+            delay: stagger(34),
+          },
+          80,
+        );
+      }
+      if (nodes.length > 0) {
+        tl.add(
+          nodes,
+          {
+            opacity: [0, 1],
+            scale: [0.2, 1],
+            duration: 300,
+            ease: "outBack(1.9)",
+            delay: stagger(42),
+          },
+          100,
+        );
+      }
+      tlRef.current = tl;
+    },
+    [enabled, reduced, stop],
+  );
+
+  // Mirrors the card's overlay: group-hover and group-focus-within. Focus is
+  // checked as "inside the tile" rather than :focus-visible so the seal stays
+  // up after a mouse click on the heart or add button, like the row around it.
+  const bind = {
+    onPointerEnter: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType !== "touch") play(true);
+    },
+    onPointerLeave: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.pointerType === "touch") return;
+      if (e.currentTarget.contains(document.activeElement)) return;
+      play(false);
+    },
+    onFocus: () => play(true),
+    onBlur: (e: React.FocusEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (el.contains(e.relatedTarget as Node | null)) return;
+      if (el.matches(":hover")) return;
+      play(false);
+    },
+  };
+
+  return { sealRef, haloRef, graphRef, bind };
+}
+
 function TileAddButton({
   state,
   label,
@@ -385,6 +542,9 @@ function ImageTile({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const isVideo = image.media_type === "video";
+  const hasWorkflow = image.has_workflow && image.workflow_node_count > 0;
+  const workflow = hasWorkflow ? workflowGeometry(image.workflow_node_count) : null;
+  const seal = useWorkflowSeal(hasWorkflow, reduce);
 
   return (
     <motion.div
@@ -395,6 +555,7 @@ function ImageTile({
         ease: EASE,
         delay: Math.min(index, 14) * 0.028,
       }}
+      {...seal.bind}
       style={{ aspectRatio: aspectOf(image.width, image.height) }}
       className="group relative mb-3 break-inside-avoid overflow-hidden rounded-[14px] bg-card"
     >
@@ -433,6 +594,53 @@ function ImageTile({
 
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100">
         <div className="flex flex-wrap gap-1.5">
+          {workflow && (
+            <span
+              ref={seal.sealRef}
+              className="browse-wf"
+              role="img"
+              aria-label={t("browse.workflowSealHint", {
+                n: image.workflow_node_count,
+              })}
+              title={t("browse.workflowSealHint", {
+                n: image.workflow_node_count,
+              })}
+            >
+              <span className="browse-wf__glyph" aria-hidden>
+                <span ref={seal.haloRef} className="browse-wf__halo" />
+                <svg
+                  ref={seal.graphRef}
+                  className="browse-wf__graph"
+                  viewBox="0 0 16 16"
+                  aria-hidden
+                >
+                  {workflow.edges.map(([a, b], i) => (
+                    <line
+                      key={`e${i}`}
+                      className="browse-wf__edge"
+                      x1={workflow.nodes[a][0]}
+                      y1={workflow.nodes[a][1]}
+                      x2={workflow.nodes[b][0]}
+                      y2={workflow.nodes[b][1]}
+                    />
+                  ))}
+                  {workflow.nodes.map(([x, y], i) => (
+                    <circle
+                      key={`n${i}`}
+                      className="browse-wf__node"
+                      cx={x}
+                      cy={y}
+                      r={i === workflow.nodes.length - 1 ? 2 : 1.65}
+                    />
+                  ))}
+                </svg>
+              </span>
+              <span className="browse-wf__label">{t("browse.workflowSeal")}</span>
+              <span className="browse-wf__count">
+                {image.workflow_node_count}
+              </span>
+            </span>
+          )}
           {isVideo && (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/45 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/85 backdrop-blur-md">
               <Play size={9.5} strokeWidth={2.6} fill="currentColor" />

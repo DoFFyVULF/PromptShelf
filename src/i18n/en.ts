@@ -546,6 +546,8 @@ export const en = {
   "browse.detail.workflowCopy": "Copy JSON",
   "browse.detail.workflowCopied": "Workflow JSON copied",
   "browse.detail.workflowCopiedShort": "Copied",
+  "browse.workflowSeal": "Workflow",
+  "browse.workflowSealHint": "ComfyUI workflow · {n} nodes",
   "browse.detail.copy": "Copy prompt",
   "browse.detail.copied": "Prompt copied",
   "browse.detail.open": "Open on Civitai",
