@@ -1113,10 +1113,6 @@ fn model_from_value(v: &Value, host: &str) -> Option<BrowseModel> {
     })
 }
 
-/// Resources arrive in two generations of the schema: the current
-/// `meta.civitaiResources` (type/weight/modelVersionId/modelVersionName) and
-/// the legacy `meta.resources` (type/name/weight/hash). Merge both, preferring
-/// the richer entry, and keep the list stable for the detail panel.
 /// Merge one resource row into the list. The current schema arrives first and
 /// the legacy `meta.resources` row only fills in what it missed (usually the
 /// weight), so an image never lists the same LoRA twice.
@@ -1192,6 +1188,10 @@ fn push_resource(
     });
 }
 
+/// Resources arrive in two generations of the schema: the current
+/// `meta.civitaiResources` (type/weight/modelVersionId/modelVersionName) and
+/// the legacy `meta.resources` (type/name/weight/hash). Merge both, preferring
+/// the richer entry, and keep the list stable for the detail panel.
 fn resources_of(meta: &Value) -> Vec<BrowseResource> {
     let mut out: Vec<BrowseResource> = Vec::new();
 
@@ -1900,6 +1900,36 @@ fn version_titles(v: &Value) -> (Option<i64>, String, String) {
     (model_id, text(model, "name"), text(v, "name"))
 }
 
+/// Fill a resource row from the resolved version endpoint. Legacy rows may
+/// carry only the version title ("v3"); when that matches the resolved version
+/// title, promote the parent model's title to the primary line.
+fn apply_version_titles(
+    r: &mut BrowseResource,
+    model_id: Option<i64>,
+    model_name: &str,
+    ver_name: &str,
+) {
+    if r.model_id.is_none() {
+        r.model_id = model_id;
+    }
+    if r.name.is_empty() {
+        if !model_name.is_empty() {
+            r.name = model_name.to_string();
+        } else if !ver_name.is_empty() {
+            r.name = ver_name.to_string();
+            r.version_name.clear();
+        }
+    } else if !model_name.is_empty() && r.name.eq_ignore_ascii_case(ver_name) {
+        r.name = model_name.to_string();
+    }
+    if r.version_name.is_empty()
+        && !ver_name.is_empty()
+        && !ver_name.eq_ignore_ascii_case(&r.name)
+    {
+        r.version_name = ver_name.to_string();
+    }
+}
+
 /// New Civitai metadata stores only `modelVersionId` for each resource (or a
 /// version title without its model), so the detail panel would otherwise show
 /// a bare `#123` or just "v3". Resolve those ids through the public API; a
@@ -1935,25 +1965,8 @@ fn enrich_resources(
         };
         let (model_id, model_name, ver_name) = version_titles(&v);
         for r in resources.iter_mut() {
-            if r.model_version_id != Some(id) {
-                continue;
-            }
-            if r.model_id.is_none() {
-                r.model_id = model_id;
-            }
-            if r.name.is_empty() {
-                if !model_name.is_empty() {
-                    r.name = model_name.clone();
-                } else if !ver_name.is_empty() {
-                    r.name = ver_name.clone();
-                    r.version_name.clear();
-                }
-            }
-            if r.version_name.is_empty()
-                && !ver_name.is_empty()
-                && !ver_name.eq_ignore_ascii_case(&r.name)
-            {
-                r.version_name = ver_name.clone();
+            if r.model_version_id == Some(id) {
+                apply_version_titles(r, model_id, &model_name, &ver_name);
             }
         }
         if with_tags {
@@ -3323,6 +3336,34 @@ mod tests {
         assert_eq!(mid, None);
         assert_eq!(model, "");
         assert_eq!(ver, "Solo version");
+    }
+
+    #[test]
+    fn enrichment_promotes_a_version_only_title_to_the_model_name() {
+        let mut r = BrowseResource {
+            kind: "lora".into(),
+            name: "v3".into(),
+            version_name: String::new(),
+            model_id: None,
+            weight: Some(1.0),
+            model_version_id: Some(3071760),
+        };
+        apply_version_titles(&mut r, Some(2725430), "Krea 2 NSFW V5", "v3");
+        assert_eq!(r.name, "Krea 2 NSFW V5");
+        assert_eq!(r.version_name, "v3");
+        assert_eq!(r.model_id, Some(2725430));
+
+        let mut solo = BrowseResource {
+            kind: "lora".into(),
+            name: String::new(),
+            version_name: String::new(),
+            model_id: None,
+            weight: None,
+            model_version_id: Some(5),
+        };
+        apply_version_titles(&mut solo, None, "", "Solo v1");
+        assert_eq!(solo.name, "Solo v1");
+        assert_eq!(solo.version_name, "");
     }
 
     #[test]
