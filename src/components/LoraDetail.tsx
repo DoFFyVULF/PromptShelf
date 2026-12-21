@@ -38,6 +38,7 @@ import { CivitaiLinkButton } from "./CivitaiLinkButton";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { DetailPinControl } from "./DetailPinControl";
 import { IMAGE_EXTS } from "./Editor";
+import { LoraFileBadge } from "./LoraFileBadge";
 
 interface LoraDetailProps {
   lora: LoraDetailData;
@@ -533,15 +534,21 @@ export function LoraDetail({
                     {lora.primary_tag}
                   </span>
                 )}
-                {lora.downloaded && (
+                {lora.downloaded && lora.downloaded_path ? (
+                  <LoraFileBadge
+                    loraId={lora.id}
+                    path={lora.downloaded_path}
+                    onChanged={onChanged}
+                  />
+                ) : lora.downloaded ? (
                   <span
                     title={t("lora.downloaded.hint")}
-                    className="inline-flex items-center gap-1 rounded-full border border-leaf-edge bg-leaf-soft px-2 py-[3px] text-[10px] font-bold tracking-wide text-leaf-strong uppercase"
+                    className="inline-flex h-6 items-center gap-1 rounded-full border border-leaf-edge bg-leaf-soft px-2 text-[10px] font-bold tracking-wide text-leaf-strong uppercase"
                   >
                     <Check size={11} strokeWidth={2.8} />
                     {t("lora.downloaded")}
                   </span>
-                )}
+                ) : null}
               </div>
               <div className="mt-2 flex items-center gap-3">
                 <Stars value={editing ? rating : lora.rating} size={16} onChange={rate} />
