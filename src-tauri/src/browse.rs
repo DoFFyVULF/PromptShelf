@@ -69,6 +69,11 @@ pub struct BrowseImage {
     pub post_id: Option<i64>,
     /// A short prompt head for the hover reveal ("" when none was published).
     pub prompt: String,
+    /// The image carries a ComfyUI graph (`meta.comfy`) the detail card can
+    /// copy. Read from the feed's metadata so tiles can advertise it on hover.
+    pub has_workflow: bool,
+    /// Node count of that graph; 0 when `has_workflow` is false.
+    pub workflow_node_count: usize,
 }
 
 #[derive(Serialize)]
@@ -944,6 +949,7 @@ fn image_from_value(v: &Value) -> Option<BrowseImage> {
         .unwrap_or(0);
     let meta = meta_view(v).unwrap_or(&Value::Null);
     let prompt = pick(meta, &["prompt", "positivePrompt"]).unwrap_or_default();
+    let workflow_nodes = workflow_node_count(meta);
     let nsfw_level = nsfw_level_of(v);
     let media_type = {
         let kind = text(v, "type");
@@ -999,6 +1005,8 @@ fn image_from_value(v: &Value) -> Option<BrowseImage> {
         stats: stats_of(v),
         post_id: v.get("postId").and_then(|n| n.as_i64()),
         prompt: prompt.chars().take(280).collect(),
+        has_workflow: workflow_nodes.is_some(),
+        workflow_node_count: workflow_nodes.unwrap_or(0),
     })
 }
 
@@ -1246,21 +1254,42 @@ fn params_of(meta: &Value) -> Vec<MetaItem> {
 
 // ---------------------------------------------------------------- commands
 
-/// The author's ComfyUI graph, summarised for the card and serialised for the
-/// clipboard. Mirrors the importer's choice: the UI `workflow` wins over the
-/// API `prompt`, so the copied JSON reopens in ComfyUI exactly as it was built.
-fn workflow_of(meta: &Value) -> Option<BrowseWorkflow> {
+/// The author's ComfyUI graph itself. Mirrors the importer's choice: the UI
+/// `workflow` wins over the API `prompt`, so the copied JSON reopens in
+/// ComfyUI exactly as it was built.
+fn comfy_graph_of(meta: &Value) -> Option<Value> {
     let comfy = crate::civitai::comfy_graph(meta)?;
-    let graph = comfy
+    comfy
         .get("workflow")
         .filter(|w| w.is_object())
-        .or_else(|| comfy.get("prompt").filter(|p| p.is_object()))?;
-    let node_count = graph
+        .or_else(|| comfy.get("prompt").filter(|p| p.is_object()))
+        .cloned()
+}
+
+/// Node count of a UI-format (`nodes` array) or API-format (`{id: node}`)
+/// graph — the same measure the compact workflow summary reports.
+fn graph_node_count(graph: &Value) -> usize {
+    graph
         .get("nodes")
         .and_then(|n| n.as_array())
         .map(|n| n.len())
         .or_else(|| graph.as_object().map(|o| o.len()))
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// Cheap "has workflow" check for feed rows: parses the graph, counts nodes,
+/// but skips the pretty JSON `workflow_of` builds for the detail card.
+fn workflow_node_count(meta: &Value) -> Option<usize> {
+    let graph = comfy_graph_of(meta)?;
+    let count = graph_node_count(&graph);
+    (count > 0).then_some(count)
+}
+
+/// The author's ComfyUI graph, summarised for the card and serialised for the
+/// clipboard.
+fn workflow_of(meta: &Value) -> Option<BrowseWorkflow> {
+    let graph = comfy_graph_of(meta)?;
+    let node_count = graph_node_count(&graph);
     if node_count == 0 {
         return None;
     }
@@ -1277,8 +1306,8 @@ fn workflow_of(meta: &Value) -> Option<BrowseWorkflow> {
             .and_then(|g| g.as_array())
             .map(|g| g.len())
             .unwrap_or(0),
-        node_types: crate::civitai::node_type_counts(graph),
-        json: serde_json::to_string_pretty(graph).ok()?,
+        node_types: crate::civitai::node_type_counts(&graph),
+        json: serde_json::to_string_pretty(&graph).ok()?,
     })
 }
 
@@ -1510,57 +1539,75 @@ fn search_row_has_prompt(item: &Value) -> bool {
     item.get("hasMeta").and_then(Value::as_bool).unwrap_or(true)
 }
 
-/// Session cache for prompts of semantic-search rows. The endpoint returns
-/// `meta: null` even when the image has a prompt, so those rows are filled
-/// from `/api/v1/images?imageId=…`; caching by id keeps paging and repeated
-/// searches from asking for the same cards again.
-fn search_prompt_cache() -> &'static Mutex<HashMap<i64, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<i64, String>>> = OnceLock::new();
+/// Session cache for the hover facts of semantic-search rows. The endpoint
+/// returns `meta: null` even when the image has a prompt or workflow, so those
+/// rows are filled from `/api/v1/images?imageId=…`; caching by id keeps paging
+/// and repeated searches from asking for the same cards again.
+#[derive(Clone, Default)]
+struct SearchImageHint {
+    prompt: String,
+    workflow_nodes: Option<usize>,
+}
+
+fn search_hint_cache() -> &'static Mutex<HashMap<i64, SearchImageHint>> {
+    static CACHE: OnceLock<Mutex<HashMap<i64, SearchImageHint>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn cached_search_prompt(id: i64) -> Option<String> {
-    search_prompt_cache().lock().ok()?.get(&id).cloned()
+fn cached_search_hint(id: i64) -> Option<SearchImageHint> {
+    search_hint_cache().lock().ok()?.get(&id).cloned()
 }
 
-fn remember_search_prompt(id: i64, prompt: &str) {
-    let head: String = prompt.chars().take(280).collect();
-    if head.trim().is_empty() {
+fn remember_search_hint(id: i64, hint: SearchImageHint) {
+    if hint.prompt.trim().is_empty() && hint.workflow_nodes.is_none() {
         return;
     }
-    if let Ok(mut cache) = search_prompt_cache().lock() {
-        cache.insert(id, head);
+    if let Ok(mut cache) = search_hint_cache().lock() {
+        cache.insert(id, hint);
     }
 }
 
-/// Pull the prompt out of one `/api/v1/images?imageId=` response, accepting
-/// both the wrapped `meta: { id, meta: { prompt } }` and the flat shape.
-fn prompt_from_image_payload(v: &Value, id: i64) -> Option<String> {
+/// Pull the prompt head and workflow node count out of one
+/// `/api/v1/images?imageId=` response, accepting both the wrapped
+/// `meta: { id, meta: { … } }` and the flat shape.
+fn search_hint_from_payload(v: &Value, id: i64) -> Option<SearchImageHint> {
     let items = v.get("items").and_then(Value::as_array)?;
     let item = items
         .iter()
         .find(|x| x.get("id").and_then(Value::as_i64) == Some(id))
         .or_else(|| items.first())?;
     let meta = meta_view(item)?;
-    pick(meta, &["prompt", "positivePrompt"])
+    let prompt: String = pick(meta, &["prompt", "positivePrompt"])
+        .unwrap_or_default()
+        .chars()
+        .take(280)
+        .collect();
+    let workflow_nodes = workflow_node_count(meta);
+    if prompt.trim().is_empty() && workflow_nodes.is_none() {
+        return None;
+    }
+    Some(SearchImageHint {
+        prompt,
+        workflow_nodes,
+    })
 }
 
-fn fetch_search_prompt(
+fn fetch_search_hint(
     agent: &ureq::Agent,
     domain: Option<&str>,
     api_key: &str,
     id: i64,
-) -> Option<String> {
+) -> Option<SearchImageHint> {
     let path = format!("/api/v1/images?imageId={id}&withMeta=true&nsfw=X");
     let v = get_json(agent, domain, &path, api_key).ok()?;
-    prompt_from_image_payload(&v, id)
+    search_hint_from_payload(&v, id)
 }
 
-/// Fill the prompt cache for search rows that arrived without `meta`. The
+/// Fill the metadata cache for search rows that arrived without `meta`. The
 /// public endpoint takes one image id per call, so a small worker pool keeps
 /// a 36-card page from stalling the whole search; a failed lookup only leaves
-/// that card promptless, never fails the page.
-fn prefetch_search_prompts(domain: Option<&str>, api_key: &str, ids: &[i64]) {
+/// that card without hover facts, never fails the page.
+fn prefetch_search_hints(domain: Option<&str>, api_key: &str, ids: &[i64]) {
     if ids.is_empty() {
         return;
     }
@@ -1575,8 +1622,8 @@ fn prefetch_search_prompts(domain: Option<&str>, api_key: &str, ids: &[i64]) {
                     let Some(&id) = ids.get(at) else {
                         break;
                     };
-                    if let Some(prompt) = fetch_search_prompt(&agent, domain, api_key, id) {
-                        remember_search_prompt(id, &prompt);
+                    if let Some(hint) = fetch_search_hint(&agent, domain, api_key, id) {
+                        remember_search_hint(id, hint);
                     }
                 }
             });
@@ -1640,20 +1687,23 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
     sort_semantic_items(&mut items, q.sort.as_deref());
 
     // The search payload normally ships `meta: null`, so its tiles would have
-    // no prompt on hover. Fetch the missing prompt heads for rows that claim
-    // to have one, then reuse them when building the tiles.
+    // no prompt or workflow seal on hover. Fetch the missing metadata for rows
+    // that claim to have some, then reuse it when building the tiles.
     let missing: Vec<i64> = {
         let mut out = Vec::new();
         for item in &items {
             let Some(id) = item.get("id").and_then(Value::as_i64) else {
                 continue;
             };
-            let has_embedded = meta_view(item)
-                .and_then(|m| pick(m, &["prompt", "positivePrompt"]))
-                .is_some();
+            let has_embedded = meta_view(item).is_some_and(|m| {
+                pick(m, &["prompt", "positivePrompt"]).is_some()
+                    || workflow_node_count(m).is_some()
+            });
+            let claims_meta = search_row_has_prompt(item)
+                || item.get("hasMeta").and_then(Value::as_bool).unwrap_or(false);
             if !has_embedded
-                && search_row_has_prompt(item)
-                && cached_search_prompt(id).is_none()
+                && claims_meta
+                && cached_search_hint(id).is_none()
                 && !out.contains(&id)
             {
                 out.push(id);
@@ -1661,16 +1711,23 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
         }
         out
     };
-    prefetch_search_prompts(domain, &key, &missing);
+    prefetch_search_hints(domain, &key, &missing);
 
     let mut images: Vec<BrowseImage> = items
         .iter()
         .filter_map(search_image_from_value)
         .collect();
     for image in &mut images {
+        let Some(hint) = cached_search_hint(image.id) else {
+            continue;
+        };
         if image.prompt.is_empty() {
-            if let Some(prompt) = cached_search_prompt(image.id) {
-                image.prompt = prompt;
+            image.prompt = hint.prompt;
+        }
+        if !image.has_workflow {
+            if let Some(nodes) = hint.workflow_nodes {
+                image.has_workflow = true;
+                image.workflow_node_count = nodes;
             }
         }
     }
@@ -2825,32 +2882,90 @@ mod tests {
     }
 
     #[test]
-    fn search_prompt_lookup_reads_wrapped_and_flat_meta() {
+    fn search_hint_lookup_reads_wrapped_and_flat_meta() {
+        let comfy = json!({
+            "workflow": {
+                "nodes": [{ "type": "KSampler" }, { "type": "CLIPTextEncode" }],
+                "links": [],
+                "groups": []
+            }
+        })
+        .to_string();
         // `/api/v1/images?imageId=` wraps the generation meta one level deeper.
         let wrapped = json!({
             "items": [{
                 "id": 42,
-                "meta": { "id": 42, "meta": { "prompt": "a wrapped prompt", "seed": 7 } }
+                "meta": {
+                    "id": 42,
+                    "meta": { "prompt": "a wrapped prompt", "seed": 7, "comfy": comfy.clone() }
+                }
             }]
         });
-        assert_eq!(
-            prompt_from_image_payload(&wrapped, 42).as_deref(),
-            Some("a wrapped prompt")
-        );
+        let hint = search_hint_from_payload(&wrapped, 42).unwrap();
+        assert_eq!(hint.prompt, "a wrapped prompt");
+        assert_eq!(hint.workflow_nodes, Some(2));
+
         let flat = json!({
             "items": [{ "id": 42, "meta": { "prompt": "a flat prompt" } }]
         });
-        assert_eq!(
-            prompt_from_image_payload(&flat, 42).as_deref(),
-            Some("a flat prompt")
-        );
-        assert_eq!(prompt_from_image_payload(&json!({ "items": [] }), 42), None);
+        let hint = search_hint_from_payload(&flat, 42).unwrap();
+        assert_eq!(hint.prompt, "a flat prompt");
+        assert_eq!(hint.workflow_nodes, None);
+
+        // A workflow-only row still yields a hint so its tile can show the seal.
+        let wf_only = json!({
+            "items": [{ "id": 43, "meta": { "comfy": comfy } }]
+        });
+        let hint = search_hint_from_payload(&wf_only, 43).unwrap();
+        assert!(hint.prompt.is_empty());
+        assert_eq!(hint.workflow_nodes, Some(2));
+
+        assert!(search_hint_from_payload(&json!({ "items": [] }), 42).is_none());
 
         assert!(search_row_has_prompt(&json!({ "hasPositivePrompt": true })));
         assert!(!search_row_has_prompt(&json!({ "hasPositivePrompt": false })));
         assert!(search_row_has_prompt(&json!({ "hasMeta": true })));
         assert!(!search_row_has_prompt(&json!({ "hasMeta": false })));
         assert!(search_row_has_prompt(&json!({})));
+    }
+
+    #[test]
+    fn feed_images_expose_workflow_presence_and_node_count() {
+        let comfy = json!({
+            "workflow": {
+                "nodes": [{ "type": "KSampler" }, { "type": "CLIPTextEncode" }],
+                "links": [],
+                "groups": []
+            }
+        })
+        .to_string();
+        let with_workflow = json!({
+            "id": 7,
+            "url": "https://image.civitai.com/x/a/original=true/7.jpeg",
+            "meta": { "prompt": "a cat", "comfy": comfy }
+        });
+        let img = image_from_value(&with_workflow).unwrap();
+        assert!(img.has_workflow);
+        assert_eq!(img.workflow_node_count, 2);
+
+        let plain = json!({
+            "id": 8,
+            "url": "https://image.civitai.com/x/a/original=true/8.jpeg",
+            "meta": { "prompt": "a dog" }
+        });
+        let img = image_from_value(&plain).unwrap();
+        assert!(!img.has_workflow);
+        assert_eq!(img.workflow_node_count, 0);
+
+        // An empty or unreadable graph is not a workflow.
+        let broken = json!({
+            "id": 9,
+            "url": "https://image.civitai.com/x/a/original=true/9.jpeg",
+            "meta": { "comfy": "not json" }
+        });
+        let img = image_from_value(&broken).unwrap();
+        assert!(!img.has_workflow);
+        assert_eq!(img.workflow_node_count, 0);
     }
 
     #[test]
