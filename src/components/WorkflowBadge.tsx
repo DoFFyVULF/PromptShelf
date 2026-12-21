@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
+import { workflowGeometry } from "../lib/workflowGeometry";
 
 interface WorkflowBadgeProps {
   /** The JSON has been archived in the library's Workflows folder. */
@@ -12,37 +13,6 @@ interface WorkflowBadgeProps {
   delay?: number;
   /** False for tiles mounted by the virtual window: no entrance replay. */
   enter?: boolean;
-}
-
-type Geometry = {
-  nodes: [number, number][];
-  edges: [number, number][];
-};
-
-/* Four constellations in a 16×16 box, sparser → denser with the node count.
-   They are the badge: a tiny, data-driven portrait of the graph itself. */
-const TINY: Geometry = {
-  nodes: [[3.4, 4.4], [12.2, 6.6], [6.4, 12.4]],
-  edges: [[0, 1], [1, 2], [0, 2]],
-};
-const SMALL: Geometry = {
-  nodes: [[3.2, 3.2], [12, 4], [5, 9], [12.4, 12.4]],
-  edges: [[0, 1], [1, 3], [0, 2], [2, 3]],
-};
-const MEDIUM: Geometry = {
-  nodes: [[3, 4], [11.6, 2.6], [6.4, 8.6], [13.4, 9.6], [4.4, 13]],
-  edges: [[0, 1], [1, 2], [2, 3], [0, 2], [2, 4]],
-};
-const DENSE: Geometry = {
-  nodes: [[3, 3.6], [11, 2], [7, 7.6], [13.6, 7.4], [4, 11.6], [11, 13.6]],
-  edges: [[0, 1], [1, 2], [2, 0], [2, 3], [2, 4], [4, 5], [3, 5]],
-};
-
-function geometryFor(nodes: number): Geometry {
-  if (nodes <= 8) return TINY;
-  if (nodes <= 22) return SMALL;
-  if (nodes <= 45) return MEDIUM;
-  return DENSE;
 }
 
 /**
@@ -67,7 +37,7 @@ function geometryFor(nodes: number): Geometry {
 export function WorkflowBadge({ saved, nodes, delay = 0, enter = true }: WorkflowBadgeProps) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
-  const graph = geometryFor(nodes);
+  const graph = workflowGeometry(nodes);
 
   const hint = saved
     ? t("card.workflowSavedHint", { n: nodes })
