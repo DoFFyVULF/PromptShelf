@@ -79,6 +79,8 @@ interface CivitaiBrowserProps {
     versionId: number | null,
     domain: BrowseDomain,
   ) => Promise<BrowseImportOutcome>;
+  /** Opens a resource's CivitAI model page as the in-app model card. */
+  onOpenModelInApp: (url: string) => void;
   /** Live model download queue, owned by the app shell. */
   downloads: DownloadsController;
   autoAddLora: boolean;
@@ -791,6 +793,7 @@ export function CivitaiBrowser({
   onOpenKeySettings,
   onAddImage,
   onAddModel,
+  onOpenModelInApp,
   downloads,
   autoAddLora,
   hasComfyDir,
@@ -864,6 +867,14 @@ export function CivitaiBrowser({
   const [openedImage, setOpenedImage] = useState<BrowseImage | null>(null);
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  // A tag handed over from a model card stacked over Explore re-filters the
+  // room that is already mounted instead of waiting for the next visit.
+  useEffect(() => {
+    if (!initialTag) return;
+    setTab("models");
+    setModelTag(initialTag);
+  }, [initialTag]);
 
   // Account + reactions. The reaction map is keyed by `image:<id>` / `post:<id>`
   // so the card wall and the detail panel always agree on what is pressed.
@@ -1963,6 +1974,7 @@ export function CivitaiBrowser({
                   );
                 }
               }}
+              onOpenModelInApp={onOpenModelInApp}
               onOpenImage={setOpenedImage}
               suspended={openedImage !== null}
               onClose={() => {
@@ -1999,6 +2011,7 @@ export function CivitaiBrowser({
                   onAddImage(openedImage.id, domain),
                 );
               }}
+              onOpenModelInApp={onOpenModelInApp}
               onOpenImage={setOpenedImage}
               onClose={() => setOpenedImage(null)}
               onSelectTag={searchByTag}

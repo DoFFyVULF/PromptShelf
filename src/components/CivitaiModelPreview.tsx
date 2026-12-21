@@ -39,6 +39,8 @@ interface CivitaiModelPreviewProps {
     versionId: number | null,
     domain: BrowseDomain,
   ) => Promise<BrowseImportOutcome>;
+  /** Opens a resource's CivitAI model page as another in-app model card. */
+  onOpenModelInApp: (url: string) => void;
   /** A tag chip was clicked: hand over to Explore's tag search. */
   onSelectTag: (tag: string) => void;
   /** Live model download queue, owned by the app shell. */
@@ -136,6 +138,7 @@ export function CivitaiModelPreview({
   onClose,
   onAddImage,
   onAddModel,
+  onOpenModelInApp,
   onSelectTag,
   downloads,
   autoAddLora,
@@ -155,6 +158,7 @@ export function CivitaiModelPreview({
           onClose={onClose}
           onAddImage={onAddImage}
           onAddModel={onAddModel}
+          onOpenModelInApp={onOpenModelInApp}
           onSelectTag={onSelectTag}
           downloads={downloads}
           autoAddLora={autoAddLora}
@@ -171,6 +175,7 @@ function ModelPreviewModal({
   onClose,
   onAddImage,
   onAddModel,
+  onOpenModelInApp,
   onSelectTag,
   downloads,
   autoAddLora,
@@ -185,6 +190,7 @@ function ModelPreviewModal({
     versionId: number | null,
     domain: BrowseDomain,
   ) => Promise<BrowseImportOutcome>;
+  onOpenModelInApp: (url: string) => void;
   onSelectTag: (tag: string) => void;
   downloads: DownloadsController;
   autoAddLora: boolean;
@@ -274,6 +280,8 @@ function ModelPreviewModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (rootRef.current?.querySelector('[role="listbox"]')) return;
+      // A resource action menu layered over the card takes Esc for itself.
+      if (document.querySelector('[role="menu"]')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (openedImage) setOpenedImage(null);
@@ -348,6 +356,7 @@ function ModelPreviewModal({
             onAdd={() => {
               void add("images", imageId, () => onAddImage(imageId, DOMAIN));
             }}
+            onOpenModelInApp={onOpenModelInApp}
             onOpenImage={setOpenedImage}
             onClose={onClose}
             onSelectTag={onSelectTag}
@@ -376,6 +385,7 @@ function ModelPreviewModal({
                 onAddModel(modelId, chosenVersion ?? versionId, DOMAIN),
               );
             }}
+            onOpenModelInApp={onOpenModelInApp}
             onOpenImage={setOpenedImage}
             suspended={openedImage !== null}
             onClose={() => {
@@ -407,6 +417,7 @@ function ModelPreviewModal({
               const image = openedImage;
               void add("images", image.id, () => onAddImage(image.id, DOMAIN));
             }}
+            onOpenModelInApp={onOpenModelInApp}
             onOpenImage={setOpenedImage}
             onClose={() => setOpenedImage(null)}
             onSelectTag={onSelectTag}

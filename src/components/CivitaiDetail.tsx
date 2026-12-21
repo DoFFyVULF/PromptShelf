@@ -62,8 +62,6 @@ import {
   browseApi,
   compactCount,
   imageAssetKey,
-  resourceKindLabel,
-  resourceWeightLabel,
   type BrowseDomain,
   type BrowseImage,
   type BrowseImageDetail,
@@ -75,6 +73,7 @@ import {
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { CivitaiGallery } from "./CivitaiGallery";
+import { ResourceList } from "./ResourceMenu";
 import { useToast } from "./Toasts";
 
 export type BrowseAddState = "idle" | "loading" | "added" | "inShelf" | "error";
@@ -98,6 +97,8 @@ interface DetailBaseProps {
   onAdd: (versionId?: number | null) => void;
   /** Opens the full in-app image detail from a model carousel slide. */
   onOpenImage: (image: BrowseImage) => void;
+  /** Opens a resource's CivitAI model page as the in-app model card. */
+  onOpenModelInApp: (url: string) => void;
   /** True while another detail card is stacked above this one. */
   suspended?: boolean;
   onClose: () => void;
@@ -692,6 +693,7 @@ function ImageDetail({
   heartDeltas,
   onReactImage,
   onAdd,
+  onOpenModelInApp,
   onClose,
   onSelectTag,
   onPrev,
@@ -703,6 +705,7 @@ function ImageDetail({
   "target" | "maxNsfw" | "onOpenImage" | "suspended"
 > & { item: BrowseImage }) {
   const { t, formatDate } = useI18n();
+  const { toast } = useToast();
   const reduce = useReducedMotion() ?? false;
   const reactionKey = `image:${item.id}`;
   const myReaction = reactions[reactionKey] ?? null;
@@ -928,44 +931,16 @@ function ImageDetail({
 
           {resources.length > 0 && (
             <Section title={t("browse.detail.resources")}>
-              <div className="space-y-1.5">
-                {resources.map((r, i) => {
-                  const title =
-                    r.name || r.version_name || `#${r.model_version_id ?? "?"}`;
-                  const version =
-                    r.version_name && r.version_name !== title
-                      ? r.version_name
-                      : "";
-                  const weight = resourceWeightLabel(r);
-                  return (
-                    <div
-                      key={`${r.kind}-${r.model_version_id ?? r.name}-${i}`}
-                      className="flex items-center gap-2 rounded-[10px] border border-line-soft bg-canvas/40 px-2.5 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] font-medium text-body">
-                          {title}
-                        </p>
-                        {version && (
-                          <p className="mt-0.5 truncate text-[11px] text-faint">
-                            {version}
-                          </p>
-                        )}
-                      </div>
-                      <span className="flex shrink-0 items-center gap-1">
-                        <span className="rounded-full bg-action/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-action">
-                          {resourceKindLabel(r.kind)}
-                        </span>
-                        {weight && (
-                          <span className="rounded-full bg-parchment px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted">
-                            {weight}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <ResourceList
+                resources={resources}
+                domain={domain}
+                onOpenInApp={onOpenModelInApp}
+                onOpenInBrowser={(url) =>
+                  void api
+                    .openUrl(url)
+                    .catch(() => toast(t("toast.error"), "error"))
+                }
+              />
             </Section>
           )}
 
@@ -1456,7 +1431,7 @@ function ModelDetail({
   autoAddLora,
 }: Omit<
   CivitaiDetailProps,
-  "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext"
+  "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext" | "onOpenModelInApp"
 > & {
   item: BrowseModel;
 }) {
@@ -2850,6 +2825,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           heartDeltas={props.heartDeltas}
           onReactImage={props.onReactImage}
           onAdd={props.onAdd}
+          onOpenModelInApp={props.onOpenModelInApp}
           onClose={props.onClose}
           onSelectTag={props.onSelectTag}
           onPrev={props.onPrev}
@@ -2894,6 +2870,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.heartDeltas,
     props.onReactImage,
     props.onAdd,
+    props.onOpenModelInApp,
     props.onOpenImage,
     props.suspended,
     props.onPrev,

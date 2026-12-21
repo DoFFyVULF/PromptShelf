@@ -2153,6 +2153,27 @@ function Shell() {
     />
   );
 
+  const modelPreviewModal = (
+    <CivitaiModelPreview
+      preview={modelPreview}
+      onClose={() => setModelPreview(null)}
+      onAddImage={addImageFromBrowse}
+      onAddModel={addModelFromBrowse}
+      onOpenModelInApp={openModelInApp}
+      onSelectTag={searchTagInExplore}
+      downloads={downloads}
+      autoAddLora={settings?.auto_add_lora ?? true}
+      onOpenComfySettings={() => {
+        setSettingsFocus("downloads");
+        setSettingsOpen(true);
+      }}
+      onOpenKeySettings={() => {
+        setSettingsFocus("civitai");
+        setSettingsOpen(true);
+      }}
+    />
+  );
+
   if (view === "browse") {
     return (
       <>
@@ -2174,10 +2195,12 @@ function Shell() {
           }}
           onAddImage={addImageFromBrowse}
           onAddModel={addModelFromBrowse}
+          onOpenModelInApp={openModelInApp}
           downloads={downloads}
           autoAddLora={settings?.auto_add_lora ?? true}
           hasComfyDir={Boolean(settings?.comfyui_models_dir?.trim())}
         />
+        {modelPreviewModal}
         {settingsDialog}
         {updateDialog}
       </>
@@ -2469,23 +2492,7 @@ function Shell() {
         />
       )}
 
-      <CivitaiModelPreview
-        preview={modelPreview}
-        onClose={() => setModelPreview(null)}
-        onAddImage={addImageFromBrowse}
-        onAddModel={addModelFromBrowse}
-        onSelectTag={searchTagInExplore}
-        downloads={downloads}
-        autoAddLora={settings?.auto_add_lora ?? true}
-        onOpenComfySettings={() => {
-          setSettingsFocus("downloads");
-          setSettingsOpen(true);
-        }}
-        onOpenKeySettings={() => {
-          setSettingsFocus("civitai");
-          setSettingsOpen(true);
-        }}
-      />
+      {modelPreviewModal}
 
       {loraDetail && loraDetailId && mode === "lora" && (
         <LoraDetail
