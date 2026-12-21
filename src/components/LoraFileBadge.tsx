@@ -266,7 +266,7 @@ export function LoraFileBadge({
         ref={pillRef}
         className={`inline-flex h-6 items-center rounded-full border transition-[background-color,border-color,color] duration-200 ${
           isConfirm
-            ? "border-destructive bg-destructive text-on-ink"
+            ? "border-destructive-fill bg-destructive-fill text-white"
             : "border-leaf-edge bg-leaf-soft text-leaf-strong"
         }`}
       >
@@ -331,7 +331,7 @@ export function LoraFileBadge({
             disabled={busy === "delete"}
             title={t("lora.downloaded.confirmHint")}
             aria-busy={busy === "delete"}
-            className="press flex h-full cursor-pointer items-center rounded-full px-2.5 text-on-ink disabled:cursor-default"
+            className="press flex h-full cursor-pointer items-center rounded-full px-2.5 text-white disabled:cursor-default"
           >
             <span
               data-badge-item

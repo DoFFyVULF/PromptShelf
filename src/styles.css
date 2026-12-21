@@ -84,6 +84,9 @@
   --color-accent-target: var(--color-leaf-target);
   --color-destructive: #dc2626;
   --color-destructive-soft: #fef2f2;
+  /* Filled destructive surface that always carries white text; deepens in
+     dark mode so the white label keeps comfortable contrast. */
+  --color-destructive-fill: #dc2626;
   /* CivitAI violet family: trigger-word chips on the lora shelf */
   --color-violet: #7c3aed;
   --color-violet-hover: #6d28d9;
@@ -259,6 +262,7 @@ body {
   --color-leaf-target: #1d3327;
   --color-destructive: #ff453a;
   --color-destructive-soft: #351a17;
+  --color-destructive-fill: #c9342b;
   --color-violet: #8b5cf6;
   --color-violet-hover: #7c3aed;
   --color-violet-soft: #2b2440;
