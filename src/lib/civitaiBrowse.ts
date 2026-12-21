@@ -39,6 +39,10 @@ export interface BrowseImage {
   post_id: number | null;
   /** Short prompt head for the hover reveal; "" when the page has none. */
   prompt: string;
+  /** The image carries a ComfyUI graph the detail card can copy. */
+  has_workflow: boolean;
+  /** Node count of that graph; 0 when `has_workflow` is false. */
+  workflow_node_count: number;
 }
 
 export interface BrowseImagePage {

@@ -1019,6 +1019,10 @@ function withFeedMeta(own: BrowseImage, feed: BrowseImage): BrowseImage {
     id: feed.id || own.id,
     stats: feed.stats,
     prompt: feed.prompt || own.prompt,
+    has_workflow: feed.has_workflow || own.has_workflow,
+    workflow_node_count: feed.has_workflow
+      ? feed.workflow_node_count
+      : own.workflow_node_count,
     username: feed.username || own.username,
     created_at: feed.created_at || own.created_at,
     post_id: feed.post_id ?? own.post_id,

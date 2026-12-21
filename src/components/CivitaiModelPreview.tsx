@@ -111,6 +111,8 @@ function placeholderImage(id: number): BrowseImage {
     },
     post_id: null,
     prompt: "",
+    has_workflow: false,
+    workflow_node_count: 0,
   };
 }
 
