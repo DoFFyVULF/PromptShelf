@@ -9,8 +9,9 @@
 //! Explore popover can show recent downloads after a restart.
 
 use crate::models::es;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -354,49 +355,67 @@ fn load_history(dir: &Path) -> Vec<DownloadTask> {
         .ok()
         .flatten()
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok());
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT id, model_id, version_id, file_id, model_name, version_name, kind, file_name,
-                target_subdir, target_path, total_bytes, created_at, completed_at
-         FROM model_downloads ORDER BY completed_at DESC LIMIT ?1",
-    ) else {
-        return Vec::new();
-    };
-    let rows = stmt.query_map(params![MAX_HISTORY as i64], |r| {
-        Ok(DownloadTask {
-            id: r.get(0)?,
-            model_id: r.get(1)?,
-            version_id: r.get(2)?,
-            file_id: r.get(3)?,
-            model_name: r.get(4)?,
-            version_name: r.get(5)?,
-            kind: r.get(6)?,
-            file_name: r.get(7)?,
-            target_subdir: r.get(8)?,
-            target_path: r.get(9)?,
-            status: DownloadStatus::Completed,
-            downloaded_bytes: r.get::<_, i64>(10)? as u64,
-            total_bytes: r.get::<_, i64>(10)? as u64,
-            error: None,
-            created_at: r.get(11)?,
-            completed_at: Some(r.get(12)?),
-        })
-    });
-    match rows {
-        Ok(iter) => iter
-            .filter_map(|r| r.ok())
-            .filter(|t| Path::new(&t.target_path).is_file())
-            .filter(|t| {
-                let Some(cleared) = cleared_at else {
-                    return true;
-                };
-                t.completed_at
-                    .as_deref()
-                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-                    .is_some_and(|done| done > cleared)
+    let models_dir = crate::store::read_setting(&conn, "comfyui_models_dir")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let recorded: Vec<DownloadTask> = {
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, model_id, version_id, file_id, model_name, version_name, kind, file_name,
+                    target_subdir, target_path, total_bytes, created_at, completed_at
+             FROM model_downloads ORDER BY completed_at DESC LIMIT ?1",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map(params![MAX_HISTORY as i64], |r| {
+            Ok(DownloadTask {
+                id: r.get(0)?,
+                model_id: r.get(1)?,
+                version_id: r.get(2)?,
+                file_id: r.get(3)?,
+                model_name: r.get(4)?,
+                version_name: r.get(5)?,
+                kind: r.get(6)?,
+                file_name: r.get(7)?,
+                target_subdir: r.get(8)?,
+                target_path: r.get(9)?,
+                status: DownloadStatus::Completed,
+                downloaded_bytes: r.get::<_, i64>(10)? as u64,
+                total_bytes: r.get::<_, i64>(10)? as u64,
+                error: None,
+                created_at: r.get(11)?,
+                completed_at: Some(r.get(12)?),
             })
-            .collect(),
-        Err(_) => Vec::new(),
+        });
+        match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        }
+    };
+    let mut rescanned: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for mut task in recorded {
+        if let Some(cleared) = cleared_at {
+            let fresh = task
+                .completed_at
+                .as_deref()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .is_some_and(|done| done > cleared);
+            if !fresh {
+                continue;
+            }
+        }
+        let rec = recorded_install(&task);
+        let Some(resolved) = resolve_recorded_path(&models_dir, &rec, &mut rescanned) else {
+            continue;
+        };
+        if resolved != task.target_path {
+            heal_installed_path(&conn, &rec.id, &resolved);
+            task.target_path = resolved;
+        }
+        out.push(task);
     }
+    out
 }
 
 fn ensure_history_loaded(dir: &Path) {
@@ -426,31 +445,234 @@ pub(crate) struct InstalledFile {
     pub target_path: String,
 }
 
-/// Installed files that still exist on disk, newest first.
+/// A `model_downloads` row before its file has been located on disk.
+struct RecordedInstall {
+    id: String,
+    model_id: i64,
+    version_id: i64,
+    file_name: String,
+    target_subdir: String,
+    target_path: String,
+    total_bytes: i64,
+}
+
+fn recorded_install(task: &DownloadTask) -> RecordedInstall {
+    RecordedInstall {
+        id: task.id.clone(),
+        model_id: task.model_id,
+        version_id: task.version_id,
+        file_name: task.file_name.clone(),
+        target_subdir: task.target_subdir.clone(),
+        target_path: task.target_path.clone(),
+        total_bytes: task.total_bytes as i64,
+    }
+}
+
+// ---------------------------------------------------------------- folder index
+
+/// Recursive index of the files inside one ComfyUI model folder. Built lazily
+/// the first time a recorded file is missing from its download location, so
+/// users can reorganise `models/loras` into subfolders without losing the
+/// "downloaded" badge. Lookups stay in memory; the tree is only rescanned when
+/// a file can't be found.
+struct TreeIndex {
+    files: HashMap<String, Vec<PathBuf>>,
+}
+
+fn tree_index() -> &'static Mutex<HashMap<String, TreeIndex>> {
+    static INDEX: OnceLock<Mutex<HashMap<String, TreeIndex>>> = OnceLock::new();
+    INDEX.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn scan_tree(root: &Path) -> HashMap<String, Vec<PathBuf>> {
+    const MAX_DEPTH: usize = 16;
+    let mut files: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            let is_dir = if kind.is_symlink() { path.is_dir() } else { kind.is_dir() };
+            if is_dir {
+                if depth < MAX_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if kind.is_file() || path.is_file() {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let lower = name.to_lowercase();
+                if lower.ends_with(".part") {
+                    continue;
+                }
+                files.entry(lower).or_default().push(path);
+            }
+        }
+    }
+    for paths in files.values_mut() {
+        paths.sort();
+    }
+    files
+}
+
+/// Names a recorded file may appear under: the actual downloaded file name
+/// (which may carry a " (2)" suffix) and the original CivitAI file name.
+fn candidate_names(rec: &RecordedInstall) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(base) = Path::new(&rec.target_path).file_name().and_then(|n| n.to_str()) {
+        names.push(base.to_lowercase());
+    }
+    let original = rec.file_name.trim().to_lowercase();
+    if !original.is_empty() && !names.contains(&original) {
+        names.push(original);
+    }
+    names
+}
+
+fn pick_candidate(paths: &[PathBuf], expected_size: Option<u64>) -> Option<PathBuf> {
+    let mut fallback: Option<&PathBuf> = None;
+    for path in paths {
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(size) = expected_size {
+            if fs::metadata(path).map(|m| m.len() == size).unwrap_or(false) {
+                return Some(path.clone());
+            }
+        }
+        if fallback.is_none() {
+            fallback = Some(path);
+        }
+    }
+    fallback.cloned()
+}
+
+fn lookup_in_index(
+    files: &HashMap<String, Vec<PathBuf>>,
+    names: &[String],
+    expected_size: Option<u64>,
+) -> Option<PathBuf> {
+    names
+        .iter()
+        .find_map(|name| files.get(name).and_then(|paths| pick_candidate(paths, expected_size)))
+}
+
+/// Returns the recorded path when the file is still there, otherwise searches
+/// the model folder tree (`models/loras/**`, …). Each root is scanned at most
+/// once per batch; subsequent lookups use the cached index and only trigger a
+/// rescan when the file cannot be found.
+fn resolve_recorded_path(
+    models_dir: &str,
+    rec: &RecordedInstall,
+    rescanned: &mut HashSet<String>,
+) -> Option<String> {
+    if Path::new(&rec.target_path).is_file() {
+        return Some(rec.target_path.clone());
+    }
+    let models_dir = models_dir.trim();
+    let subdir = rec.target_subdir.trim();
+    if models_dir.is_empty() || subdir.is_empty() {
+        return None;
+    }
+    let root = Path::new(models_dir).join(subdir);
+    if !root.is_dir() {
+        return None;
+    }
+    let names = candidate_names(rec);
+    if names.is_empty() {
+        return None;
+    }
+    let expected = (rec.total_bytes > 0).then_some(rec.total_bytes as u64);
+    let key = root.to_string_lossy().into_owned();
+
+    let cached = {
+        let index = tree_index().lock().unwrap_or_else(|e| e.into_inner());
+        index
+            .get(&key)
+            .and_then(|tree| lookup_in_index(&tree.files, &names, expected))
+    };
+    if let Some(path) = cached {
+        return Some(path.to_string_lossy().into_owned());
+    }
+
+    if !rescanned.insert(key.clone()) {
+        return None;
+    }
+    let files = scan_tree(&root);
+    let found = lookup_in_index(&files, &names, expected);
+    {
+        let mut index = tree_index().lock().unwrap_or_else(|e| e.into_inner());
+        index.insert(key, TreeIndex { files });
+    }
+    found.map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Rewrites a moved file's recorded location so the next lookup hits it
+/// directly, and keeps the in-memory download task pointing at the same file.
+fn heal_installed_path(conn: &Connection, id: &str, new_path: &str) {
+    let _ = conn.execute(
+        "UPDATE model_downloads SET target_path = ?1 WHERE id = ?2",
+        params![new_path, id],
+    );
+    let mut m = lock_manager();
+    for entry in &mut m.tasks {
+        if entry.task.id == id && entry.task.status == DownloadStatus::Completed {
+            entry.task.target_path = new_path.to_string();
+        }
+    }
+}
+
+/// Installed files that still exist on disk, newest first. Files moved into
+/// subfolders of their ComfyUI model folder are found through the cached
+/// folder index and their records are healed to the new path.
 pub(crate) fn list_installed(dir: &Path) -> Vec<InstalledFile> {
     let Ok(conn) = crate::store::open(dir) else {
         return Vec::new();
     };
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT model_id, version_id, target_path FROM model_downloads
-         ORDER BY completed_at DESC",
-    ) else {
-        return Vec::new();
+    let models_dir = crate::store::read_setting(&conn, "comfyui_models_dir")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let recorded: Vec<RecordedInstall> = {
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, model_id, version_id, file_name, target_subdir, target_path, total_bytes
+             FROM model_downloads ORDER BY completed_at DESC",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok(RecordedInstall {
+                id: r.get(0)?,
+                model_id: r.get(1)?,
+                version_id: r.get(2)?,
+                file_name: r.get(3)?,
+                target_subdir: r.get(4)?,
+                target_path: r.get(5)?,
+                total_bytes: r.get(6)?,
+            })
+        });
+        match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        }
     };
-    let rows = stmt.query_map([], |r| {
-        Ok(InstalledFile {
-            model_id: r.get(0)?,
-            version_id: r.get(1)?,
-            target_path: r.get(2)?,
-        })
-    });
-    match rows {
-        Ok(iter) => iter
-            .filter_map(|r| r.ok())
-            .filter(|f| Path::new(&f.target_path).is_file())
-            .collect(),
-        Err(_) => Vec::new(),
+    let mut rescanned: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for rec in recorded {
+        let Some(resolved) = resolve_recorded_path(&models_dir, &rec, &mut rescanned) else {
+            continue;
+        };
+        if resolved != rec.target_path {
+            heal_installed_path(&conn, &rec.id, &resolved);
+        }
+        out.push(InstalledFile {
+            model_id: rec.model_id,
+            version_id: rec.version_id,
+            target_path: resolved,
+        });
     }
+    out
 }
 
 /// Splits a LoraShelf origin key into (model id, optional version id).
@@ -998,14 +1220,28 @@ fn start_download(
 
     let id = format!("{}-{}", input.version_id, input.file_id);
     {
-        let m = lock_manager();
-        if let Some(entry) = m.tasks.iter().find(|e| e.task.id == id) {
-            match entry.task.status {
+        let existing = {
+            let m = lock_manager();
+            m.tasks.iter().find(|e| e.task.id == id).map(|e| e.task.clone())
+        };
+        if let Some(task) = existing {
+            match task.status {
                 DownloadStatus::Queued
                 | DownloadStatus::Downloading
-                | DownloadStatus::Paused => return Ok(entry.task.clone()),
-                DownloadStatus::Completed if Path::new(&entry.task.target_path).is_file() => {
-                    return Ok(entry.task.clone());
+                | DownloadStatus::Paused => return Ok(task),
+                DownloadStatus::Completed => {
+                    let rec = recorded_install(&task);
+                    let mut rescanned = HashSet::new();
+                    if let Some(path) = resolve_recorded_path(&models_dir, &rec, &mut rescanned) {
+                        let mut task = task;
+                        if path != task.target_path {
+                            if let Ok(conn) = crate::store::open(dir) {
+                                heal_installed_path(&conn, &rec.id, &path);
+                            }
+                            task.target_path = path;
+                        }
+                        return Ok(task);
+                    }
                 }
                 _ => {}
             }
@@ -1470,5 +1706,147 @@ mod tests {
         );
         assert_eq!(list_installed(&dir).len(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn moved_task(file_name: &str, target_path: &Path, size: u64) -> DownloadTask {
+        DownloadTask {
+            id: "70-80".to_string(),
+            model_id: 70,
+            version_id: 80,
+            file_id: 90,
+            model_name: "Moved".to_string(),
+            version_name: "v1".to_string(),
+            kind: "LORA".to_string(),
+            file_name: file_name.to_string(),
+            target_subdir: "loras".to_string(),
+            target_path: target_path.to_string_lossy().into_owned(),
+            status: DownloadStatus::Completed,
+            downloaded_bytes: size,
+            total_bytes: size,
+            error: None,
+            created_at: now_rfc3339(),
+            completed_at: Some(now_rfc3339()),
+        }
+    }
+
+    #[test]
+    fn finds_installed_file_moved_into_subfolders() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-moved-lib-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let models = std::env::temp_dir().join(format!(
+            "promptshelf-dl-moved-models-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let loras = models.join("loras");
+        fs::create_dir_all(&loras).unwrap();
+        let original = loras.join("moved_lora.safetensors");
+        fs::write(&original, b"model-data").unwrap();
+        {
+            let conn = crate::store::open(&dir).unwrap();
+            crate::store::put_setting(&conn, "comfyui_models_dir", &models.to_string_lossy())
+                .unwrap();
+        }
+        let task = moved_task("moved_lora.safetensors", &original, 10);
+        record_completed(&dir, &task);
+
+        assert_eq!(
+            downloaded_path_for_key(&dir, "civitai:model:70:80").as_deref(),
+            Some(original.to_string_lossy().as_ref())
+        );
+
+        let moved_dir = loras.join("KREA2").join("Styles");
+        fs::create_dir_all(&moved_dir).unwrap();
+        let moved = moved_dir.join("moved_lora.safetensors");
+        fs::rename(&original, &moved).unwrap();
+
+        let resolved = downloaded_path_for_key(&dir, "civitai:model:70:80").unwrap();
+        assert_eq!(Path::new(&resolved), moved.as_path());
+        // The moved location is remembered so the next lookup needs no scan.
+        let conn = crate::store::open(&dir).unwrap();
+        let stored: String = conn
+            .query_row(
+                "SELECT target_path FROM model_downloads WHERE id = ?1",
+                params![task.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, resolved);
+
+        delete_installed_file(None, &dir, &resolved).unwrap();
+        assert!(!moved.exists());
+        assert!(downloaded_path_for_key(&dir, "civitai:model:70:80").is_none());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn rescans_folder_index_only_when_file_is_missing() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-rescan-lib-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let models = std::env::temp_dir().join(format!(
+            "promptshelf-dl-rescan-models-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let loras = models.join("loras");
+        fs::create_dir_all(&loras).unwrap();
+        {
+            let conn = crate::store::open(&dir).unwrap();
+            crate::store::put_setting(&conn, "comfyui_models_dir", &models.to_string_lossy())
+                .unwrap();
+        }
+        let task = moved_task("again.safetensors", &loras.join("again.safetensors"), 5);
+        fs::write(&loras.join("again.safetensors"), b"12345").unwrap();
+        record_completed(&dir, &task);
+
+        fs::create_dir_all(loras.join("First")).unwrap();
+        let first = loras.join("First").join("again.safetensors");
+        fs::rename(loras.join("again.safetensors"), &first).unwrap();
+        let found = downloaded_path_for_key(&dir, "civitai:model:70:80").unwrap();
+        assert_eq!(Path::new(&found), first.as_path());
+
+        fs::create_dir_all(loras.join("Second").join("Deep")).unwrap();
+        let second = loras.join("Second").join("Deep").join("again.safetensors");
+        fs::rename(&first, &second).unwrap();
+        let found = downloaded_path_for_key(&dir, "civitai:model:70:80").unwrap();
+        assert_eq!(Path::new(&found), second.as_path());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn prefers_moved_file_with_matching_size() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-size-lib-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let models = std::env::temp_dir().join(format!(
+            "promptshelf-dl-size-models-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let loras = models.join("loras");
+        fs::create_dir_all(loras.join("A")).unwrap();
+        fs::create_dir_all(loras.join("B")).unwrap();
+        fs::write(loras.join("A").join("same.safetensors"), b"one").unwrap();
+        let target = loras.join("B").join("same.safetensors");
+        fs::write(&target, b"longer").unwrap();
+        {
+            let conn = crate::store::open(&dir).unwrap();
+            crate::store::put_setting(&conn, "comfyui_models_dir", &models.to_string_lossy())
+                .unwrap();
+        }
+        let task = moved_task("same.safetensors", &loras.join("same.safetensors"), 6);
+        record_completed(&dir, &task);
+
+        let found = downloaded_path_for_key(&dir, "civitai:model:70:80").unwrap();
+        assert_eq!(Path::new(&found), target.as_path());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&models);
     }
 }

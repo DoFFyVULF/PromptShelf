@@ -291,6 +291,7 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
 pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
     let conn = store::open(dir)?;
 
+    let mut source_key = String::new();
     let mut lora = conn
         .query_row(
             "SELECT id, name, base_model, published_at, usage_tips, trigger_words, description,
@@ -300,9 +301,7 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
             |r| {
                 let usage_raw: String = r.get(4)?;
                 let trigger_raw: String = r.get(5)?;
-                let source_key = r.get::<_, Option<String>>(13)?.unwrap_or_default();
-                let downloaded_path =
-                    crate::downloads::downloaded_path_for_key(dir, &source_key);
+                source_key = r.get::<_, Option<String>>(13)?.unwrap_or_default();
                 Ok(LoraDetail {
                     id: r.get(0)?,
                     name: r.get(1)?,
@@ -321,12 +320,15 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     tags: Vec::new(),
                     images: Vec::new(),
                     cover: None,
-                    downloaded: downloaded_path.is_some(),
-                    downloaded_path,
+                    downloaded: false,
+                    downloaded_path: None,
                 })
             },
         )
         .map_err(|e| format!("lora not found: {e}"))?;
+    let downloaded_path = crate::downloads::downloaded_path_for_key(dir, &source_key);
+    lora.downloaded = downloaded_path.is_some();
+    lora.downloaded_path = downloaded_path;
     if lora.group_id.is_empty() {
         lora.group_id = store::default_lora_group_id(&conn)?;
     }
