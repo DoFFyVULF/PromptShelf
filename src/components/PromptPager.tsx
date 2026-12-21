@@ -62,9 +62,11 @@ interface PromptPagerProps {
   /** Publishes the text on screen (the translation while it is shown), so the
    *  footer copy button and ⌘C copy exactly what the user reads. */
   onDisplayedPrompt: (page: { idx: number; text: string } | null) => void;
+  /** True while another layer (zoom, lora menu, model preview) covers the card. */
+  keyboardDisabled?: boolean;
 }
 
-export function PromptPager({ card, idx, onIdxChange, onChanged, copyText, translateLang, onOpenSettings, onDisplayedPrompt }: PromptPagerProps) {
+export function PromptPager({ card, idx, onIdxChange, onChanged, copyText, translateLang, onOpenSettings, onDisplayedPrompt, keyboardDisabled = false }: PromptPagerProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const reduced = useReducedMotion();
@@ -339,6 +341,23 @@ export function PromptPager({ card, idx, onIdxChange, onChanged, copyText, trans
     },
     [capturePin, disarm, idx, onIdxChange, pages.length]
   );
+
+  // Ctrl/⌘ + ←/→ flips between the main prompt and its variants while the
+  // card is open; the inline draft editor and covered states opt out.
+  useEffect(() => {
+    if (keyboardDisabled || !multi || mode !== "view") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === "TEXTAREA" || target?.tagName === "INPUT" || target?.isContentEditable) return;
+      e.preventDefault();
+      e.stopPropagation();
+      go(idx + (e.key === "ArrowRight" ? 1 : -1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, idx, keyboardDisabled, mode, multi]);
 
   const copy = useCallback(async () => {
     if (!shownText.trim()) return;

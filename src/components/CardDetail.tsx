@@ -669,6 +669,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                   translateLang={translateLang}
                   onOpenSettings={onOpenSettings}
                   onDisplayedPrompt={handleDisplayedPrompt}
+                  keyboardDisabled={suspended || zoom || loraMenu !== null}
                 />
 
                 {card.negative_prompt && (
