@@ -15,19 +15,17 @@ import { useToast } from "./Toasts";
 
 /** How long the armed delete button waits before falling back to the two actions. */
 const ARM_MS = 3200;
-/** Horizontal period of the moving stripe pattern, in pixels. */
-const STRIPE_PERIOD = 24;
-
-const STRIPES =
-  "repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,0) 12px, rgba(255,255,255,0.2) 12px, rgba(255,255,255,0.2) 24px)";
+/** Radius of the countdown ring drawn around the trash glyph, in SVG units. */
+const RING_RADIUS = 6;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 type Phase = "idle" | "actions" | "confirm";
 
 /**
  * The green "Downloaded" pill in the lora header. Clicking it unfolds into
  * the two file actions (open in folder / delete); arming delete morphs into a
- * red, stripe-animated "Are you sure?" pill that falls back to the two actions
- * if left alone.
+ * red "Are you sure?" pill whose hairline countdown ring drains around the
+ * trash glyph, falling back to the two actions if left alone.
  */
 export function LoraFileBadge({
   loraId,
@@ -51,15 +49,13 @@ export function LoraFileBadge({
   const badgeRef = useRef<HTMLButtonElement | null>(null);
   const openRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
-  const stripesRef = useRef<HTMLSpanElement | null>(null);
-  const barRef = useRef<HTMLSpanElement | null>(null);
+  const ringRef = useRef<SVGCircleElement | null>(null);
 
   const fromWidthRef = useRef<number | null>(null);
   const hadFocusRef = useRef(false);
   const morphAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const contentAnimRef = useRef<ReturnType<typeof animate> | null>(null);
-  const stripeAnimRef = useRef<ReturnType<typeof animate> | null>(null);
-  const barAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const ringAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const armTimerRef = useRef<number | null>(null);
   const restoreFocusRef = useRef(false);
 
@@ -145,38 +141,22 @@ export function LoraFileBadge({
     }
   }, [phase, reduce]);
 
-  // The armed button carries a red stripe scrolling right-to-left and a thin
-  // countdown bar draining toward the left over the idle window.
+  // The armed button carries a quiet countdown ring around its trash glyph
+  // that drains over the idle window before the pill folds back to the actions.
   useLayoutEffect(() => {
     if (phase !== "confirm" || reduce) return;
-    const stripes = stripesRef.current;
-    const bar = barRef.current;
-    let stripeAnim: ReturnType<typeof animate> | null = null;
-    let barAnim: ReturnType<typeof animate> | null = null;
-    if (stripes) {
-      utils.set(stripes, { x: 0 });
-      stripeAnim = animate(stripes, {
-        x: [0, -STRIPE_PERIOD],
-        duration: 560,
-        ease: "linear",
-        loop: true,
-      });
-      stripeAnimRef.current = stripeAnim;
-    }
-    if (bar) {
-      utils.set(bar, { scaleX: 1 });
-      barAnim = animate(bar, {
-        scaleX: [1, 0],
-        duration: ARM_MS,
-        ease: "linear",
-      });
-      barAnimRef.current = barAnim;
-    }
+    const ring = ringRef.current;
+    if (!ring) return;
+    utils.set(ring, { strokeDashoffset: 0 });
+    const anim = animate(ring, {
+      strokeDashoffset: [0, RING_LENGTH],
+      duration: ARM_MS,
+      ease: "linear",
+    });
+    ringAnimRef.current = anim;
     return () => {
-      stripeAnim?.revert();
-      barAnim?.revert();
-      if (stripeAnimRef.current === stripeAnim) stripeAnimRef.current = null;
-      if (barAnimRef.current === barAnim) barAnimRef.current = null;
+      anim.revert();
+      if (ringAnimRef.current === anim) ringAnimRef.current = null;
     };
   }, [phase, reduce]);
 
@@ -227,10 +207,8 @@ export function LoraFileBadge({
   useEffect(() => {
     clearArmTimer();
     stopMorph();
-    stripeAnimRef.current?.revert();
-    barAnimRef.current?.revert();
-    stripeAnimRef.current = null;
-    barAnimRef.current = null;
+    ringAnimRef.current?.revert();
+    ringAnimRef.current = null;
     restoreFocusRef.current = false;
     hadFocusRef.current = false;
     fromWidthRef.current = null;
@@ -244,8 +222,7 @@ export function LoraFileBadge({
       clearArmTimer();
       morphAnimRef.current?.revert();
       contentAnimRef.current?.revert();
-      stripeAnimRef.current?.revert();
-      barAnimRef.current?.revert();
+      ringAnimRef.current?.revert();
     },
     [clearArmTimer],
   );
@@ -287,9 +264,9 @@ export function LoraFileBadge({
     <span ref={rootRef} className="relative inline-flex align-middle">
       <div
         ref={pillRef}
-        className={`inline-flex h-6 items-center rounded-full border transition-[background-color,border-color,color,box-shadow] duration-200 ${
+        className={`inline-flex h-6 items-center rounded-full border transition-[background-color,border-color,color] duration-200 ${
           isConfirm
-            ? "border-destructive bg-destructive text-white shadow-[0_2px_10px_-3px_rgb(220_38_38/0.55)]"
+            ? "border-destructive bg-destructive text-on-ink"
             : "border-leaf-edge bg-leaf-soft text-leaf-strong"
         }`}
       >
@@ -354,34 +331,47 @@ export function LoraFileBadge({
             disabled={busy === "delete"}
             title={t("lora.downloaded.confirmHint")}
             aria-busy={busy === "delete"}
-            className="press relative flex h-full cursor-pointer items-center overflow-hidden rounded-full px-2.5 text-white disabled:cursor-default"
+            className="press flex h-full cursor-pointer items-center rounded-full px-2.5 text-on-ink disabled:cursor-default"
           >
-            <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-full">
-              <span
-                className="absolute -inset-y-3 -left-10 -right-10"
-                style={{ transform: "skewX(-22deg)" }}
-              >
-                <span
-                  ref={stripesRef}
-                  className="absolute inset-y-0 -left-8 -right-8"
-                  style={{ backgroundImage: STRIPES }}
-                />
-              </span>
-            </span>
-            <span
-              ref={barRef}
-              aria-hidden
-              className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-full origin-left bg-white/65"
-            />
             <span
               data-badge-item
-              className="relative inline-flex items-center gap-1 text-[10.5px] font-semibold tracking-[0.01em] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.01em] whitespace-nowrap"
             >
-              {busy === "delete" ? (
-                <Loader2 size={11} className="spin" />
-              ) : (
-                <Trash2 size={11} strokeWidth={2.4} />
-              )}
+              <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                <svg
+                  aria-hidden
+                  width={16}
+                  height={16}
+                  viewBox="0 0 16 16"
+                  className="absolute inset-0 -rotate-90"
+                >
+                  <circle
+                    cx={8}
+                    cy={8}
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeOpacity={0.3}
+                    strokeWidth={1.4}
+                  />
+                  <circle
+                    ref={ringRef}
+                    cx={8}
+                    cy={8}
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.4}
+                    strokeLinecap="round"
+                    strokeDasharray={RING_LENGTH}
+                  />
+                </svg>
+                {busy === "delete" ? (
+                  <Loader2 size={8} className="spin" />
+                ) : (
+                  <Trash2 size={8} strokeWidth={2.6} />
+                )}
+              </span>
               {t("action.areYouSure")}
             </span>
           </button>
