@@ -381,14 +381,11 @@ html.dark-gallery {
   );
 }
 
-/* The workflow seal on a Civitai image tile: a frosted capsule that blooms
-   beside the status chips when the card is hovered or focused. It borrows the
-   shelf's workflow identity — a constellation that densifies with the node
-   count — inverted for the photo: white ink on dark glass, with the same
-   inset highlight as the other photo seals. Anime.js owns the reveal (the
-   capsule springs in, the halo leaves the glyph, the edges draw themselves);
-   reduced motion leaves the capsule in its final state, revealed by the top
-   row's CSS fade. */
+/* The workflow seal on a Civitai image tile: a frosted capsule beside the
+   status chips that appears with the top row when the card is hovered or
+   focused. It borrows the shelf's workflow identity — a constellation that
+   densifies with the node count — inverted for the photo: white ink on dark
+   glass, with the same inset highlight as the other photo seals. */
 .browse-wf {
   position: relative;
   display: inline-flex;
@@ -405,7 +402,6 @@ html.dark-gallery {
   line-height: 1;
   letter-spacing: 0.004em;
   white-space: nowrap;
-  transform-origin: left center;
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
   box-shadow:
@@ -436,21 +432,6 @@ html.dark-gallery {
 }
 .browse-wf__node {
   fill: currentColor;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-/* The ring that leaves the constellation on reveal (Anime.js owned). */
-.browse-wf__halo {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 13px;
-  height: 13px;
-  margin: -6.5px 0 0 -6.5px;
-  border-radius: 9999px;
-  border: 1.25px solid rgb(255 255 255 / 0.55);
-  opacity: 0;
-  pointer-events: none;
 }
 .browse-wf__label {
   display: block;
