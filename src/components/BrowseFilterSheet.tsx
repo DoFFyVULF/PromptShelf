@@ -18,6 +18,7 @@ import { browseApi, type BrowseDomain } from "../lib/civitaiBrowse";
 import type { BrowseOption } from "./BrowseMenu";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
+const FOCUS = "outline-none focus-visible:border-line-active focus-visible:shadow-focus";
 
 export type BrowseFilterKey =
   | "sort"
@@ -77,6 +78,14 @@ function splitValues(value: string): string[] {
     .filter(Boolean);
 }
 
+function CountBadge({ count }: { count: number }) {
+  return (
+    <span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-action/12 px-1.5 text-[10px] font-semibold tabular-nums text-action">
+      {count}
+    </span>
+  );
+}
+
 function Chip({
   active,
   onClick,
@@ -96,13 +105,17 @@ function Chip({
       aria-pressed={active}
       title={title}
       onClick={onClick}
-      className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors duration-150 ${
+      className={`press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors duration-150 ${FOCUS} ${
         active
-          ? "border-action/50 bg-action/12 text-action"
-          : "border-hairline bg-canvas/40 text-muted hover:border-line-hover hover:text-ink"
+          ? "border-action/50 bg-action/12 font-semibold text-action"
+          : "border-hairline bg-canvas/45 font-medium text-muted hover:border-line-hover hover:bg-parchment hover:text-ink"
       }`}
     >
-      {icon}
+      {active ? (
+        <Check size={11} strokeWidth={3} className="shrink-0" aria-hidden />
+      ) : (
+        icon
+      )}
       {children}
     </button>
   );
@@ -110,22 +123,20 @@ function Chip({
 
 function Section({
   title,
-  hint,
+  count,
   children,
 }: {
   title: string;
-  hint?: string;
+  count?: number;
   children: ReactNode;
 }) {
   return (
     <section className="min-w-0">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3 className="text-[10.5px] font-semibold tracking-[0.14em] text-faint uppercase">
+      <div className="mb-2 flex h-[17px] items-center justify-between gap-2">
+        <h3 className="text-[10.5px] leading-none font-semibold tracking-[0.14em] text-faint uppercase">
           {title}
         </h3>
-        {hint && (
-          <span className="text-[10.5px] tabular-nums text-faint">{hint}</span>
-        )}
+        {count !== undefined && count > 0 && <CountBadge count={count} />}
       </div>
       {children}
     </section>
@@ -141,19 +152,32 @@ function SearchField({
   onChange: (value: string) => void;
   placeholder: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className="relative mb-1.5">
       <Search
         size={12.5}
+        strokeWidth={2.2}
         className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+        aria-hidden
       />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         spellCheck={false}
-        className="h-8 w-full rounded-[9px] border border-hairline bg-canvas/45 pr-2 pl-7 text-[12px] text-ink placeholder:text-faint focus:border-line-active focus:outline-none"
+        className="h-8 w-full rounded-[10px] border border-hairline bg-canvas/55 pr-7 pl-[30px] text-[12px] text-ink transition-colors placeholder:text-faint hover:border-line-hover focus:border-line-active focus:shadow-focus focus:outline-none"
       />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label={t("browse.search.clear")}
+          className="press absolute top-1/2 right-1.5 flex h-[22px] w-[22px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-faint transition-colors hover:bg-parchment hover:text-ink"
+        >
+          <X size={11.5} strokeWidth={2.4} />
+        </button>
+      )}
     </div>
   );
 }
@@ -175,17 +199,15 @@ function CheckRow({
       role={role}
       aria-checked={checked}
       onClick={onClick}
-      className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] px-2 text-left transition-colors duration-150 ${
-        checked
-          ? "bg-action/10 text-ink"
-          : "text-body hover:bg-white/[0.045] hover:text-ink"
+      className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 text-left transition-colors duration-150 ${FOCUS} ${
+        checked ? "bg-action/10 text-ink" : "text-body hover:bg-parchment hover:text-ink"
       }`}
     >
       <span
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
           checked
             ? "border-action bg-action text-white dark:text-[#05111c]"
-            : "border-hairline bg-canvas/30"
+            : "border-hairline bg-card"
         }`}
       >
         {checked && <Check size={11} strokeWidth={3} />}
@@ -231,7 +253,6 @@ function CheckList({
   onSearch,
   searchPlaceholder,
   loading,
-  maxHeight = "max-h-44",
 }: {
   anyLabel: string;
   value: string;
@@ -242,14 +263,11 @@ function CheckList({
   onSearch: (value: string) => void;
   searchPlaceholder: string;
   loading?: boolean;
-  maxHeight?: string;
 }) {
   return (
     <>
       <SearchField value={search} onChange={onSearch} placeholder={searchPlaceholder} />
-      <div
-        className={`${maxHeight} overflow-y-auto overscroll-contain rounded-[10px] border border-line-soft bg-canvas/25 p-1`}
-      >
+      <div className="max-h-[132px] overflow-y-auto overscroll-contain rounded-[12px] border border-line-soft bg-canvas/35 p-1">
         <CheckRow label={anyLabel} checked={!value} onClick={onClear} />
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-4 text-[11.5px] text-faint">
@@ -274,9 +292,10 @@ function CheckList({
 }
 
 /**
- * The Explore filter sheet. A single quiet trigger opens one focused surface
- * instead of a row of competing pills; every control applies live and the
- * footer only closes the sheet.
+ * The Explore filter sheet. The models tab opens on the type cloud so a model
+ * kind is one tap away without scrolling; the remaining controls sit in two
+ * balanced columns (quick choices left, searchable lists right) sized to fit
+ * the sheet, and every control applies live.
  */
 export function BrowseFilterSheet({
   open,
@@ -293,7 +312,6 @@ export function BrowseFilterSheet({
   const reduce = useReducedMotion() ?? false;
   const titleId = useId();
   const [baseQuery, setBaseQuery] = useState("");
-  const [typeQuery, setTypeQuery] = useState("");
   const [tagQuery, setTagQuery] = useState("");
   const [tagOptions, setTagOptions] = useState<string[]>([]);
   const [tagLoading, setTagLoading] = useState(false);
@@ -301,7 +319,6 @@ export function BrowseFilterSheet({
   useEffect(() => {
     if (!open) return;
     setBaseQuery("");
-    setTypeQuery("");
     setTagQuery("");
     setTagOptions([]);
   }, [open, tab]);
@@ -352,16 +369,18 @@ export function BrowseFilterSheet({
   const baseExtra = baseValues
     .filter((v) => !baseList.some((o) => o.value === v))
     .map((v) => ({ value: v, label: v }));
-  const baseFiltered = [...baseExtra, ...baseList].filter((o) => {
-    const q = baseQuery.trim().toLowerCase();
-    return !q || o.label.toLowerCase().includes(q);
-  });
+  const baseFiltered = [...baseExtra, ...baseList]
+    .filter((o) => {
+      const q = baseQuery.trim().toLowerCase();
+      return !q || o.label.toLowerCase().includes(q);
+    })
+    .map((o) => o.value);
   const typeAny = options.type.find((o) => o.value === "")?.label ?? t("browse.filter.any");
   const typeList = options.type.filter((o) => o.value !== "");
-  const typeFiltered = typeList.filter((o) => {
-    const q = typeQuery.trim().toLowerCase();
-    return !q || o.label.toLowerCase().includes(q);
-  });
+  const extraTypes = typeValues
+    .filter((v) => !typeList.some((o) => o.value === v))
+    .map((v) => ({ value: v, label: v }));
+  const allTypes = [...typeList, ...extraTypes];
   const tagList = [
     ...tagValues.filter((v) => !tagOptions.includes(v)),
     ...tagOptions,
@@ -379,6 +398,9 @@ export function BrowseFilterSheet({
     { value: "image", label: t("browse.media.images") },
     { value: "video", label: t("browse.media.videos") },
   ];
+
+  const tabLabel =
+    tab === "images" ? t("browse.tab.images") : t("browse.tab.models");
 
   return createPortal(
     <AnimatePresence>
@@ -403,35 +425,54 @@ export function BrowseFilterSheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.99 }}
             transition={{ duration: 0.24, ease: EASE }}
-            className="relative flex max-h-[86vh] w-full max-w-[720px] flex-col overflow-hidden rounded-[22px] border border-hairline bg-card/95 shadow-tile-hover"
+            className="relative flex max-h-[86vh] w-full max-w-[840px] flex-col overflow-hidden rounded-[22px] border border-hairline bg-card/95 shadow-tile-hover"
           >
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-4">
-              <div className="min-w-0">
-                <h2
-                  id={titleId}
-                  className="text-[16px] font-semibold tracking-[-0.01em] text-ink"
-                >
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <h2 id={titleId} className="t-display text-[19px] text-ink">
                   {t("browse.filters")}
                 </h2>
-                <p className="mt-0.5 text-[11.5px] text-faint">
-                  {tab === "images"
-                    ? t("browse.tab.images")
-                    : t("browse.tab.models")}
-                </p>
+                <span className="rounded-full bg-parchment px-2 py-0.5 text-[10px] font-semibold tracking-[0.08em] text-muted uppercase">
+                  {tabLabel}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={t("action.close")}
-                className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline text-muted transition-colors hover:border-line-hover hover:text-ink"
+                className={`press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline text-muted transition-colors hover:border-line-hover hover:text-ink ${FOCUS}`}
               >
                 <X size={15} />
               </button>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div className="space-y-5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+              {tab === "models" && (
+                <div className="mb-4 border-b border-line-soft pb-4">
+                  <Section title={t("browse.filter.type")} count={typeValues.length}>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Chip
+                        active={typeValues.length === 0}
+                        onClick={() => onChange("type", "")}
+                      >
+                        {typeAny}
+                      </Chip>
+                      {allTypes.map((option) => (
+                        <Chip
+                          key={option.value}
+                          active={typeValues.includes(option.value)}
+                          onClick={() => toggleIn("type", values.type, option.value)}
+                        >
+                          {option.label}
+                        </Chip>
+                      ))}
+                    </div>
+                  </Section>
+                </div>
+              )}
+
+              <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+                <div className="space-y-4">
                   {tab === "images" && (
                     <Section title={t("browse.filter.media")}>
                       <div className="flex flex-wrap gap-1.5">
@@ -471,9 +512,27 @@ export function BrowseFilterSheet({
                     />
                   </Section>
 
-                  {tab === "images" && (
-                    <Section title={t("browse.filter.modifiers")}>
-                      <div className="flex flex-wrap gap-1.5">
+                  <Section title={t("browse.filter.content")}>
+                    <ChoiceGroup
+                      options={options.nsfw}
+                      value={values.nsfw}
+                      onChange={(value) => onChange("nsfw", value)}
+                    />
+                  </Section>
+
+                  {tab === "models" && (
+                    <Section title={t("browse.filter.technique")}>
+                      <ChoiceGroup
+                        options={options.technique}
+                        value={values.technique}
+                        onChange={(value) => onChange("technique", value)}
+                      />
+                    </Section>
+                  )}
+
+                  <Section title={t("browse.filter.modifiers")}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {tab === "images" ? (
                         <Chip
                           active={values.metaOnly}
                           onClick={() => onChange("metaOnly", !values.metaOnly)}
@@ -482,128 +541,11 @@ export function BrowseFilterSheet({
                         >
                           {t("browse.mod.metaOnly")}
                         </Chip>
-                      </div>
-                    </Section>
-                  )}
-
-                  <Section title={t("browse.filter.content")}>
-                    <ChoiceGroup
-                      options={options.nsfw}
-                      value={values.nsfw}
-                      onChange={(value) => onChange("nsfw", value)}
-                    />
-                  </Section>
-                </div>
-
-                <div className="space-y-5">
-                  <Section
-                    title={t("browse.filter.baseModel")}
-                    hint={
-                      baseValues.length > 0 ? `${baseValues.length}` : undefined
-                    }
-                  >
-                    <SearchField
-                      value={baseQuery}
-                      onChange={setBaseQuery}
-                      placeholder={t("browse.filter.searchBase")}
-                    />
-                    <div className="max-h-44 overflow-y-auto overscroll-contain rounded-[10px] border border-line-soft bg-canvas/25 p-1">
-                      <CheckRow
-                        label={baseAny}
-                        checked={baseValues.length === 0}
-                        onClick={() => onChange("base", "")}
-                      />
-                      {baseFiltered.length === 0 ? (
-                        <p className="px-2 py-3 text-center text-[11.5px] text-faint">
-                          —
-                        </p>
                       ) : (
-                        baseFiltered.map((option) => (
-                          <CheckRow
-                            key={option.value}
-                            label={option.label}
-                            checked={baseValues.includes(option.value)}
-                            onClick={() =>
-                              toggleIn("base", values.base, option.value)
-                            }
-                          />
-                        ))
-                      )}
-                    </div>
-                  </Section>
-
-                  <Section
-                    title={t("browse.filter.tag")}
-                    hint={tagValues.length > 0 ? `${tagValues.length}` : undefined}
-                  >
-                    <CheckList
-                      anyLabel={t("browse.filter.any")}
-                      value={values.tag}
-                      options={tagList}
-                      onToggle={(tag) => toggleIn("tag", values.tag, tag)}
-                      onClear={() => onChange("tag", "")}
-                      search={tagQuery}
-                      onSearch={setTagQuery}
-                      searchPlaceholder={t("browse.filter.searchTag")}
-                      loading={tagLoading}
-                    />
-                  </Section>
-
-                  {tab === "models" && (
-                    <>
-                      <Section
-                        title={t("browse.filter.type")}
-                        hint={
-                          typeValues.length > 0
-                            ? `${typeValues.length}`
-                            : undefined
-                        }
-                      >
-                        <SearchField
-                          value={typeQuery}
-                          onChange={setTypeQuery}
-                          placeholder={t("browse.filter.searchType")}
-                        />
-                        <div className="max-h-40 overflow-y-auto overscroll-contain rounded-[10px] border border-line-soft bg-canvas/25 p-1">
-                          <CheckRow
-                            label={typeAny}
-                            checked={typeValues.length === 0}
-                            onClick={() => onChange("type", "")}
-                          />
-                          {typeFiltered.length === 0 ? (
-                            <p className="px-2 py-3 text-center text-[11.5px] text-faint">
-                              —
-                            </p>
-                          ) : (
-                            typeFiltered.map((option) => (
-                              <CheckRow
-                                key={option.value}
-                                label={option.label}
-                                checked={typeValues.includes(option.value)}
-                                onClick={() =>
-                                  toggleIn("type", values.type, option.value)
-                                }
-                              />
-                            ))
-                          )}
-                        </div>
-                      </Section>
-
-                      <Section title={t("browse.filter.technique")}>
-                        <ChoiceGroup
-                          options={options.technique}
-                          value={values.technique}
-                          onChange={(value) => onChange("technique", value)}
-                        />
-                      </Section>
-
-                      <Section title={t("browse.filter.modifiers")}>
-                        <div className="flex flex-wrap gap-1.5">
+                        <>
                           <Chip
                             active={values.generation}
-                            onClick={() =>
-                              onChange("generation", !values.generation)
-                            }
+                            onClick={() => onChange("generation", !values.generation)}
                             icon={<Sparkles size={12} />}
                             title={t("browse.mod.generation.hint")}
                           >
@@ -625,27 +567,59 @@ export function BrowseFilterSheet({
                           >
                             {t("browse.mod.early")}
                           </Chip>
-                        </div>
-                      </Section>
-                    </>
-                  )}
+                        </>
+                      )}
+                    </div>
+                  </Section>
+                </div>
+
+                <div className="space-y-4">
+                  <Section
+                    title={t("browse.filter.baseModel")}
+                    count={baseValues.length}
+                  >
+                    <CheckList
+                      anyLabel={baseAny}
+                      value={values.base}
+                      options={baseFiltered}
+                      onToggle={(option) => toggleIn("base", values.base, option)}
+                      onClear={() => onChange("base", "")}
+                      search={baseQuery}
+                      onSearch={setBaseQuery}
+                      searchPlaceholder={t("browse.filter.searchBase")}
+                    />
+                  </Section>
+
+                  <Section title={t("browse.filter.tag")} count={tagValues.length}>
+                    <CheckList
+                      anyLabel={t("browse.filter.any")}
+                      value={values.tag}
+                      options={tagList}
+                      onToggle={(tag) => toggleIn("tag", values.tag, tag)}
+                      onClear={() => onChange("tag", "")}
+                      search={tagQuery}
+                      onSearch={setTagQuery}
+                      searchPlaceholder={t("browse.filter.searchTag")}
+                      loading={tagLoading}
+                    />
+                  </Section>
                 </div>
               </div>
             </div>
 
-            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line-soft px-5 py-3.5">
+            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line-soft px-5 py-3">
               <button
                 type="button"
                 onClick={onReset}
                 disabled={!dirty}
-                className="press flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:pointer-events-none disabled:opacity-35"
+                className={`press flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:pointer-events-none disabled:opacity-35 ${FOCUS}`}
               >
                 {t("browse.filter.reset")}
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="press h-9 cursor-pointer rounded-full bg-action px-4 text-[12.5px] text-white transition-[filter] hover:brightness-110"
+                className={`press h-9 cursor-pointer rounded-full bg-action px-5 text-[12.5px] font-medium text-white transition-[filter] hover:brightness-110 ${FOCUS}`}
               >
                 {t("browse.filter.done")}
               </button>
