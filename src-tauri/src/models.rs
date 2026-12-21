@@ -261,6 +261,9 @@ pub struct LoraDetail {
     /// True when the model file was downloaded into the ComfyUI folder and is
     /// still on disk (`model_downloads`).
     pub downloaded: bool,
+    /// Absolute path of the installed model file backing `downloaded`; `None`
+    /// when no installed copy is on disk.
+    pub downloaded_path: Option<String>,
 }
 
 #[derive(Deserialize)]

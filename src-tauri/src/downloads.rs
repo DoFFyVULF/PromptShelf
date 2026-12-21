@@ -490,6 +490,38 @@ pub(crate) fn downloaded_path_for_key(dir: &Path, source_key: &str) -> Option<St
     installed_path_for(&installed, source_key)
 }
 
+/// Deletes an installed model file and forgets it everywhere: drops the file
+/// (a missing file still cleans its records), removes its `model_downloads`
+/// row and any completed session-history entry, then emits the refreshed list
+/// so an open downloads popover drops the row immediately.
+pub(crate) fn delete_installed_file(
+    app: Option<&tauri::AppHandle>,
+    dir: &Path,
+    target: &str,
+) -> Result<(), String> {
+    match fs::remove_file(target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(es(e)),
+    }
+    if let Ok(conn) = crate::store::open(dir) {
+        conn.execute(
+            "DELETE FROM model_downloads WHERE target_path = ?1",
+            params![target],
+        )
+        .map_err(es)?;
+    }
+    let snap = {
+        let mut m = lock_manager();
+        m.tasks.retain(|e| {
+            !(e.task.status == DownloadStatus::Completed && e.task.target_path == target)
+        });
+        snapshot(&m)
+    };
+    emit(app, &snap);
+    Ok(())
+}
+
 // ---------------------------------------------------------------- HTTP
 
 fn host_of(url: &str) -> &str {
@@ -1358,6 +1390,43 @@ mod tests {
             Some(task.target_path.as_str())
         );
         assert!(downloaded_path_for_key(&dir, "civitai:model:999:1").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_installed_file_clears_disk_and_db() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-delete-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("model.safetensors");
+        fs::write(&file, b"model").unwrap();
+        let task = DownloadTask {
+            id: "1-2".to_string(),
+            model_id: 10,
+            version_id: 20,
+            file_id: 30,
+            model_name: "Model".to_string(),
+            version_name: "v1".to_string(),
+            kind: "LORA".to_string(),
+            file_name: "model.safetensors".to_string(),
+            target_subdir: "loras".to_string(),
+            target_path: file.to_string_lossy().into_owned(),
+            status: DownloadStatus::Completed,
+            downloaded_bytes: 5,
+            total_bytes: 5,
+            error: None,
+            created_at: now_rfc3339(),
+            completed_at: Some(now_rfc3339()),
+        };
+        record_completed(&dir, &task);
+        delete_installed_file(None, &dir, &task.target_path).unwrap();
+        assert!(!file.exists());
+        assert!(downloaded_path_for_key(&dir, "civitai:model:10:20").is_none());
+        assert!(list_installed(&dir).is_empty());
+        // A second call (file already gone) still succeeds cleanly.
+        delete_installed_file(None, &dir, &task.target_path).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 

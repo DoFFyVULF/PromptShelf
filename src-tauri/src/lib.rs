@@ -77,6 +77,7 @@ pub fn run() {
             civitai::civitai_workflow_save,
             loras::list_loras,
             loras::get_lora,
+            loras::delete_lora_file,
             loras::create_lora,
             loras::update_lora,
             loras::delete_lora,

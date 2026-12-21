@@ -85,6 +85,8 @@ export const api = {
   // LoraShelf
   listLoras: (filter: ListFilter) => invoke<LoraSummary[]>("list_loras", { filter }),
   getLora: (id: string) => invoke<LoraDetail>("get_lora", { id }),
+  /** Deletes the installed model file behind a downloaded lora from the ComfyUI folder. */
+  deleteLoraFile: (id: string) => invoke<LoraDetail>("delete_lora_file", { id }),
   createLora: (input: NewLoraInput) => invoke<LoraDetail>("create_lora", { input }),
   updateLora: (input: UpdateLoraInput) => invoke<LoraDetail>("update_lora", { input }),
   deleteLora: (id: string) => invoke<void>("delete_lora", { id }),

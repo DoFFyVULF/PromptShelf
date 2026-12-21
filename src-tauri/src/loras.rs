@@ -300,6 +300,9 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
             |r| {
                 let usage_raw: String = r.get(4)?;
                 let trigger_raw: String = r.get(5)?;
+                let source_key = r.get::<_, Option<String>>(13)?.unwrap_or_default();
+                let downloaded_path =
+                    crate::downloads::downloaded_path_for_key(dir, &source_key);
                 Ok(LoraDetail {
                     id: r.get(0)?,
                     name: r.get(1)?,
@@ -313,18 +316,13 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     rating: r.get(9)?,
                     created_at: r.get(10)?,
                     updated_at: r.get(11)?,
-                    source_url: lora_source_url(
-                        &r.get::<_, Option<String>>(13)?.unwrap_or_default(),
-                    ),
+                    source_url: lora_source_url(&source_key),
                     group_id: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
                     tags: Vec::new(),
                     images: Vec::new(),
                     cover: None,
-                    downloaded: crate::downloads::downloaded_path_for_key(
-                        dir,
-                        &r.get::<_, Option<String>>(13)?.unwrap_or_default(),
-                    )
-                    .is_some(),
+                    downloaded: downloaded_path.is_some(),
+                    downloaded_path,
                 })
             },
         )
@@ -882,6 +880,30 @@ pub async fn list_loras(
 
 #[tauri::command]
 pub fn get_lora(state: tauri::State<'_, crate::AppState>, id: String) -> Result<LoraDetail, String> {
+    get_lora_inner(&state.dir, &id)
+}
+
+/// Resolves the installed model file path behind a shelf lora.
+pub fn lora_file_path_inner(dir: &Path, id: &str) -> Result<String, String> {
+    let conn = store::open(dir)?;
+    let source_key: Option<String> = conn
+        .query_row("SELECT source_key FROM loras WHERE id = ?1", params![id], |r| r.get(0))
+        .map_err(|e| format!("lora not found: {e}"))?;
+    crate::downloads::downloaded_path_for_key(dir, &source_key.unwrap_or_default())
+        .ok_or_else(|| "LORA_FILE_NOT_FOUND".to_string())
+}
+
+/// Deletes the installed model file behind a downloaded lora and forgets its
+/// `model_downloads` record. The shelf card itself stays; the returned detail
+/// reflects the folder without the file (`downloaded` is now false).
+#[tauri::command]
+pub fn delete_lora_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    id: String,
+) -> Result<LoraDetail, String> {
+    let path = lora_file_path_inner(&state.dir, &id)?;
+    crate::downloads::delete_installed_file(Some(&app), &state.dir, &path)?;
     get_lora_inner(&state.dir, &id)
 }
 

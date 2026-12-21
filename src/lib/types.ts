@@ -312,6 +312,8 @@ export interface LoraDetail {
   cover: ImageInfo | null;
   /** Model file installed into the ComfyUI folder and still on disk. */
   downloaded: boolean;
+  /** Absolute path of the installed file backing `downloaded`. */
+  downloaded_path: string | null;
 }
 
 export interface NewLoraInput {
