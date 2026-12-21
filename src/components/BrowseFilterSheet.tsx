@@ -132,7 +132,7 @@ function Section({
 }) {
   return (
     <section className="min-w-0">
-      <div className="mb-2 flex h-[17px] items-center justify-between gap-2">
+      <div className="mb-1.5 flex h-[17px] items-center justify-between gap-2">
         <h3 className="text-[10.5px] leading-none font-semibold tracking-[0.14em] text-faint uppercase">
           {title}
         </h3>
@@ -186,17 +186,15 @@ function CheckRow({
   label,
   checked,
   onClick,
-  role = "menuitemcheckbox",
 }: {
   label: string;
   checked: boolean;
   onClick: () => void;
-  role?: "menuitemcheckbox" | "menuitemradio";
 }) {
   return (
     <button
       type="button"
-      role={role}
+      role="checkbox"
       aria-checked={checked}
       onClick={onClick}
       className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 text-left transition-colors duration-150 ${FOCUS} ${
@@ -427,7 +425,7 @@ export function BrowseFilterSheet({
             transition={{ duration: 0.24, ease: EASE }}
             className="relative flex max-h-[86vh] w-full max-w-[840px] flex-col overflow-hidden rounded-[22px] border border-hairline bg-card/95 shadow-tile-hover"
           >
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-3.5">
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <h2 id={titleId} className="t-display text-[19px] text-ink">
                   {t("browse.filters")}
@@ -446,9 +444,9 @@ export function BrowseFilterSheet({
               </button>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3.5">
               {tab === "models" && (
-                <div className="mb-4 border-b border-line-soft pb-4">
+                <div className="mb-3.5 border-b border-line-soft pb-3.5">
                   <Section title={t("browse.filter.type")} count={typeValues.length}>
                     <div className="flex flex-wrap gap-1.5">
                       <Chip
@@ -471,8 +469,8 @@ export function BrowseFilterSheet({
                 </div>
               )}
 
-              <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
-                <div className="space-y-4">
+              <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+                <div className="space-y-3.5">
                   {tab === "images" && (
                     <Section title={t("browse.filter.media")}>
                       <div className="flex flex-wrap gap-1.5">
@@ -573,7 +571,7 @@ export function BrowseFilterSheet({
                   </Section>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <Section
                     title={t("browse.filter.baseModel")}
                     count={baseValues.length}
@@ -607,7 +605,7 @@ export function BrowseFilterSheet({
               </div>
             </div>
 
-            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line-soft px-5 py-3">
+            <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-line-soft px-5 py-2.5">
               <button
                 type="button"
                 onClick={onReset}
