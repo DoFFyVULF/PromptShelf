@@ -844,6 +844,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                       <CivitaiLinkButton
                         url={card.source_url}
                         label={t("detail.civitaiPage")}
+                        boundaryRef={panelRef}
                         onOpenInApp={onOpenModelInApp}
                         onOpenInBrowser={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
                       />

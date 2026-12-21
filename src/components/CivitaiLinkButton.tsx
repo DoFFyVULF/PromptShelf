@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Compass, ExternalLink } from "lucide-react";
@@ -11,12 +15,37 @@ const MENU_W = 212;
 /** Two 34px rows + 4px padding + 1px border each side. */
 const MENU_H = 80;
 const MENU_H_SINGLE = 48;
+/** Keep the bubble this far inside the confining panel so its rounded
+ *  corners never tuck under the panel's own radius. */
+const PANEL_EDGE = 12;
+const VIEWPORT_EDGE = 8;
+const ANCHOR_GAP = 7;
+
+interface MenuBox {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number | null;
+  up: boolean;
+  ready: boolean;
+}
+
+const INITIAL_BOX: MenuBox = {
+  left: 0,
+  top: 0,
+  width: MENU_W,
+  maxHeight: null,
+  up: false,
+  ready: false,
+};
 
 interface CivitaiLinkButtonProps {
   /** CivitAI page behind the card/lora. */
   url: string;
   /** Trigger label, also used as the menu's accessible name. */
   label: string;
+  /** Panel the chooser must stay inside (falls back to the viewport). */
+  boundaryRef?: RefObject<HTMLElement>;
   /** Opens the model card inside the app (stacked over the shelf). */
   onOpenInApp: (url: string) => void;
   /** Opens the page in the system browser. */
@@ -31,7 +60,13 @@ interface CivitaiLinkButtonProps {
  * <body> and anchored to the link, flipping above when the panel leaves no
  * room below.
  */
-export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: CivitaiLinkButtonProps) {
+export function CivitaiLinkButton({
+  url,
+  label,
+  boundaryRef,
+  onOpenInApp,
+  onOpenInBrowser,
+}: CivitaiLinkButtonProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion();
   const canOpenInApp =
@@ -45,7 +80,7 @@ export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: 
   const closedAt = useRef(0);
   /** Which row receives focus when the menu opens from the keyboard. */
   const openFocus = useRef<"first" | "last">("first");
-  const [box, setBox] = useState({ left: 0, top: 0, bottom: 0, up: false });
+  const [box, setBox] = useState<MenuBox>(INITIAL_BOX);
 
   const measure = useCallback(() => {
     const el = anchorRef.current;
@@ -54,20 +89,58 @@ export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: 
       setOpen(false);
       return;
     }
+
+    // Confine to the host panel when there is one, and always to the viewport.
+    let left = VIEWPORT_EDGE;
+    let right = window.innerWidth - VIEWPORT_EDGE;
+    let top = VIEWPORT_EDGE;
+    let bottom = window.innerHeight - VIEWPORT_EDGE;
+    const boundary = boundaryRef?.current;
+    if (boundary && boundary.isConnected) {
+      const b = boundary.getBoundingClientRect();
+      left = Math.max(left, b.left + PANEL_EDGE);
+      right = Math.min(right, b.right - PANEL_EDGE);
+      top = Math.max(top, b.top + PANEL_EDGE);
+      bottom = Math.min(bottom, b.bottom - PANEL_EDGE);
+    }
+
+    const width = Math.max(0, Math.min(MENU_W, right - left));
     const r = el.getBoundingClientRect();
-    const menuH = canOpenInApp ? MENU_H : MENU_H_SINGLE;
-    const below = window.innerHeight - r.bottom - 10;
-    const above = r.top - 10;
-    setBox({
-      left: Math.max(8, Math.min(r.left, window.innerWidth - MENU_W - 8)),
-      top: r.bottom + 7,
-      bottom: window.innerHeight - r.top + 7,
-      up: below < menuH && above > below,
-    });
-  }, [canOpenInApp]);
+    const contentH = canOpenInApp ? MENU_H : MENU_H_SINGLE;
+
+    const spaceBelow = bottom - (r.bottom + ANCHOR_GAP);
+    const spaceAbove = r.top - ANCHOR_GAP - top;
+
+    let up: boolean;
+    if (spaceBelow >= contentH) up = false;
+    else if (spaceAbove >= contentH) up = true;
+    else up = spaceAbove > spaceBelow;
+
+    const space = Math.max(0, up ? spaceAbove : spaceBelow);
+    const maxHeight = space < contentH ? space : null;
+    const usedH = maxHeight ?? contentH;
+
+    const y = up ? r.top - ANCHOR_GAP - usedH : r.bottom + ANCHOR_GAP;
+    const clampedY = Math.min(Math.max(y, top), Math.max(top, bottom - usedH));
+    const clampedX = Math.min(Math.max(r.left, left), Math.max(left, right - width));
+
+    setBox((prev) =>
+      prev.left === clampedX &&
+      prev.top === clampedY &&
+      prev.width === width &&
+      prev.maxHeight === maxHeight &&
+      prev.up === up &&
+      prev.ready
+        ? prev
+        : { left: clampedX, top: clampedY, width, maxHeight, up, ready: true }
+    );
+  }, [canOpenInApp, boundaryRef]);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setBox(INITIAL_BOX);
+      return;
+    }
     measure();
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
@@ -200,12 +273,14 @@ export function CivitaiLinkButton({ url, label, onOpenInApp, onOpenInBrowser }: 
                 style={{
                   position: "fixed",
                   left: box.left,
-                  width: MENU_W,
+                  top: box.top,
+                  width: box.width,
+                  maxHeight: box.maxHeight ?? undefined,
                   zIndex: 130,
                   transformOrigin: box.up ? "bottom left" : "top left",
-                  ...(box.up ? { bottom: box.bottom } : { top: box.top }),
+                  visibility: box.ready ? undefined : "hidden",
                 }}
-                className="overflow-hidden rounded-card border border-hairline bg-card/95 p-1 shadow-tile-hover backdrop-blur-xl"
+                className="overflow-x-hidden overflow-y-auto overscroll-contain rounded-card border border-hairline bg-card/95 p-1 shadow-tile-hover backdrop-blur-xl"
               >
                 {canOpenInApp && (
                   <ChoiceRow

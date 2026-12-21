@@ -129,6 +129,8 @@ export function LoraDetail({
   const [armImage, setArmImage] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
   const [adding, setAdding] = useState(0);
+  /** Dialog panel the CivitAI chooser is confined to. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   // ---------------------------------------------------------------- edit mode
   const [editing, setEditing] = useState(false);
@@ -415,6 +417,7 @@ export function LoraDetail({
       )}
 
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         style={{ width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
@@ -732,6 +735,7 @@ export function LoraDetail({
                       <CivitaiLinkButton
                         url={lora.source_url}
                         label={t("lora.civitaiPage")}
+                        boundaryRef={panelRef}
                         onOpenInApp={onOpenModelInApp}
                         onOpenInBrowser={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
                       />
