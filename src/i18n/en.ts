@@ -34,6 +34,8 @@ export const en = {
   "nav.settings": "Settings",
   "nav.language": "Language",
   "nav.scrollTop": "Back to top",
+  "scrollbar.label": "Scroll position",
+  "scrollbar.value": "Scroll position {percent}%",
 
   "sort.label": "Sort",
   "sort.newest": "Newest first",

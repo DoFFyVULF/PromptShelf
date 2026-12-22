@@ -36,6 +36,8 @@ export const ru: Record<DictKey, string> = {
   "nav.settings": "Настройки",
   "nav.language": "Язык",
   "nav.scrollTop": "Наверх",
+  "scrollbar.label": "Позиция прокрутки",
+  "scrollbar.value": "Позиция прокрутки {percent}%",
 
   "sort.label": "Сортировка",
   "sort.newest": "Сначала новые",
