@@ -31,6 +31,7 @@ import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
 import { CivitaiLinkButton } from "./CivitaiLinkButton";
 import { LoraMenu, resKindLabel } from "./LoraMenu";
+import { WorkflowMenu } from "./WorkflowMenu";
 import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { PromptPager } from "./PromptPager";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
@@ -82,6 +83,8 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   const [zoom, setZoom] = useState(false);
   /** Open lora action bubble: the chip it anchors to. */
   const [loraMenu, setLoraMenu] = useState<{ lora: LoraItem; anchor: HTMLElement } | null>(null);
+  /** Open workflow dropdown: the "Open" button it anchors to. */
+  const [workflowMenu, setWorkflowMenu] = useState<{ anchor: HTMLElement } | null>(null);
   /** Dialog panel the lora bubble is confined to. */
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [workflowSaving, setWorkflowSaving] = useState(false);
@@ -136,6 +139,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     setArmImage(null);
     setZoom(false);
     setLoraMenu(null);
+    setWorkflowMenu(null);
     setWorkflowSaving(false);
     setEditing(false);
     setSaving(false);
@@ -155,6 +159,13 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     if (suspended) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (workflowMenu) {
+        // the dropdown owns Esc first (its own capture listener dismisses it)
+        e.preventDefault();
+        e.stopPropagation();
+        setWorkflowMenu(null);
+        return;
+      }
       if (loraMenu) {
         // the bubble owns Esc first (its own capture listener dismisses it)
         e.preventDefault();
@@ -186,7 +197,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [zoom, editing, loraMenu, suspended]);
+  }, [zoom, editing, loraMenu, workflowMenu, suspended]);
 
   const startEdit = useCallback(() => {
     setPrompt(card.prompt);
@@ -318,6 +329,18 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     if (!p) return;
     api.revealFile(p).catch(() => toast(t("toast.error"), "error"));
   }, [card.workflow?.saved_file, t, toast]);
+
+  /** Pushes the saved JSON into the local ComfyUI and opens it as a tab. */
+  const openInComfy = useCallback(() => {
+    if (!card.workflow?.saved_file) return;
+    api
+      .openWorkflowInComfy(card.id)
+      .then(() => toast(t("detail.workflow.openedInComfy")))
+      .catch((e) => {
+        if (String(e).includes("COMFYUI_NOT_RUNNING")) toast(t("detail.workflow.notRunning"), "error");
+        else toast(t("toast.error"), "error");
+      });
+  }, [card.id, card.workflow?.saved_file, t, toast]);
 
   const saveWorkflow = useCallback(async () => {
     if (!card.workflow) return;
@@ -669,7 +692,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                   translateLang={translateLang}
                   onOpenSettings={onOpenSettings}
                   onDisplayedPrompt={handleDisplayedPrompt}
-                  keyboardDisabled={suspended || zoom || loraMenu !== null}
+                  keyboardDisabled={suspended || zoom || loraMenu !== null || workflowMenu !== null}
                 />
 
                 {card.negative_prompt && (
@@ -787,23 +810,40 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                         </div>
                         <motion.button
                           type="button"
-                          onClick={savedFile ? openSavedFolder : saveWorkflow}
+                          onClick={(e) => {
+                            if (savedFile) {
+                              const anchor = e.currentTarget;
+                              setWorkflowMenu((cur) => (cur ? null : { anchor }));
+                            } else {
+                              saveWorkflow();
+                            }
+                          }}
                           disabled={workflowSaving}
-                          title={savedFile ?? t("detail.workflow.download")}
-                          aria-label={savedFile ?? t("detail.workflow.download")}
+                          title={savedFile ? t("detail.workflow.open") : t("detail.workflow.download")}
+                          aria-label={savedFile ? t("detail.workflow.open") : t("detail.workflow.download")}
+                          aria-haspopup={savedFile ? "menu" : undefined}
+                          aria-expanded={savedFile ? workflowMenu !== null : undefined}
                           initial={false}
                           whileTap={reduceMotion ? undefined : { scale: 0.95 }}
                           transition={{ type: "spring", visualDuration: 0.2, bounce: 0 }}
-                          className="press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-card pr-2.5 pl-2 text-[11.5px] font-medium text-ink transition-colors hover:border-line-hover disabled:cursor-default disabled:opacity-60"
+                          className={`press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border bg-card pr-2.5 pl-2 text-[11.5px] font-medium text-ink transition-colors disabled:cursor-default disabled:opacity-60 ${
+                            savedFile && workflowMenu ? "border-line-active" : "border-hairline hover:border-line-hover"
+                          }`}
                         >
                           {workflowSaving ? (
                             <Loader2 size={12.5} className="spin" />
                           ) : savedFile ? (
-                            <Check size={12.5} className="text-leaf-icon" />
+                            <ExternalLink size={12} className="text-muted" />
                           ) : (
                             <Download size={12.5} className="text-muted" />
                           )}
-                          <span>{savedFile ? t("detail.workflow.openFolder") : t("detail.workflow.downloadShort")}</span>
+                          <span>{savedFile ? t("detail.workflow.open") : t("detail.workflow.downloadShort")}</span>
+                          {savedFile && (
+                            <ChevronDown
+                              size={11}
+                              className={`opacity-55 transition-transform duration-200 ${workflowMenu ? "rotate-180" : ""}`}
+                            />
+                          )}
                         </motion.button>
                       </div>
                       {card.workflow.node_types.length > 0 && (
@@ -976,6 +1016,16 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
         }}
         onOpenInApp={onOpenModelInApp}
         onOpenPage={(url) => void api.openUrl(url).catch(() => toast(t("toast.error"), "error"))}
+      />
+
+      {/* workflow "Open" dropdown: ComfyUI or the Workflows folder, kept inside the dialog */}
+      {workflowMenu && <div className="fixed inset-0 z-[125]" onMouseDown={() => setWorkflowMenu(null)} aria-hidden />}
+      <WorkflowMenu
+        menu={workflowMenu}
+        boundaryRef={panelRef}
+        onClose={() => setWorkflowMenu(null)}
+        onOpenInComfy={openInComfy}
+        onOpenFolder={openSavedFolder}
       />
 
       {zoom && main && (
