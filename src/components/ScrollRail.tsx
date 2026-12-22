@@ -26,6 +26,7 @@ interface Metrics {
   travel: number;
   offset: number;
   percent: number;
+  tipFits: boolean;
 }
 
 const EMPTY_METRICS: Metrics = {
@@ -36,6 +37,7 @@ const EMPTY_METRICS: Metrics = {
   travel: 0,
   offset: 0,
   percent: 0,
+  tipFits: false,
 };
 
 interface ScrollRailProps {
@@ -178,7 +180,8 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
         !prev.overflow ||
         prev.thumbHeight !== thumbHeight ||
         prev.maxScroll !== maxScroll ||
-        prev.trackHeight !== trackHeight;
+        prev.trackHeight !== trackHeight ||
+        prev.tipFits !== tipFits;
 
       metrics = {
         overflow: true,
@@ -188,13 +191,16 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
         travel,
         offset,
         percent,
+        tipFits,
       };
 
-      rail.dataset.ready = "true";
-      rail.dataset.tip = tipFits ? "true" : "false";
-      rail.removeAttribute("aria-hidden");
-      thumb.tabIndex = 0;
-      thumb.style.height = `${thumbHeight}px`;
+      if (shapeChanged) {
+        rail.dataset.ready = "true";
+        rail.dataset.tip = tipFits ? "true" : "false";
+        rail.removeAttribute("aria-hidden");
+        thumb.tabIndex = 0;
+        thumb.style.height = `${thumbHeight}px`;
+      }
       thumb.style.transform = `translate3d(-50%, ${offset.toFixed(2)}px, 0)`;
       tip.style.top = `${tipTop}px`;
 
@@ -298,7 +304,7 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
         try {
           el.setPointerCapture(event.pointerId);
         } catch {
-          /* capture is a nicety; window-level move handling still works */
+          /* capture is a nicety; dragging still works inside the feed */
         }
         syncState();
         return;
