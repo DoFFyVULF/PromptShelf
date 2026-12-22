@@ -235,6 +235,7 @@ export const ru: Record<DictKey, string> = {
   "detail.workflow.openInComfy": "Открыть в ComfyUI",
   "detail.workflow.openFolder": "Открыть папку",
   "detail.workflow.notRunning": "ComfyUI не запущен",
+  "detail.workflow.openFailed": "Не удалось открыть воркфлоу в ComfyUI",
   "detail.workflow.openedInComfy": "Открыто в ComfyUI",
   "detail.workflow.saved": "Воркфлоу сохранён в Workflows",
   "detail.workflow.savedShort": "Готово",

@@ -337,8 +337,11 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
       .openWorkflowInComfy(card.id)
       .then(() => toast(t("detail.workflow.openedInComfy")))
       .catch((e) => {
-        if (String(e).includes("COMFYUI_NOT_RUNNING")) toast(t("detail.workflow.notRunning"), "error");
-        else toast(t("toast.error"), "error");
+        const code = String(e);
+        if (code.includes("COMFYUI_NOT_RUNNING")) toast(t("detail.workflow.notRunning"), "error");
+        else if (code.includes("COMFYUI_") || code.includes("WORKFLOW_")) {
+          toast(t("detail.workflow.openFailed"), "error");
+        } else toast(t("toast.error"), "error");
       });
   }, [card.id, card.workflow?.saved_file, t, toast]);
 

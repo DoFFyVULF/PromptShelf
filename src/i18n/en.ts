@@ -233,6 +233,7 @@ export const en = {
   "detail.workflow.openInComfy": "Open in ComfyUI",
   "detail.workflow.openFolder": "Open folder",
   "detail.workflow.notRunning": "ComfyUI is not running",
+  "detail.workflow.openFailed": "Couldn't open workflow in ComfyUI",
   "detail.workflow.openedInComfy": "Opened in ComfyUI",
   "detail.workflow.saved": "Workflow saved to Workflows",
   "detail.workflow.savedShort": "Saved",
