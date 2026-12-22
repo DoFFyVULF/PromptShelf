@@ -60,6 +60,7 @@ import { GroupsPanel } from "./components/GroupsPanel";
 import { ConfirmDeleteButton } from "./components/ConfirmDeleteButton";
 import { TagsDialog } from "./components/TagsDialog";
 import { ToastProvider, useToast } from "./components/Toasts";
+import { ScrollRail } from "./components/ScrollRail";
 import { ScrollTopButton } from "./components/ScrollTopButton";
 import { DuplicateDialog } from "./components/DuplicateDialog";
 import { MissingPromptDialog } from "./components/MissingPromptDialog";
@@ -2275,11 +2276,13 @@ function Shell() {
         lora={mode === "lora"}
       />
 
-      <main
-        ref={scrollRef}
-        style={{ overflowAnchor: "none", scrollbarGutter: "stable" }}
-        className="relative min-h-0 flex-1 overflow-y-auto"
-      >
+      <div className="relative min-h-0 flex-1">
+        <main
+          ref={scrollRef}
+          id="shelf-scroll"
+          style={{ overflowAnchor: "none" }}
+          className="scroll-hidden scroll-rail-host relative h-full overflow-y-auto"
+        >
         {loading && activeCards.length === 0 ? (
           <BootLoader />
         ) : loadError && activeCards.length === 0 ? (
@@ -2397,7 +2400,9 @@ function Shell() {
             )}
           </AnimatePresence>
         )}
-      </main>
+        </main>
+        <ScrollRail containerRef={scrollRef} />
+      </div>
 
       <ScrollTopButton containerRef={scrollRef} />
 

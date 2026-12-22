@@ -58,11 +58,8 @@ import {
   type BrowseFilterOptions,
   type BrowseFilterValues,
 } from "./BrowseFilterSheet";
-import {
-  CivitaiDetail,
-  type BrowseAddState,
-  type BrowseTarget,
-} from "./CivitaiDetail";
+import { CivitaiDetail, type BrowseAddState, type BrowseTarget } from "./CivitaiDetail";
+import { ScrollRail } from "./ScrollRail";
 
 interface CivitaiBrowserProps {
   /** Tag search to start with when handed over from a card's tag chip. */
@@ -1805,12 +1802,14 @@ export function CivitaiBrowser({
         </div>
       </header>
 
-      <div
-        ref={scrollRef}
-        className={`relative min-h-0 flex-1 overscroll-contain ${
-          selected ? "overflow-hidden" : "overflow-y-auto"
-        }`}
-      >
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          id="explore-scroll"
+          className={`scroll-hidden scroll-rail-host relative h-full overscroll-contain ${
+            selected ? "overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
         <div className="px-4 pt-4 pb-16">
           {error ? (
             <div className="flex min-h-[52vh] flex-col items-center justify-center gap-3 text-center">
@@ -2023,6 +2022,8 @@ export function CivitaiBrowser({
             />
           )}
         </AnimatePresence>
+        </div>
+        {!selected && <ScrollRail containerRef={scrollRef} />}
       </div>
 
       <BrowseFilterSheet
