@@ -2,6 +2,7 @@ mod account;
 mod browse;
 mod cards;
 mod civitai;
+mod comfyui;
 mod dedup;
 mod downloads;
 mod group_style;
@@ -75,6 +76,7 @@ pub fn run() {
             civitai::civitai_source_key,
             civitai::civitai_download,
             civitai::civitai_workflow_save,
+            comfyui::comfyui_open_workflow,
             loras::list_loras,
             loras::get_lora,
             loras::delete_lora_file,
