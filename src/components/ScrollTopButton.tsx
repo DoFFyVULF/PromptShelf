@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
 import { ArrowUp } from "lucide-react";
 import { useI18n } from "../i18n";
+import { scrollToTop } from "../lib/smoothScroll";
 
 // the app-wide Apple curve (styles.css --ease-apple)
 const EASE_APPLE: [number, number, number, number] = [0.32, 0.72, 0, 1];
@@ -32,9 +33,7 @@ export function ScrollTopButton({ containerRef }: ScrollTopButtonProps) {
   useMotionValueEvent(scrollY, "change", () => setVisible(deepEnough()));
 
   const toTop = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    el.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+    scrollToTop(containerRef.current, !prefersReduced);
   }, [containerRef, prefersReduced]);
 
   return (

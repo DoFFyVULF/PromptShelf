@@ -84,7 +84,14 @@ import {
 } from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
-import { setSmoothScrollEnabled, useSmoothScrollEnabled } from "./lib/smoothScroll";
+import {
+  jumpScroll,
+  resetSmoothScroll,
+  scrollToTop,
+  setSmoothScrollEnabled,
+  useSmoothScroll,
+  useSmoothScrollEnabled,
+} from "./lib/smoothScroll";
 
 // CivitAI links for clipboard auto-import, mirroring the Rust link parsers:
 // image/post links feed the prompt shelf, model links the lora shelf. The
@@ -178,12 +185,14 @@ function holdView(container: HTMLElement | null, fn: () => void) {
   const keep =
     active instanceof HTMLElement && active !== document.body ? active : null;
   const top = container?.scrollTop ?? 0;
+  // Stop any in-flight smooth motion first so it cannot fight the restore.
+  resetSmoothScroll(container);
   keep?.blur();
   fn();
   requestAnimationFrame(() => {
     if (keep?.isConnected) keep.focus({ preventScroll: true });
     if (container && Math.abs(container.scrollTop - top) > 1) {
-      container.scrollTop = top;
+      jumpScroll(container, top);
     }
   });
 }
@@ -421,6 +430,9 @@ function Shell() {
 
   // refs for stable listeners
   const scrollRef = useRef<HTMLElement | null>(null);
+  // Lenis drives the shelf scroller while the toggle is on; it detaches while
+  // Explore is on screen so the two feeds never share an instance.
+  useSmoothScroll(scrollRef, view === "shelf");
   // the shelf's unpinned ordering, kept as the home slot of every card and lora
   const cardOrderRef = useRef<ShelfOrder>(new Map());
   const loraOrderRef = useRef<ShelfOrder>(new Map());
@@ -815,7 +827,7 @@ function Shell() {
     setQuery("");
     setDebouncedQ("");
     setDetailId(null);
-    scrollRef.current?.scrollTo({ top: 0 });
+    scrollToTop(scrollRef.current);
   }, []);
 
   const navDetail = useCallback((dir: 1 | -1) => {
@@ -856,7 +868,7 @@ function Shell() {
     setQuery("");
     setDebouncedQ("");
     setLoraDetailId(null);
-    scrollRef.current?.scrollTo({ top: 0 });
+    scrollToTop(scrollRef.current);
   }, []);
 
   const navLoraDetail = useCallback(

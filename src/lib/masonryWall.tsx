@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { jumpScroll } from "./smoothScroll";
 
 /**
  * The Explore wall: columns of image tiles, each one as tall as its cover
@@ -237,7 +238,7 @@ export function useMasonryWall({
     const scroller = scrollRef.current ?? findScrollParent(containerRef.current);
     if (scroller) {
       const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      if (scroller.scrollTop > max) scroller.scrollTop = max;
+      if (scroller.scrollTop > max) jumpScroll(scroller, max);
     }
     const next = computeVisible();
     setVisible((prev) => (sameTiles(prev, next) ? prev : next));

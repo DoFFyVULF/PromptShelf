@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
+import { jumpScroll } from "./smoothScroll";
 
 /** Same geometry as the shelf grid: `repeat(auto-fill, minmax(236px, 1fr))`. */
 export const GRID_MIN_COLUMN = 236;
@@ -193,7 +194,7 @@ export function useVirtualGrid({
           scroller.scrollTop;
         const rowTop = containerTop + (offsetsRef.current[index] ?? 0);
         if (rowTop < scroller.scrollTop) {
-          scroller.scrollTop += height - prev;
+          jumpScroll(scroller, scroller.scrollTop + height - prev);
         }
       }
       setVersion((v) => v + 1);
@@ -255,7 +256,7 @@ export function useVirtualGrid({
       scrollRef.current ?? findScrollParent(containerRef.current);
     if (scroller) {
       const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      if (scroller.scrollTop > max) scroller.scrollTop = max;
+      if (scroller.scrollTop > max) jumpScroll(scroller, max);
     }
     const next = computeRange();
     setRange((prev) =>
