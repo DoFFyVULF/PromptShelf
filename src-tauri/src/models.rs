@@ -264,6 +264,10 @@ pub struct LoraDetail {
     /// Absolute path of the installed model file backing `downloaded`; `None`
     /// when no installed copy is on disk.
     pub downloaded_path: Option<String>,
+    /// User-supplied model file path for a lora downloaded outside the app.
+    /// Empty when none was linked; kept even if the file later moves away so
+    /// the edit form can show and fix it.
+    pub file_path: String,
 }
 
 #[derive(Deserialize)]
@@ -297,7 +301,7 @@ pub struct NewLoraInput {
     pub source_key: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct UpdateLoraInput {
     pub id: String,
     pub name: String,
@@ -317,6 +321,9 @@ pub struct UpdateLoraInput {
     pub rating: i64,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Manual model file path ("" clears it). Must point to an existing file.
+    #[serde(default)]
+    pub file_path: String,
 }
 
 /// The result of importing a CivitAI *model* (LoRA) page: everything the

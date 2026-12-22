@@ -83,6 +83,17 @@ fn abs(dir: &Path, rel_path: &str) -> String {
     dir.join(rel_path).to_string_lossy().into_owned()
 }
 
+/// Resolves the model file behind a shelf lora: a user-linked path wins while
+/// the file exists, otherwise fall back to the CivitAI download record for its
+/// origin key. Manual loras without a linked file resolve to `None`.
+fn lora_model_file(dir: &Path, source_key: &str, file_path: &str) -> Option<String> {
+    let manual = file_path.trim();
+    if !manual.is_empty() && Path::new(manual).is_file() {
+        return Some(manual.to_string());
+    }
+    crate::downloads::downloaded_path_for_key(dir, source_key)
+}
+
 /// `civitai:model:<id>` / `civitai:model:<id>:<version>` → the CivitAI page
 /// link behind the source key (pinned to the version when one is known).
 /// Manual loras (no import origin) stay empty — the detail card then hides the
@@ -208,11 +219,12 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
     store::default_lora_group_id(&conn)?;
 
     let (tail, vals) = build_filter_sql(filter);
-    // Columns: 0..=9 lora fields, 10..=16 cover image, 17 group, 18 origin, 19 pinned.
+    // Columns: 0..=9 lora fields, 10..=16 cover image, 17 group, 18 origin,
+    // 19 pinned, 20 manual file path.
     let sql = format!(
         "SELECT c.id, c.name, c.base_model, c.published_at, c.primary_tag, c.trigger_words, c.rating, c.created_at, c.updated_at, c.cover_image_id,
                 cv.id, cv.file, cv.thumb, cv.original, cv.width, cv.height, cv.bytes,
-                c.group_id, c.source_key, c.pinned
+                c.group_id, c.source_key, c.pinned, c.file_path
          FROM loras c
          LEFT JOIN lora_images cv ON cv.lora_id = c.id
            AND cv.id = COALESCE(c.cover_image_id,
@@ -241,6 +253,10 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
             };
             let trigger_raw: String = r.get(5)?;
             let source_key = r.get::<_, Option<String>>(18)?.unwrap_or_default();
+            let file_path = r.get::<_, Option<String>>(20)?.unwrap_or_default();
+            let manual = file_path.trim();
+            let downloaded = (!manual.is_empty() && Path::new(manual).is_file())
+                || crate::downloads::installed_path_for(&installed, &source_key).is_some();
             Ok(LoraSummary {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -256,7 +272,7 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
                 cover,
                 group_id: r.get::<_, Option<String>>(17)?.unwrap_or_default(),
                 pinned: r.get::<_, i64>(19)? != 0,
-                downloaded: crate::downloads::installed_path_for(&installed, &source_key).is_some(),
+                downloaded,
             })
         })
         .map_err(es)?;
@@ -292,16 +308,18 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
     let conn = store::open(dir)?;
 
     let mut source_key = String::new();
+    let mut manual_path = String::new();
     let mut lora = conn
         .query_row(
             "SELECT id, name, base_model, published_at, usage_tips, trigger_words, description,
-                    primary_tag, note, rating, created_at, updated_at, group_id, source_key
+                    primary_tag, note, rating, created_at, updated_at, group_id, source_key, file_path
              FROM loras WHERE id = ?1",
             params![id],
             |r| {
                 let usage_raw: String = r.get(4)?;
                 let trigger_raw: String = r.get(5)?;
                 source_key = r.get::<_, Option<String>>(13)?.unwrap_or_default();
+                manual_path = r.get::<_, Option<String>>(14)?.unwrap_or_default();
                 Ok(LoraDetail {
                     id: r.get(0)?,
                     name: r.get(1)?,
@@ -322,11 +340,13 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     cover: None,
                     downloaded: false,
                     downloaded_path: None,
+                    file_path: String::new(),
                 })
             },
         )
         .map_err(|e| format!("lora not found: {e}"))?;
-    let downloaded_path = crate::downloads::downloaded_path_for_key(dir, &source_key);
+    lora.file_path = manual_path;
+    let downloaded_path = lora_model_file(dir, &source_key, &lora.file_path);
     lora.downloaded = downloaded_path.is_some();
     lora.downloaded_path = downloaded_path;
     if lora.group_id.is_empty() {
@@ -483,14 +503,29 @@ pub fn update_lora_inner(dir: &Path, input: UpdateLoraInput) -> Result<LoraDetai
         .filter(|s| !s.is_empty() && s.len() <= 48)
         .map(|s| s.to_string());
     let note = input.note.trim().to_string();
+    let file_path = input.file_path.trim().to_string();
+    if file_path.len() > 4096 {
+        return Err("LORA_FILE_PATH_TOO_LONG".to_string());
+    }
+    // Validate only a newly entered path: an already-linked file that moved
+    // away must not block saving unrelated edits, and the edit form shows it.
+    let previous_path: Option<String> = conn
+        .query_row("SELECT file_path FROM loras WHERE id = ?1", params![input.id], |r| r.get(0))
+        .optional()
+        .map_err(es)?
+        .flatten();
+    let unchanged = previous_path.as_deref().map(str::trim).unwrap_or_default() == file_path;
+    if !file_path.is_empty() && !unchanged && !Path::new(&file_path).is_file() {
+        return Err("LORA_FILE_NOT_FOUND".to_string());
+    }
 
     let n = conn
         .execute(
             "UPDATE loras SET name = ?1, base_model = ?2, usage_tips = ?3, trigger_words = ?4,
                               description = ?5, primary_tag = ?6, note = ?7, rating = ?8,
-                              text_hash = ?9, updated_at = ?10
-             WHERE id = ?11",
-            params![name, base_model, usage_tips, trigger_words, description, primary_tag, note, rating, dedup::text_fingerprint(&name), now(), input.id],
+                              text_hash = ?9, updated_at = ?10, file_path = ?11
+             WHERE id = ?12",
+            params![name, base_model, usage_tips, trigger_words, description, primary_tag, note, rating, dedup::text_fingerprint(&name), now(), file_path, input.id],
         )
         .map_err(es)?;
     if n == 0 {
@@ -885,14 +920,23 @@ pub fn get_lora(state: tauri::State<'_, crate::AppState>, id: String) -> Result<
     get_lora_inner(&state.dir, &id)
 }
 
-/// Resolves the installed model file path behind a shelf lora.
+/// Resolves the model file path behind a shelf lora: a manually linked file
+/// first, then the installed CivitAI download for its origin.
 pub fn lora_file_path_inner(dir: &Path, id: &str) -> Result<String, String> {
     let conn = store::open(dir)?;
-    let source_key: Option<String> = conn
-        .query_row("SELECT source_key FROM loras WHERE id = ?1", params![id], |r| r.get(0))
+    let (source_key, file_path): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT source_key, file_path FROM loras WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .map_err(|e| format!("lora not found: {e}"))?;
-    crate::downloads::downloaded_path_for_key(dir, &source_key.unwrap_or_default())
-        .ok_or_else(|| "LORA_FILE_NOT_FOUND".to_string())
+    lora_model_file(
+        dir,
+        &source_key.unwrap_or_default(),
+        &file_path.unwrap_or_default(),
+    )
+    .ok_or_else(|| "LORA_FILE_NOT_FOUND".to_string())
 }
 
 /// Deletes the installed model file behind a downloaded lora and forgets its
@@ -906,6 +950,12 @@ pub fn delete_lora_file(
 ) -> Result<LoraDetail, String> {
     let path = lora_file_path_inner(&state.dir, &id)?;
     crate::downloads::delete_installed_file(Some(&app), &state.dir, &path)?;
+    // A deleted manual link is forgotten too, otherwise the same missing path
+    // would keep showing up in the edit form.
+    let conn = store::open(&state.dir)?;
+    conn.execute("UPDATE loras SET file_path = NULL WHERE id = ?1", params![id])
+        .map_err(es)?;
+    drop(conn);
     get_lora_inner(&state.dir, &id)
 }
 
@@ -1043,6 +1093,81 @@ mod tests {
         assert_eq!(lora_source_url(""), "");
         assert_eq!(lora_source_url("civitai:model:abc"), "");
         assert_eq!(lora_source_url("civitai:model:2151066:abc"), "");
+    }
+
+    #[test]
+    fn links_manual_model_file_path() {
+        let dir = std::env::temp_dir().join(format!("lora-manual-path-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("my_lora.safetensors");
+        std::fs::write(&model, b"weights").unwrap();
+        let model_path = model.to_string_lossy().into_owned();
+
+        let created = create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Manual lora".into(),
+                base_model: String::new(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: None,
+            },
+        )
+        .unwrap();
+        assert!(!created.downloaded);
+
+        let base_input = UpdateLoraInput {
+            id: created.id.clone(),
+            name: created.name.clone(),
+            base_model: String::new(),
+            usage_tips: vec![],
+            trigger_words: vec![],
+            description: String::new(),
+            primary_tag: None,
+            note: String::new(),
+            rating: 0,
+            tags: vec![],
+            file_path: model_path.clone(),
+        };
+        let updated = update_lora_inner(&dir, UpdateLoraInput { file_path: model_path.clone(), ..base_input.clone() }).unwrap();
+        assert!(updated.downloaded);
+        assert_eq!(updated.downloaded_path.as_deref(), Some(model_path.as_str()));
+        assert_eq!(updated.file_path, model_path);
+        assert_eq!(lora_file_path_inner(&dir, &created.id).unwrap(), model_path);
+
+        let filter = ListFilter {
+            q: None,
+            tags: vec![],
+            match_all_tags: false,
+            min_rating: 0,
+            sort: None,
+            group_id: None,
+        };
+        let listed = list_loras_inner(&dir, &filter).unwrap();
+        assert!(listed.iter().find(|l| l.id == created.id).unwrap().downloaded);
+
+        // A missing path is rejected instead of silently linking nothing.
+        let missing = dir.join("missing.safetensors").to_string_lossy().into_owned();
+        let err = update_lora_inner(&dir, UpdateLoraInput { file_path: missing, ..base_input.clone() })
+            .err()
+            .unwrap();
+        assert_eq!(err, "LORA_FILE_NOT_FOUND");
+
+        // Clearing the path drops the badge again.
+        let cleared = update_lora_inner(&dir, UpdateLoraInput { file_path: String::new(), ..base_input }).unwrap();
+        assert!(!cleared.downloaded);
+        assert_eq!(cleared.downloaded_path, None);
+        assert_eq!(cleared.file_path, "");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS loras (
     cover_image_id TEXT,
     source_key TEXT,
     text_hash TEXT,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    file_path TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_loras_group ON loras(group_id);
 CREATE INDEX IF NOT EXISTS idx_loras_source_key ON loras(source_key) WHERE source_key IS NOT NULL;
@@ -218,7 +219,8 @@ fn ensure_columns(conn: &Connection) -> Result<(), String> {
             .map_err(es)?;
     }
 
-    // The lora shelf mirrors the card schema; only `pinned` was added after v1.
+    // The lora shelf mirrors the card schema; `pinned` and `file_path` were
+    // added after v1.
     let mut stmt = conn.prepare("PRAGMA table_info(loras)").map_err(es)?;
     let lora_names = stmt
         .query_map([], |r| r.get::<_, String>(1))
@@ -228,6 +230,10 @@ fn ensure_columns(conn: &Connection) -> Result<(), String> {
     drop(stmt);
     if !lora_names.iter().any(|n| n == "pinned") {
         conn.execute("ALTER TABLE loras ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(es)?;
+    }
+    if !lora_names.iter().any(|n| n == "file_path") {
+        conn.execute("ALTER TABLE loras ADD COLUMN file_path TEXT", [])
             .map_err(es)?;
     }
 
