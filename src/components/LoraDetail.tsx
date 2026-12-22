@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Cpu,
+  FolderOpen,
   Gauge,
   ImageOff,
   Info,
@@ -143,6 +144,7 @@ export function LoraDetail({
   const [note, setNote] = useState(lora.note ?? "");
   const [rating, setRating] = useState(lora.rating);
   const [tags, setTags] = useState<string[]>(lora.tags);
+  const [filePath, setFilePath] = useState(lora.file_path);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const triggerWords = useMemo(
@@ -171,6 +173,7 @@ export function LoraDetail({
     setNote(lora.note ?? "");
     setRating(lora.rating);
     setTags(lora.tags);
+    setFilePath(lora.file_path);
   }, [lora.id]);
 
   useEffect(() => {
@@ -206,6 +209,7 @@ export function LoraDetail({
     setNote(lora.note ?? "");
     setRating(lora.rating);
     setTags(lora.tags);
+    setFilePath(lora.file_path);
     setEditing(true);
     window.setTimeout(() => nameRef.current?.focus(), 60);
   }, [lora]);
@@ -229,18 +233,33 @@ export function LoraDetail({
         primary_tag: lora.primary_tag,
         note,
         rating,
-        tags
+        tags,
+        file_path: filePath.trim()
       });
       const fresh = await api.getLora(lora.id);
       onChanged(fresh);
       setEditing(false);
       toast(t("toast.updated"));
-    } catch {
-      toast(t("toast.error"), "error");
+    } catch (err) {
+      const message = typeof err === "string" ? err : err instanceof Error ? err.message : "";
+      toast(message.includes("LORA_FILE_NOT_FOUND") ? t("loraeditor.filePath.missing") : t("toast.error"), "error");
     } finally {
       setSaving(false);
     }
-  }, [baseModel, description, lora, name, note, onChanged, rating, tags, t, toast, triggerWords, usageTips]);
+  }, [baseModel, description, filePath, lora, name, note, onChanged, rating, tags, t, toast, triggerWords, usageTips]);
+
+  const chooseLoraFile = useCallback(async () => {
+    try {
+      const picked = await openFileDialog({
+        multiple: false,
+        title: t("loraeditor.filePath.choose"),
+        filters: [{ name: t("loraeditor.filePath.filter"), extensions: ["safetensors", "ckpt", "pt", "pth", "bin"] }]
+      });
+      if (typeof picked === "string") setFilePath(picked);
+    } catch {
+      toast(t("toast.error"), "error");
+    }
+  }, [t, toast]);
 
   const copyText = useCallback(
     async (text: string) => {
@@ -306,7 +325,8 @@ export function LoraDetail({
           primary_tag: lora.primary_tag,
           note: lora.note ?? "",
           rating: v,
-          tags: lora.tags
+          tags: lora.tags,
+          file_path: lora.file_path
         });
         onChanged({ ...lora, rating: v });
       } catch {
@@ -613,6 +633,46 @@ export function LoraDetail({
                       className="field mt-2 select-text"
                     />
                   </div>
+                </section>
+
+                <section>
+                  <label className="t-section block" htmlFor="lora-detail-file">
+                    {t("loraeditor.filePath")}
+                  </label>
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="relative min-w-0 flex-1">
+                      <input
+                        id="lora-detail-file"
+                        type="text"
+                        value={filePath}
+                        onChange={(e) => setFilePath(e.target.value)}
+                        placeholder={t("loraeditor.filePath.placeholder")}
+                        spellCheck={false}
+                        className="field select-text pr-9"
+                      />
+                      {filePath && (
+                        <button
+                          type="button"
+                          aria-label={t("loraeditor.filePath.clear")}
+                          title={t("loraeditor.filePath.clear")}
+                          onClick={() => setFilePath("")}
+                          className="press absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[9px] text-faint transition-colors hover:bg-parchment hover:text-ink"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void chooseLoraFile()}
+                      title={t("loraeditor.filePath.choose")}
+                      className="press flex h-[41px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[12px] border border-hairline bg-card px-3.5 text-[12.5px] font-medium text-action transition-colors hover:border-action/40 hover:bg-action/[0.06]"
+                    >
+                      <FolderOpen size={14} strokeWidth={1.9} />
+                      {t("loraeditor.filePath.browse")}
+                    </button>
+                  </div>
+                  <p className="mt-2 text-[11.5px] leading-relaxed text-faint">{t("loraeditor.filePath.hint")}</p>
                 </section>
 
                 <section>

@@ -546,9 +546,9 @@ export const en = {
   "lora.downloaded.open": "Open",
   "lora.downloaded.openHint": "Show the model file in its folder",
   "lora.downloaded.delete": "Delete",
-  "lora.downloaded.deleteHint": "Delete the model file from the ComfyUI folder",
+  "lora.downloaded.deleteHint": "Delete the model file from disk",
   "lora.downloaded.confirmHint": "Click again to delete the model file",
-  "lora.downloaded.deleted": "Model file deleted from the folder",
+  "lora.downloaded.deleted": "Model file deleted",
 
   "browse.detail.prompt": "Prompt",
   "browse.detail.negative": "Negative prompt",

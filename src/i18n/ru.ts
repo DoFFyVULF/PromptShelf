@@ -546,9 +546,9 @@ export const ru: Record<DictKey, string> = {
   "lora.downloaded.open": "Открыть",
   "lora.downloaded.openHint": "Показать файл модели в папке",
   "lora.downloaded.delete": "Удалить",
-  "lora.downloaded.deleteHint": "Удалить файл модели из папки ComfyUI",
+  "lora.downloaded.deleteHint": "Удалить файл модели с диска",
   "lora.downloaded.confirmHint": "Нажмите ещё раз, чтобы удалить файл модели",
-  "lora.downloaded.deleted": "Файл модели удалён из папки",
+  "lora.downloaded.deleted": "Файл модели удалён",
 
   "browse.detail.prompt": "Промпт",
   "browse.detail.negative": "Негативный промпт",
