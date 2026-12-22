@@ -43,8 +43,18 @@ const ACK_FILE: &str = "promptshelf/_state/ack.json";
 const DESKTOP_ACK_TIMEOUT: Duration = Duration::from_secs(45);
 const DESKTOP_REQUEST_TTL_MS: u64 = 120_000;
 
+/// Executable names used by ComfyUI Desktop on Windows and macOS.
+fn looks_like_desktop_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("comfy desktop")
+        || lower.contains("comfyui desktop")
+        || lower.contains("comfy-desktop")
+        || lower.contains("comfyui-desktop")
+}
+
 #[cfg(windows)]
 mod desktop_window {
+    use super::looks_like_desktop_name;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
@@ -115,14 +125,6 @@ mod desktop_window {
             return None;
         }
         Some(PathBuf::from(OsString::from_wide(&buf[..len as usize])))
-    }
-
-    fn looks_like_desktop_name(name: &str) -> bool {
-        let lower = name.to_lowercase();
-        lower.contains("comfy desktop")
-            || lower.contains("comfyui desktop")
-            || lower.contains("comfy-desktop")
-            || lower.contains("comfyui-desktop")
     }
 
     pub fn is_desktop_process(pid: u32) -> bool {
@@ -320,7 +322,169 @@ mod desktop_window {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS has no window handles, so Desktop is addressed through its process
+/// id: `ps` finds/validates the app, `open` activates it (LaunchServices
+/// delivers a reopen event that brings the ComfyUI window forward), and a
+/// reload is the app's own Cmd+R (View > Reload) sent through System Events.
+#[cfg(target_os = "macos")]
+mod desktop_window {
+    use super::looks_like_desktop_name;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy)]
+    pub struct DesktopWindow {
+        pid: u32,
+    }
+
+    /// `ps -p <pid> -o comm=` returns the full executable path on macOS.
+    fn process_image_path(pid: u32) -> Option<PathBuf> {
+        let output = Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let path = text.trim();
+        if path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path))
+        }
+    }
+
+    /// `/Applications/Comfy Desktop.app/Contents/MacOS/Comfy Desktop` ->
+    /// `/Applications/Comfy Desktop.app`
+    fn app_bundle(path: &Path) -> Option<PathBuf> {
+        path.ancestors()
+            .find(|ancestor| ancestor.extension().and_then(|ext| ext.to_str()) == Some("app"))
+            .map(Path::to_path_buf)
+    }
+
+    pub fn is_desktop_process(pid: u32) -> bool {
+        process_image_path(pid)
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| looks_like_desktop_name(&name.to_string_lossy()))
+            })
+            .unwrap_or(false)
+    }
+
+    fn running_desktop_pid() -> Option<u32> {
+        let output = Command::new("/bin/ps")
+            .args(["-axo", "pid=,comm="])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            let line = line.trim();
+            let Some((pid, comm)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let Ok(pid) = pid.trim().parse::<u32>() else {
+                continue;
+            };
+            let comm = comm.trim();
+            let name = Path::new(comm)
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            if looks_like_desktop_name(&name) && app_bundle(Path::new(comm)).is_some() {
+                return Some(pid);
+            }
+        }
+        None
+    }
+
+    pub fn find(pid: Option<u32>) -> Option<DesktopWindow> {
+        match pid {
+            Some(pid) if is_desktop_process(pid) => Some(DesktopWindow { pid }),
+            Some(_) => None,
+            None => running_desktop_pid().map(|pid| DesktopWindow { pid }),
+        }
+    }
+
+    pub fn focus(window: DesktopWindow) {
+        let bundle = process_image_path(window.pid).and_then(|path| app_bundle(&path));
+        if let Some(bundle) = bundle {
+            let _ = Command::new("/usr/bin/open").arg(bundle).status();
+        } else {
+            let _ = Command::new("/usr/bin/open")
+                .args(["-a", "Comfy Desktop"])
+                .status();
+        }
+    }
+
+    fn common_app_bundles() -> Vec<PathBuf> {
+        let mut roots = vec![PathBuf::from("/Applications")];
+        if let Some(home) = std::env::var_os("HOME") {
+            roots.push(PathBuf::from(home).join("Applications"));
+        }
+        let mut out = Vec::new();
+        for root in roots {
+            for name in [
+                "Comfy Desktop.app",
+                "ComfyUI Desktop.app",
+                "ComfyUI.app",
+                "comfy-desktop.app",
+            ] {
+                out.push(root.join(name));
+            }
+        }
+        out
+    }
+
+    pub fn launch(pid: Option<u32>) -> Option<DesktopWindow> {
+        if let Some(window) = find(pid) {
+            return Some(window);
+        }
+        let bundle = pid
+            .and_then(process_image_path)
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| looks_like_desktop_name(&name.to_string_lossy()))
+                    .unwrap_or(false)
+            })
+            .and_then(|path| app_bundle(&path))
+            .or_else(|| common_app_bundles().into_iter().find(|path| path.is_dir()))?;
+        Command::new("/usr/bin/open").arg(bundle).status().ok()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(window) = find(pid) {
+                return Some(window);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    /// Activates the app and sends Cmd+R (View > Reload). System Events needs
+    /// Accessibility permission; when it is missing osascript exits non-zero
+    /// and the caller falls back to opening ComfyUI in the browser.
+    pub fn reload(window: DesktopWindow) -> bool {
+        focus(window);
+        thread::sleep(Duration::from_millis(300));
+        Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                r#"tell application "System Events" to keystroke "r" using command down"#,
+            ])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod desktop_window {
     #[derive(Clone, Copy)]
     pub struct DesktopWindow;
@@ -923,9 +1087,23 @@ fn open_in_comfy_blocking(dir: &Path, card_id: &str) -> Result<Option<String>, S
     };
     upload_userdata(&agent, port, &userdata_path, &body)?;
 
+    let browser_url = || {
+        let mut query = vec![
+            format!("promptshelf={}", encode_uri_component(&userdata_path)),
+            format!("promptshelf_name={}", encode_uri_component(&display_name)),
+        ];
+        if let Some(path) = &workflow_path {
+            query.push(format!(
+                "promptshelf_workflow={}",
+                encode_uri_component(path)
+            ));
+        }
+        format!("http://127.0.0.1:{port}/?{}", query.join("&"))
+    };
+
     match running.flavor {
         ComfyFlavor::Desktop { pid } => {
-            open_in_desktop(
+            let result = open_in_desktop(
                 &agent,
                 port,
                 pid,
@@ -933,25 +1111,23 @@ fn open_in_comfy_blocking(dir: &Path, card_id: &str) -> Result<Option<String>, S
                 &userdata_path,
                 &display_name,
                 workflow_path.as_deref(),
-            )?;
-            Ok(None)
-        }
-        ComfyFlavor::Portable => {
-            let mut query = vec![
-                format!("promptshelf={}", encode_uri_component(&userdata_path)),
-                format!("promptshelf_name={}", encode_uri_component(&display_name)),
-            ];
-            if let Some(path) = &workflow_path {
-                query.push(format!(
-                    "promptshelf_workflow={}",
-                    encode_uri_component(path)
-                ));
+            );
+            match result {
+                Ok(()) => Ok(None),
+                // The Desktop window could not be reloaded to pick up the
+                // loader extension (e.g. macOS without Automation /
+                // Accessibility permission). A fresh browser tab loads the
+                // already installed extension, so open the workflow there.
+                Err(err)
+                    if err == "COMFYUI_DESKTOP_RELOAD_FAILED"
+                        || err == "COMFYUI_DESKTOP_WINDOW_UNAVAILABLE" =>
+                {
+                    Ok(Some(browser_url()))
+                }
+                Err(err) => Err(err),
             }
-            Ok(Some(format!(
-                "http://127.0.0.1:{port}/?{}",
-                query.join("&")
-            )))
         }
+        ComfyFlavor::Portable => Ok(Some(browser_url())),
     }
 }
 
