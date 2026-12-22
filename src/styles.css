@@ -148,7 +148,7 @@
   /* Custom scroll rail (components/ScrollRail.tsx). Neutral graphite so the
      chrome stays quiet next to the cards; the tooltip borrows the app's
      frosted-pill and emerald "live" language. */
-  --scroll-thumb-rest: #cbcbd0;
+  --scroll-thumb-rest: #c2c2c8;
   --scroll-thumb-hover: #8e8e93;
   --scroll-thumb-active: #3f3f46;
   --scroll-thumb-sheen: rgb(255 255 255 / 0.72);
@@ -323,7 +323,7 @@ body {
   border-radius: 9999px;
   background: var(--scroll-thumb-rest);
   box-shadow: inset 0 1px 0 var(--scroll-thumb-sheen);
-  opacity: 0.62;
+  opacity: 0.82;
   cursor: grab;
   outline: none;
   touch-action: none;
@@ -421,9 +421,9 @@ body {
     transform 0.3s var(--ease-apple);
   will-change: top, transform, opacity;
 }
-.scroll-rail[data-hover="true"] .scroll-rail__tip,
-.scroll-rail[data-drag="true"] .scroll-rail__tip,
-.scroll-rail[data-focus="true"] .scroll-rail__tip {
+.scroll-rail[data-tip="true"][data-hover="true"] .scroll-rail__tip,
+.scroll-rail[data-tip="true"][data-drag="true"] .scroll-rail__tip,
+.scroll-rail[data-tip="true"][data-focus="true"] .scroll-rail__tip {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
 }
@@ -523,7 +523,7 @@ body {
   --color-scroll: #46464b;
   --color-scroll-hover: #7b7b83;
 
-  --scroll-thumb-rest: #4a4a50;
+  --scroll-thumb-rest: #505057;
   --scroll-thumb-hover: #8e8e96;
   --scroll-thumb-active: #d4d4d8;
   --scroll-thumb-sheen: rgb(255 255 255 / 0.16);
@@ -566,7 +566,7 @@ html.dark-gallery {
   --color-action: #2997ff;
   --color-scroll: #3a3a3f;
   --color-scroll-hover: #6f6f77;
-  --scroll-thumb-rest: #3f3f45;
+  --scroll-thumb-rest: #46464d;
   --scroll-thumb-hover: #7f7f88;
   --scroll-thumb-active: #e5e5ea;
   --scroll-rail-fill: rgb(255 255 255 / 0.035);

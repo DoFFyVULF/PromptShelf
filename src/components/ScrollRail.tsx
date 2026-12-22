@@ -78,6 +78,7 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
     thumb.setAttribute("aria-label", t("scrollbar.label"));
 
     let metrics = EMPTY_METRICS;
+    let bounds = el.getBoundingClientRect();
     let frame = 0;
     let idleTimer = 0;
     let dragPointer: number | null = null;
@@ -124,6 +125,7 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
 
     const pointerInZone = (event: PointerEvent) => {
       const rect = el.getBoundingClientRect();
+      bounds = rect;
       return (
         event.clientX >= rect.right - HIT_WIDTH &&
         event.clientX <= rect.right + 1 &&
@@ -167,6 +169,10 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
       const percent = Math.round(maxScroll > 0 ? (scrollTop / maxScroll) * 100 : 0);
       const center = TRACK_INSET + offset + thumbHeight / 2;
       const tipTop = clamp(center - 12, 4, Math.max(4, el.clientHeight - 28));
+      // Near the very bottom a short thumb's readout would land on top of the
+      // back-to-top button. Hide it there instead of parking a stray pill over
+      // the button; the thumb itself still shows the end of the track.
+      const tipFits = center + 12 <= el.clientHeight - 72;
       const prev = metrics;
       const shapeChanged =
         !prev.overflow ||
@@ -185,6 +191,7 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
       };
 
       rail.dataset.ready = "true";
+      rail.dataset.tip = tipFits ? "true" : "false";
       rail.removeAttribute("aria-hidden");
       thumb.tabIndex = 0;
       thumb.style.height = `${thumbHeight}px`;
@@ -243,6 +250,9 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
         el.scrollTop = clamp(next, 0, metrics.maxScroll);
         return;
       }
+      // Most pointer moves happen over cards, far from the right edge. Skip
+      // them without touching layout; only the last stretch needs a hit test.
+      if (!state.hovered && event.clientX < bounds.right - HIT_WIDTH - 16) return;
       if (!metrics.overflow) {
         if (state.hovered || state.overThumb) {
           state.hovered = false;
@@ -391,7 +401,11 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
       syncState();
     };
 
-    const resizeObserver = new ResizeObserver(schedule);
+    const refreshBounds = () => {
+      bounds = el.getBoundingClientRect();
+      schedule();
+    };
+    const resizeObserver = new ResizeObserver(refreshBounds);
     resizeObserver.observe(el);
     resizeObserver.observe(track);
 
@@ -465,6 +479,7 @@ export function ScrollRail({ containerRef }: ScrollRailProps) {
       data-drag="false"
       data-scrolling="false"
       data-focus="false"
+      data-tip="false"
       aria-hidden="true"
     >
       <div ref={trackRef} className="scroll-rail__track" aria-hidden="true">
