@@ -130,6 +130,32 @@ export function resetSmoothScroll(el: HTMLElement | null): void {
 }
 
 /**
+ * Glide a scroll container to an exact offset on the same eased curve as
+ * "back to top". Rides Lenis when it is attached and falls back to native
+ * smooth scrolling; reduced-motion users land on the target immediately.
+ */
+export function scrollToOffset(
+  el: HTMLElement | null,
+  top: number,
+  smooth = true,
+): void {
+  if (!el) return;
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  const target = Math.max(0, Math.min(max, top));
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!smooth || reduce) {
+    jumpScroll(el, target);
+    return;
+  }
+  const lenis = instances.get(el);
+  if (lenis) {
+    lenis.scrollTo(target, { duration: 0.42, easing: easeOutQuart });
+    return;
+  }
+  el.scrollTo({ top: target, behavior: "smooth" });
+}
+
+/**
  * Scroll a feed back to the top. Immediate by default (filter changes, room
  * switches); pass `smooth` for the "back to top" button, which glides on the
  * same eased curve whether Lenis is attached or the browser scrolls natively.
