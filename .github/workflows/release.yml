@@ -65,37 +65,45 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.4**
+            **What's new in v0.3.5**
 
-            **Models install straight into ComfyUI**
+            **Workflows open straight in ComfyUI**
 
-            - A model in Explore now has a **Download to ComfyUI** button. Pick your ComfyUI `models/` folder once in settings → *ComfyUI models*, and the file streams straight into the right subfolder: checkpoints to `checkpoints/`, LoRAs (LoCon, DoRA, LyCORIS) to `loras/`, ControlNet, embeddings, upscalers, VAE, CLIP Vision and diffusion models each to their own folder — and GGUF files always to `unet/`, whatever type Civitai calls them.
-            - Files are written under a `.part` name and renamed only when complete, so ComfyUI never sees a half-written model. **Pause** drops the connection, **Resume** asks the server for the remaining bytes with a Range request, and **Cancel**, **Retry** and **Show in folder** sit on every row.
-            - The **Downloads** popover in the Explore header drops out of the icon with a spring tap and a beat of the arrow. It shows the queue, per-file progress and the last 50 downloads — which survive a restart. Finished rows can be cleared in one go from a hover button on the header; active downloads keep running.
-            - Paid (Buzz) versions can't be downloaded yet, and the app says so plainly. Missing API key, missing folder, unsupported model type and lost connection each get their own message instead of a generic failure.
-            - Turn on **Automatically add downloaded loras to LoraShelf** and a finished LoRA arrives on the shelf with its previews. LoRA cards in Explore then wear a frosted *Downloaded* seal beside the type badge on hover, with a bloom, a self-drawing tick and a halo ring.
+            - A workflow on a detail card now opens a compact menu with **Open in ComfyUI** and **Show in folder** actions.
+            - The saved workflow uploads and opens as a tab inside the **ComfyUI Desktop** window — including on macOS.
+            - API-format and legacy-frontend workflows open through a loader extension, so more files work out of the box.
+            - If a workflow can't be opened, a clear toast explains why instead of failing silently.
 
-            **Pick the exact file you want**
+            **LoRA files, managed in place**
 
-            - The version picker now floats over the model card and has a **search field** for versions and files. Each version nests its files underneath — size, format, a **Primary** marker and every variant — so you can choose a specific quantization or precision without leaving the panel.
-            - Paid versions show their **Buzz price** right on the card, including sale percentages and "until" dates when they apply.
-            - Training and usage tips are read for the selected version: switching versions reloads the previews, the **Training** rows (steps, epochs) and the **Usage tips** spec card — Strength highlighted, Clip skip, VAE, Perception, Precision, Velocity and the rest.
+            - The **Downloaded** badge on a LoRA card expands to list the installed files, with an animated delete on each.
+            - The installed file path is exposed, with a delete-file command right on the card.
+            - Downloads find model files that were moved into subfolders, so links stay alive after reorganising.
+            - The delete confirmation shows a countdown ring and stays white-on-red in the dark theme.
+            - You can link a manually downloaded model file and edit its path in the LoRA detail; the LoRA menu stays inside the card panel.
 
-            **The whole gallery, one click away**
+            **Smooth scrolling, with a custom rail**
 
-            - **Open gallery** turns the preview into an animated gallery built from the version's real image feed, with its own sort, period, media-type filter and **Metadata only** switch (only images published with generation parameters). Filter choices are remembered between openings, and **Back to card** drops you exactly where you left off.
-            - Previews are framed in uniform portrait cards, matching how the site presents them, and the carousel arrows stay reachable at every window size.
+            - A **Lenis** smooth-scroll controller drives PromptShelf, LoraShelf and Explore, with an eased offset helper for jumps.
+            - A **Smooth scrolling** toggle in settings turns it off when you prefer the native feel.
+            - The native scrollbar is replaced by a custom overlay rail on the shelf and Explore; its rest state and tooltip clearance were refined, and redundant frame writes are skipped so an idle rail costs nothing.
 
-            **CivitAI links ask where to go**
+            **Workflow seal on Explore images**
 
-            - A CivitAI link on a **prompt** or LoRA card now opens a compact chooser instead of jumping straight to the browser: **Open in app** shows the model card and gallery stacked over PromptShelf, **Open in browser** hands the page to your system browser. Links that aren't model or image pages still open in the browser directly.
+            - Image feed rows now expose workflow presence, and cards with a workflow show a seal.
+            - Hovering blooms the seal, while the constellation geometry is shared across cards.
+            - Workflow metadata is typed on browse images, and the seal stays static on card hover.
+
+            **Civitai image resources get a menu**
+
+            - Image resources on Civitai now have an action menu.
+            - Model and version titles are shown for image resources, and version-only resource titles are promoted from enrichment.
+            - The resource bubble and chooser stay inside the detail panel instead of spilling out.
 
             **Small things**
 
-            - Drag ghosts on the Explore wall stay fully opaque under WebView2 (its drag-image resize kicks in around 300 px), keep a clear outline and the classic card sizing, and no longer show through the tile they were picked up from.
-            - The Explore filter sheet now accepts several model types at once, and multi-selected base models are sent as repeated query keys so the server reads all of them.
-            - Semantic search results now load their prompts, so a found image opens with its text already in place.
-            - The README, in English and Russian, documents ComfyUI downloads, the model gallery and version picker, usage tips, Buzz prices and the link chooser.
+            - The Explore filter sheet is reworked around model type and tightened to fit the default window.
+            - **Ctrl+Left/Right** flips prompt variants in the detail panel.
 
             ---
 
