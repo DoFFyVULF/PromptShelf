@@ -409,6 +409,8 @@ pub struct AppSettings {
     pub dark_variant: String,
     /// Card language for both shelves: "classic" paper cards or "explore" wall.
     pub card_style: String,
+    /// Inertial wheel scrolling for the main feeds (off → native scroll).
+    pub smooth_scroll: bool,
     /// Whether a CivitAI API key is stored. The key itself never leaves the
     /// backend: it is written through [`SettingsPatch`] and read directly from
     /// SQLite by the HTTP clients.
@@ -438,6 +440,7 @@ pub struct SettingsPatch {
     pub theme: Option<String>,
     pub dark_variant: Option<String>,
     pub card_style: Option<String>,
+    pub smooth_scroll: Option<bool>,
     pub civitai_api_key: Option<String>,
     pub lora_previews: Option<u32>,
     pub update_auto_check: Option<bool>,
@@ -555,6 +558,7 @@ pub fn app_settings_default() -> AppSettings {
         theme: "system".to_string(),
         dark_variant: "classic".to_string(),
         card_style: "classic".to_string(),
+        smooth_scroll: false,
         civitai_api_key_set: false,
         lora_previews: 1,
         update_auto_check: true,

@@ -192,6 +192,8 @@ export interface AppSettings {
   dark_variant: DarkVariant;
   /** Card language for both shelves: paper cards or the Explore wall. */
   card_style: CardStyle;
+  /** Inertial wheel scrolling for the main feeds (off → native scroll). */
+  smooth_scroll: boolean;
   /** Whether a CivitAI key is stored — the key itself stays in the backend. */
   civitai_api_key_set: boolean;
   /** Preview images imported per lora model page (0 = all available). */
@@ -216,6 +218,7 @@ export interface SettingsPatch {
   theme?: Theme;
   dark_variant?: DarkVariant;
   card_style?: CardStyle;
+  smooth_scroll?: boolean;
   civitai_api_key?: string | null;
   lora_previews?: number;
   update_auto_check?: boolean;
@@ -314,6 +317,8 @@ export interface LoraDetail {
   downloaded: boolean;
   /** Absolute path of the installed file backing `downloaded`. */
   downloaded_path: string | null;
+  /** User-linked model file path for a lora downloaded outside the app ("" → none). */
+  file_path: string;
 }
 
 export interface NewLoraInput {
@@ -344,6 +349,8 @@ export interface UpdateLoraInput {
   note?: string;
   rating?: number;
   tags: string[];
+  /** Manual model file path ("" clears it). */
+  file_path: string;
 }
 
 export interface CivitaiLoraImport {

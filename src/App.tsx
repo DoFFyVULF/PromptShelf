@@ -84,6 +84,7 @@ import {
 } from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
+import { setSmoothScrollEnabled, useSmoothScrollEnabled } from "./lib/smoothScroll";
 
 // CivitAI links for clipboard auto-import, mirroring the Rust link parsers:
 // image/post links feed the prompt shelf, model links the lora shelf. The
@@ -217,6 +218,9 @@ function Shell() {
   // Card language is a shelf preference, not a theme: it rides the same
   // localStorage mirror so the wall paints its final shape before settings land.
   const [cardStyle, setCardStyle] = useState<CardStyle>(cardStyleFromStorage);
+  // Smooth scrolling is an opt-in preference, mirrored to localStorage by its
+  // controller so the first scroll after a restart already behaves the same.
+  const smoothScroll = useSmoothScrollEnabled();
 
   useEffect(() => {
     applyTheme(theme, darkVariant);
@@ -518,6 +522,7 @@ function Shell() {
       window.localStorage.setItem("ps-theme", s.theme);
       window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
       window.localStorage.setItem("ps-card-style", s.card_style === "explore" ? "explore" : "classic");
+      setSmoothScrollEnabled(Boolean(s.smooth_scroll));
     } catch {
       setLoadError(true);
     }
@@ -2082,6 +2087,16 @@ function Shell() {
     [setCardStyle],
   );
 
+  // Smooth scrolling flips live as well: the mounted feeds attach or drop
+  // Lenis in place, keeping the current scroll position either way.
+  const switchSmoothScroll = useCallback((v: boolean) => {
+    setSmoothScrollEnabled(v);
+    void api
+      .setSettings({ smooth_scroll: v })
+      .then((s) => setSettings(s))
+      .catch(() => undefined);
+  }, []);
+
   // ---------------------------------------------------------------- render
 
   const activeCards = mode === "prompt" ? cards : loras;
@@ -2126,6 +2141,8 @@ function Shell() {
       onDarkVariant={switchDarkVariant}
       cardStyle={cardStyle}
       onCardStyle={switchCardStyle}
+      smoothScroll={smoothScroll}
+      onSmoothScroll={switchSmoothScroll}
       onClose={() => {
         setSettingsOpen(false);
         setSettingsFocus(null);

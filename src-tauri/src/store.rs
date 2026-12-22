@@ -399,6 +399,7 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                     s.card_style = v;
                 }
             }
+            "smooth_scroll" => s.smooth_scroll = v == "true",
             "civitai_api_key" => s.civitai_api_key_set = !v.trim().is_empty(),
             "lora_previews" => {
                 if let Ok(n) = v.parse::<u32>() {
@@ -502,6 +503,9 @@ pub fn set_settings(
         if crate::models::is_valid_card_style(&v) {
             put_setting(&conn, "card_style", &v)?;
         }
+    }
+    if let Some(v) = patch.smooth_scroll {
+        put_setting(&conn, "smooth_scroll", if v { "true" } else { "false" })?;
     }
     if let Some(v) = patch.civitai_api_key {
         put_setting(&conn, "civitai_api_key", v.trim())?;

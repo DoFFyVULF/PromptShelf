@@ -28,6 +28,8 @@ interface SettingsDialogProps {
   onDarkVariant: (v: DarkVariant) => void;
   cardStyle: CardStyle;
   onCardStyle: (v: CardStyle) => void;
+  smoothScroll: boolean;
+  onSmoothScroll: (v: boolean) => void;
   onClose: () => void;
   onSaved: (s: AppSettings) => void;
   onImported: () => void;
@@ -86,7 +88,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
 
@@ -136,8 +138,14 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
   // so keep the draft's copy in step before a later Save writes all settings
   // at once.
   useEffect(() => {
-    setDraft((d) => ({ ...d, theme, dark_variant: darkVariant, card_style: cardStyle }));
-  }, [theme, darkVariant, cardStyle]);
+    setDraft((d) => ({
+      ...d,
+      theme,
+      dark_variant: darkVariant,
+      card_style: cardStyle,
+      smooth_scroll: smoothScroll,
+    }));
+  }, [theme, darkVariant, cardStyle, smoothScroll]);
 
   // Deep links into one section (the card's translation setup bubble, the
   // Civitai account dialog's "add key" CTA): scroll the row into view once
@@ -180,6 +188,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           theme: next.theme,
           dark_variant: next.dark_variant,
           card_style: next.card_style,
+          smooth_scroll: next.smooth_scroll ?? false,
           ...(apiKey !== undefined ? { civitai_api_key: apiKey } : {}),
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
@@ -570,6 +579,18 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                 {t("settings.cardStyle.hint")}
               </p>
               <CardStylePicker value={cardStyle} onChange={onCardStyle} />
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-hairline bg-card">
+              <FancyCheckbox
+                checked={smoothScroll}
+                onChange={(v) => {
+                  setDraft((d) => ({ ...d, smooth_scroll: v }));
+                  onSmoothScroll(v);
+                }}
+                label={t("settings.smoothScroll")}
+                hint={t("settings.smoothScroll.hint")}
+              />
             </div>
           </div>
         </section>
