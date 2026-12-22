@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ToastProvider } from "./components/Toasts";
 import { applyTheme, darkVariantFromStorage, themeFromStorage } from "./lib/theme";
+import "lenis/dist/lenis.css";
 import "./styles.css";
 
 // apply the stored theme before the first paint so the shell never flashes
