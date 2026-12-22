@@ -2898,6 +2898,7 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
   return (
     <div
       aria-hidden={props.suspended || undefined}
+      data-lenis-prevent
       className="fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6"
     >
       <motion.div

@@ -47,6 +47,7 @@ import {
 } from "../lib/civitaiAccount";
 import { useCivitaiReactions } from "../lib/useCivitaiReactions";
 import { workflowGeometry } from "../lib/workflowGeometry";
+import { scrollToTop, useSmoothScroll } from "../lib/smoothScroll";
 import { useToast } from "./Toasts";
 import type { BrowseOption } from "./BrowseMenu";
 import { CivitaiAccountButton, CivitaiAccountDialog } from "./CivitaiAccount";
@@ -886,6 +887,8 @@ export function CivitaiBrowser({
 
   const seq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Explore shares the smooth-scroll toggle with the shelves.
+  useSmoothScroll(scrollRef);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const wall = useWallColumns();
 
@@ -1150,10 +1153,7 @@ export function CivitaiBrowser({
     if (lastImageQuery.current === debouncedImageQuery) return;
     lastImageQuery.current = debouncedImageQuery;
     if (tab === "images") {
-      scrollRef.current?.scrollTo({
-        top: 0,
-        behavior: reduce ? "auto" : "smooth",
-      });
+      scrollToTop(scrollRef.current, !reduce);
     }
   }, [debouncedImageQuery, tab, reduce]);
 
@@ -1408,7 +1408,7 @@ export function CivitaiBrowser({
     else setModelTag(tag);
     setOpenedImage(null);
     setSelectedId(null);
-    scrollRef.current?.scrollTo({ top: 0 });
+    scrollToTop(scrollRef.current);
   };
 
   const label = (value: string, keys: Record<string, DictKey>) =>
@@ -1824,7 +1824,7 @@ export function CivitaiBrowser({
               <button
                 type="button"
                 onClick={() => {
-                  scrollRef.current?.scrollTo({ top: 0 });
+                  scrollToTop(scrollRef.current);
                   void loadFirst(false);
                 }}
                 className="press mt-1 flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white px-4 text-[12.5px] font-semibold text-[#0b0b0d] transition-colors hover:bg-white/90"
