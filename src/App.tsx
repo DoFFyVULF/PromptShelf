@@ -222,6 +222,11 @@ function Shell() {
   // states stay independent instead of being clamped on every mode flip.
   const [promptSort, setPromptSort] = useState<Sort>("newest");
   const [loraSort, setLoraSort] = useState<Sort>("newest");
+  // Model filter selections per shelf (base model families).
+  const [promptModels, setPromptModels] = useState<string[]>([]);
+  const [loraModels, setLoraModels] = useState<string[]>([]);
+  const [cardModelOptions, setCardModelOptions] = useState<TagCount[]>([]);
+  const [loraModelOptions, setLoraModelOptions] = useState<TagCount[]>([]);
 
   const [theme, setTheme] = useState<Theme>(themeFromStorage);
   const [darkVariant, setDarkVariant] = useState<DarkVariant>(darkVariantFromStorage);
@@ -349,6 +354,9 @@ function Shell() {
   // The order on screen belongs to the active shelf; the TopBar reads this pair.
   const sort = mode === "prompt" ? promptSort : loraSort;
   const setSort = mode === "prompt" ? setPromptSort : setLoraSort;
+  const models = mode === "prompt" ? promptModels : loraModels;
+  const setModels = mode === "prompt" ? setPromptModels : setLoraModels;
+  const modelOptions = mode === "prompt" ? cardModelOptions : loraModelOptions;
 
   const [loras, setLoras] = useState<LoraSummary[]>([]);
   const [loraTags, setLoraTags] = useState<TagCount[]>([]);
@@ -507,14 +515,17 @@ function Shell() {
   const anyFilter =
     debouncedQ.trim() !== "" ||
     selectedTags.length > 0 ||
+    models.length > 0 ||
     (mode === "prompt" && sort === "workflow");
 
   const clearFilters = useCallback(() => {
     setSelectedTags([]);
     setQuery("");
     setDebouncedQ("");
+    if (mode === "prompt") setPromptModels([]);
+    else setLoraModels([]);
     if (sort === "workflow") setSort("newest");
-  }, [sort, setSort]);
+  }, [mode, sort, setSort]);
 
   // ---------------------------------------------------------------- load
 
@@ -549,12 +560,22 @@ function Shell() {
       min_rating: 0,
       sort: promptSort,
       group_id: groupId || null,
+      models: promptModels,
     };
     try {
-      const [fetched, tagList] = await Promise.all([
+      const [fetched, tagList, modelList] = await Promise.all([
         api.listCards(filter),
         api.listTags(),
+        api.listCardModels(),
       ]);
+      setCardModelOptions(modelList);
+      // Drop selections whose model disappeared (last card edited/deleted).
+      setPromptModels((prev) => {
+        const next = prev.filter((m) =>
+          modelList.some((o) => o.name.toLowerCase() === m.toLowerCase()),
+        );
+        return next.length === prev.length ? prev : next;
+      });
       const pinned = applyPendingPins(fetched, pendingCardPins.current);
       // "With workflow" is a view the backend has no order for: it returns the
       // shelf newest-first, and only cards carrying a ComfyUI graph survive.
@@ -573,7 +594,7 @@ function Shell() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedQ, groupId, selectedTags, matchAllTags, promptSort]);
+  }, [debouncedQ, groupId, selectedTags, matchAllTags, promptSort, promptModels]);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -603,12 +624,21 @@ function Shell() {
       min_rating: 0,
       sort: loraSort,
       group_id: loraGroupId || null,
+      models: loraModels,
     };
     try {
-      const [fetched, tagList] = await Promise.all([
+      const [fetched, tagList, modelList] = await Promise.all([
         api.listLoras(filter),
         api.listLoraTags(),
+        api.listLoraModels(),
       ]);
+      setLoraModelOptions(modelList);
+      setLoraModels((prev) => {
+        const next = prev.filter((m) =>
+          modelList.some((o) => o.name.toLowerCase() === m.toLowerCase()),
+        );
+        return next.length === prev.length ? prev : next;
+      });
       const list = applyPendingPins(fetched, pendingLoraPins.current);
       // "Most versions" is a property of the whole shelf, not of one row: a
       // lora's weight is the number of distinct variants of that model, the
@@ -632,7 +662,7 @@ function Shell() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedQ, loraGroupId, selectedTags, matchAllTags, loraSort]);
+  }, [debouncedQ, loraGroupId, selectedTags, matchAllTags, loraSort, loraModels]);
 
   /** Pinning never touches the shelf data: the tile flips its gild state, the
    * grid slides it into the new slot with a layout spring, and the write goes
@@ -770,6 +800,22 @@ function Shell() {
   useEffect(() => {
     if (loraGroupsReady && mode === "lora") void loadLoras();
   }, [loraGroupsReady, mode, loadLoras]);
+
+  // One-time upgrade for shelves created before base models were stored: the
+  // backend asks CivitAI for the missing families, then the menu options are
+  // refreshed without disturbing the grid the user is already looking at.
+  const modelBackfillStarted = useRef(false);
+  useEffect(() => {
+    if (modelBackfillStarted.current) return;
+    modelBackfillStarted.current = true;
+    void api
+      .backfillCardBaseModels()
+      .then((updated) => {
+        if (updated <= 0) return;
+        return api.listCardModels().then(setCardModelOptions);
+      })
+      .catch(() => {});
+  }, []);
 
   // switching the shelf resets what mode owns: filters, selection, overlays
   useEffect(() => {
@@ -2247,6 +2293,9 @@ function Shell() {
         onQuery={setQuery}
         sort={sort}
         onSort={setSort}
+        models={models}
+        modelOptions={modelOptions}
+        onModelsChange={setModels}
         onNew={mode === "prompt" ? openEditorNew : openLoraEditorNew}
         onImportCivitai={() => setImportOpen(true)}
         onBrowse={() => setView("browse")}

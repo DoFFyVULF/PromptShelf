@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Search, Plus, Settings2, CloudDownload, Compass } from "lucide-react";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
-import type { Mode, Sort } from "../lib/types";
+import type { Mode, Sort, TagCount } from "../lib/types";
 import { LoraFamilyBanner } from "./LoraFamilyBanner";
 import { SortMenu } from "./SortMenu";
 
@@ -15,6 +15,10 @@ interface TopBarProps {
   onQuery: (q: string) => void;
   sort: Sort;
   onSort: (s: Sort) => void;
+  /** Active model filter for the shelf (base model families). */
+  models: string[];
+  modelOptions: TagCount[];
+  onModelsChange: (models: string[]) => void;
   onNew: () => void;
   onImportCivitai: () => void;
   /** Opens the Explore room (Civitai browsing). */
@@ -182,7 +186,7 @@ function SwappableLabel({ show, text, reduce, className = "" }: { show: boolean;
   );
 }
 
-export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, onNew, onImportCivitai, onBrowse, onSettings, updateAvailable, onUpdateOpen, familyCount, onGroupFamilies, onDismissFamilies }: TopBarProps) {
+export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, models, modelOptions, onModelsChange, onNew, onImportCivitai, onBrowse, onSettings, updateAvailable, onUpdateOpen, familyCount, onGroupFamilies, onDismissFamilies }: TopBarProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const layout = reduce ? false : true;
@@ -326,7 +330,14 @@ export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, onNew
       />
 
       <motion.div layout={layout} transition={LAYOUT_SPRING} className="relative">
-        <SortMenu mode={mode} sort={sort} onSort={onSort} />
+        <SortMenu
+          mode={mode}
+          sort={sort}
+          onSort={onSort}
+          models={models}
+          modelOptions={modelOptions}
+          onModelsChange={onModelsChange}
+        />
       </motion.div>
 
       <motion.button

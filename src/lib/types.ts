@@ -140,6 +140,8 @@ export interface ListFilter {
   min_rating: number;
   sort: Sort;
   group_id: string | null;
+  /** Base model names to narrow to; [] = all. */
+  models: string[];
 }
 
 export interface NewCardInput {

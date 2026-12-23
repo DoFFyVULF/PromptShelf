@@ -51,6 +51,9 @@ export const api = {
   setCardPinned: (id: string, pinned: boolean) => invoke<void>("set_card_pinned", { id, pinned }),
 
   listTags: () => invoke<TagCount[]>("list_tags"),
+  listCardModels: () => invoke<TagCount[]>("list_card_models"),
+  /** One-time: fill canonical base models on cards imported before they were stored. */
+  backfillCardBaseModels: () => invoke<number>("backfill_card_base_models"),
 
   listGroups: () => invoke<GroupInfo[]>("list_groups"),
   createGroup: (name: string, color = "", icon = "") =>
@@ -97,6 +100,7 @@ export const api = {
   setLoraCover: (id: string) => invoke<void>("set_lora_cover", { id }),
   setLoraPinned: (id: string, pinned: boolean) => invoke<void>("set_lora_pinned", { id, pinned }),
   listLoraTags: () => invoke<TagCount[]>("list_lora_tags"),
+  listLoraModels: () => invoke<TagCount[]>("list_lora_models"),
   listLoraGroups: () => invoke<GroupInfo[]>("list_lora_groups"),
   createLoraGroup: (name: string, color = "", icon = "") =>
     invoke<GroupInfo>("create_lora_group", { input: { name, color, icon } }),
