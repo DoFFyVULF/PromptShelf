@@ -39,6 +39,9 @@ import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { DetailPinControl } from "./DetailPinControl";
 import { IMAGE_EXTS } from "./Editor";
 
+/** Rows shown before the LoRA list folds behind "Show all (N)". */
+const LORA_PREVIEW_COUNT = 5;
+
 interface CardDetailProps {
   card: CardDetailType;
   /** Mirrors the pinned state of the tile this panel was opened from. */
@@ -84,6 +87,8 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   const [zoom, setZoom] = useState(false);
   /** Open lora action bubble: the chip it anchors to. */
   const [loraMenu, setLoraMenu] = useState<{ lora: LoraItem; anchor: HTMLElement } | null>(null);
+  const [lorasExpanded, setLorasExpanded] = useState(false);
+  const [copiedAllLoras, setCopiedAllLoras] = useState(false);
   /** Open workflow dropdown: the "Open" button it anchors to. */
   const [workflowMenu, setWorkflowMenu] = useState<{ anchor: HTMLElement } | null>(null);
   /** Dialog panel the lora bubble is confined to. */
@@ -141,6 +146,8 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     setArmImage(null);
     setZoom(false);
     setLoraMenu(null);
+    setLorasExpanded(false);
+    setCopiedAllLoras(false);
     setWorkflowMenu(null);
     setWorkflowSaving(false);
     setEditing(false);
@@ -290,6 +297,46 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     },
     [copyText, t, toast]
   );
+
+  const copyAllLoras = useCallback(async () => {
+    const tags = loraEntries.map((l) => `<lora:${l.name}:${l.value || "1"}>`).join(" ");
+    if (await copyText(tags)) {
+      setCopiedAllLoras(true);
+      toast(t("toast.loraCopied"));
+      window.setTimeout(() => setCopiedAllLoras(false), 1600);
+    }
+  }, [copyText, loraEntries, t, toast]);
+
+  const renderLoraRow = (lora: LoraItem, i: number) => {
+    const menuOpen = loraMenu?.lora.name === lora.name;
+    return (
+      <button
+        key={`${lora.name}-${i}`}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={`<lora:${lora.name}:${lora.value || "1"}>`}
+        onClick={(e) => setLoraMenu({ lora, anchor: e.currentTarget })}
+        className={`group flex h-8 w-full cursor-pointer items-center gap-3 px-3 text-left transition-colors duration-150 focus-visible:rounded-lg focus-visible:-outline-offset-2 ${
+          menuOpen ? "bg-card dark:bg-white/[0.07]" : "hover:bg-card dark:hover:bg-white/[0.05]"
+        }`}
+      >
+        <span
+          className={`min-w-0 flex-1 truncate text-[12.5px] transition-colors duration-150 ${
+            menuOpen ? "text-ink" : "text-body group-hover:text-ink"
+          }`}
+        >
+          {lora.name}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <span className={`min-w-[26px] text-right text-[11.5px] tabular-nums ${menuOpen ? "text-body" : "text-muted"}`}>
+            {lora.value || "1"}
+          </span>
+          <ChevronDown size={12} className={`text-faint transition-transform duration-200 ${menuOpen ? "rotate-180" : ""}`} />
+        </span>
+      </button>
+    );
+  };
 
   const rate = useCallback(
     async (v: number) => {
@@ -739,31 +786,62 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                 )}
 
                 {loraEntries.length > 0 && (
-                  <section>
-                    <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("detail.loras")}</p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {loraEntries.map((lora, i) => {
-                        const menuOpen = loraMenu?.lora.name === lora.name;
-                        return (
-                          <button
-                            key={`${lora.name}-${i}`}
-                            type="button"
-                            aria-haspopup="menu"
-                            aria-expanded={menuOpen}
-                            title={`<lora:${lora.name}:${lora.value || "1"}>`}
-                            onClick={(e) => setLoraMenu({ lora, anchor: e.currentTarget })}
-                            className={`press flex cursor-pointer items-center gap-2 rounded-full border bg-card py-1 pl-3 pr-1.5 text-[12px] text-body transition-colors ${
-                              menuOpen ? "border-line-active" : "border-hairline hover:border-line-hover"
-                            }`}
+                  <section className="group/loras">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-baseline gap-2">
+                        <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("detail.loras")}</p>
+                        <span className="text-[10.5px] text-faint tabular-nums">{loraEntries.length}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={t("detail.lora.copyAll")}
+                        title={t("detail.lora.copyAll")}
+                        onClick={copyAllLoras}
+                        className="press -mr-1 flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-md text-faint opacity-0 transition-opacity duration-150 group-hover/loras:opacity-100 group-focus-within/loras:opacity-100 focus-visible:opacity-100 hover:bg-parchment hover:text-ink"
+                      >
+                        {copiedAllLoras ? <Check size={12.5} /> : <Copy size={12.5} />}
+                      </button>
+                    </div>
+
+                    <div className="mt-1.5 overflow-hidden rounded-xl bg-parchment">
+                      <div id="detail-lora-list" className="divide-y divide-line-soft">
+                        {loraEntries.slice(0, LORA_PREVIEW_COUNT).map(renderLoraRow)}
+                      </div>
+
+                      <AnimatePresence initial={false}>
+                        {lorasExpanded && loraEntries.length > LORA_PREVIEW_COUNT && (
+                          <motion.div
+                            key="more-loras"
+                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            animate={reduceMotion ? { opacity: 1 } : { height: "auto", opacity: 1 }}
+                            exit={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                            transition={reduceMotion ? { duration: 0.12 } : { duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
+                            className="overflow-hidden"
                           >
-                            <span className="max-w-[190px] truncate">{lora.name}</span>
-                            <span className="flex items-center gap-1 rounded-full bg-parchment py-0.5 pr-1 pl-2 text-[11px] leading-tight text-muted tabular-nums">
-                              {lora.value || "1"}
-                              <ChevronDown size={10} className={`opacity-55 transition-transform duration-200 ${menuOpen ? "rotate-180" : ""}`} />
-                            </span>
+                            <div className="divide-y divide-line-soft border-t border-line-soft">
+                              {loraEntries.slice(LORA_PREVIEW_COUNT).map((lora, i) => renderLoraRow(lora, i + LORA_PREVIEW_COUNT))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
+                      {loraEntries.length > LORA_PREVIEW_COUNT && (
+                        <div className="border-t border-line-soft">
+                          <button
+                            type="button"
+                            aria-expanded={lorasExpanded}
+                            aria-controls="detail-lora-list"
+                            onClick={() => {
+                              setLoraMenu(null);
+                              setLorasExpanded((v) => !v);
+                            }}
+                            className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 text-[11.5px] font-medium text-action transition-colors duration-150 hover:bg-action/[0.06] focus-visible:-outline-offset-2"
+                          >
+                            <span>{lorasExpanded ? t("detail.lora.showLess") : t("detail.lora.showAll", { n: loraEntries.length })}</span>
+                            <ChevronDown size={12} className={`transition-transform duration-200 ${lorasExpanded ? "rotate-180" : ""}`} />
                           </button>
-                        );
-                      })}
+                        </div>
+                      )}
                     </div>
                   </section>
                 )}
