@@ -2420,6 +2420,19 @@ select {
   display: none;
 }
 
+/* While the sort menu morphs between its two views the panel height is a
+   transient tween value, so its list can briefly overflow before settling.
+   Suppress native scrollbars for that window so a short list never flashes a
+   thumb that disappears once the tween lands. */
+[data-menu-morphing],
+[data-menu-morphing] * {
+  scrollbar-width: none;
+}
+[data-menu-morphing]::-webkit-scrollbar,
+[data-menu-morphing] *::-webkit-scrollbar {
+  display: none;
+}
+
 select.field {
   appearance: none;
   cursor: pointer;

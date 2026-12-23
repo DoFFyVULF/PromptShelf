@@ -357,6 +357,7 @@ export function SortMenu({
     const { left, top } = target;
 
     const commit = () => {
+      delete el.dataset.menuMorphing;
       el.style.height = "";
       lastBox.current = target;
       setBox(target);
@@ -395,6 +396,10 @@ export function SortMenu({
       return;
     }
 
+    // The tweened panel (and its list) is briefly shorter than the content it
+    // holds; hide native thumbs so a short list doesn't flash a scrollbar for
+    // the length of the morph.
+    el.dataset.menuMorphing = "true";
     el.style.left = `${from.left}px`;
     el.style.top = `${from.top}px`;
     el.style.width = `${from.width}px`;
@@ -418,6 +423,7 @@ export function SortMenu({
     morphAnim.current = anim;
 
     return () => {
+      delete el.dataset.menuMorphing;
       if (morphAnim.current === anim) {
         morphAnim.current = null;
         anim.revert();
