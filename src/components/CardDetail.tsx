@@ -18,7 +18,8 @@ import {
   Boxes,
   ExternalLink,
   Download,
-  Workflow
+  Workflow,
+  ArrowUpRight
 } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
@@ -39,8 +40,46 @@ import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { DetailPinControl } from "./DetailPinControl";
 import { IMAGE_EXTS } from "./Editor";
 
-/** Rows shown before the LoRA list folds behind "Show all (N)". */
-const LORA_PREVIEW_COUNT = 5;
+/** LoRAs shown before the composition folds behind the "Show all" link. */
+const LORA_PREVIEW_COUNT = 8;
+
+/** Non-periodic pebble silhouettes — every corner within the 6–16px radius grammar. */
+const LORA_SHAPES = [
+  "rounded-[14px_6px_14px_6px]",
+  "rounded-[6px_14px_6px_14px]",
+  "rounded-[16px_7px_12px_7px]",
+  "rounded-[7px_16px_7px_12px]"
+] as const;
+
+function loraNumericWeight(value: string): number {
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) ? n : 1;
+}
+
+/** True when the LoRA strength differs from the neutral 1 (including custom text weights). */
+function isTunedLora(lora: LoraItem): boolean {
+  return lora.value.trim() !== "" && loraNumericWeight(lora.value) !== 1;
+}
+
+function loraShape(lora: LoraItem): string {
+  let h = 0;
+  for (let i = 0; i < lora.name.length; i++) h = (h * 31 + lora.name.charCodeAt(i)) >>> 0;
+  return LORA_SHAPES[h % LORA_SHAPES.length];
+}
+
+/** Split items between two unequal columns by estimated visual mass so tuned
+ *  accents and long names scatter organically instead of clumping to one side. */
+function splitLoraColumns(items: LoraItem[]): [LoraItem[], LoraItem[]] {
+  const cols: [LoraItem[], LoraItem[]] = [[], []];
+  const mass = [0, 0];
+  for (const lora of items) {
+    const cost = (lora.name.length > 19 ? 64 : 48) + (isTunedLora(lora) ? 10 : 0);
+    const target = mass[0] <= mass[1] ? 0 : 1;
+    cols[target].push(lora);
+    mass[target] += cost;
+  }
+  return cols;
+}
 
 interface CardDetailProps {
   card: CardDetailType;
@@ -307,36 +346,34 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     }
   }, [copyText, loraEntries, t, toast]);
 
-  const renderLoraRow = (lora: LoraItem, i: number) => {
-    const menuOpen = loraMenu?.lora.name === lora.name;
-    return (
-      <button
-        key={`${lora.name}-${i}`}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        title={`<lora:${lora.name}:${lora.value || "1"}>`}
-        onClick={(e) => setLoraMenu({ lora, anchor: e.currentTarget })}
-        className={`group flex h-8 w-full cursor-pointer items-center gap-3 px-3 text-left transition-colors duration-150 focus-visible:rounded-lg focus-visible:-outline-offset-2 ${
-          menuOpen ? "bg-card dark:bg-white/[0.07]" : "hover:bg-card dark:hover:bg-white/[0.05]"
-        }`}
-      >
-        <span
-          className={`min-w-0 flex-1 truncate text-[12.5px] transition-colors duration-150 ${
-            menuOpen ? "text-ink" : "text-body group-hover:text-ink"
-          }`}
+  const [leftPreview, rightPreview] = splitLoraColumns(loraEntries.slice(0, LORA_PREVIEW_COUNT));
+  const [leftExtra, rightExtra] = splitLoraColumns(lorasExpanded ? loraEntries.slice(LORA_PREVIEW_COUNT) : []);
+
+  const renderExtraColumn = (items: LoraItem[], key: string) => (
+    <AnimatePresence initial={false}>
+      {lorasExpanded && items.length > 0 && (
+        <motion.div
+          key={key}
+          initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+          animate={reduceMotion ? { opacity: 1 } : { height: "auto", opacity: 1 }}
+          exit={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+          transition={reduceMotion ? { duration: 0.12 } : { duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+          className="overflow-hidden"
         >
-          {lora.name}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span className={`min-w-[26px] text-right text-[11.5px] tabular-nums ${menuOpen ? "text-body" : "text-muted"}`}>
-            {lora.value || "1"}
-          </span>
-          <ChevronDown size={12} className={`text-faint transition-transform duration-200 ${menuOpen ? "rotate-180" : ""}`} />
-        </span>
-      </button>
-    );
-  };
+          <div className="flex flex-col gap-2 pt-2">
+            {items.map((lora, i) => (
+              <LoraTile
+                key={`${lora.name}-extra-${i}`}
+                lora={lora}
+                active={loraMenu?.lora.name === lora.name}
+                onOpen={(l, anchor) => setLoraMenu({ lora: l, anchor })}
+              />
+            ))}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   const rate = useCallback(
     async (v: number) => {
@@ -790,59 +827,76 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                     <div className="flex items-center justify-between">
                       <div className="flex items-baseline gap-2">
                         <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("detail.loras")}</p>
-                        <span className="text-[10.5px] text-faint tabular-nums">{loraEntries.length}</span>
+                        <span className="text-[15px] font-light leading-none text-muted tabular-nums">{loraEntries.length}</span>
                       </div>
-                      <button
-                        type="button"
-                        aria-label={t("detail.lora.copyAll")}
-                        title={t("detail.lora.copyAll")}
-                        onClick={copyAllLoras}
-                        className="press -mr-1 flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-md text-faint opacity-0 transition-opacity duration-150 group-hover/loras:opacity-100 group-focus-within/loras:opacity-100 focus-visible:opacity-100 hover:bg-parchment hover:text-ink"
-                      >
-                        {copiedAllLoras ? <Check size={12.5} /> : <Copy size={12.5} />}
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <LoraStrengthSparkline loras={loraEntries} />
+                        <button
+                          type="button"
+                          aria-label={t("detail.lora.copyAll")}
+                          title={t("detail.lora.copyAll")}
+                          onClick={copyAllLoras}
+                          className="press -mr-1 flex h-6.5 w-6.5 cursor-pointer items-center justify-center rounded-md text-faint opacity-45 transition-opacity duration-150 group-hover/loras:opacity-100 group-focus-within/loras:opacity-100 focus-visible:opacity-100 hover:bg-parchment hover:text-ink"
+                        >
+                          {copiedAllLoras ? <Check size={12.5} /> : <Copy size={12.5} />}
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="mt-1.5 overflow-hidden rounded-xl bg-parchment">
-                      <div id="detail-lora-list" className="divide-y divide-line-soft">
-                        {loraEntries.slice(0, LORA_PREVIEW_COUNT).map(renderLoraRow)}
-                      </div>
-
-                      <AnimatePresence initial={false}>
-                        {lorasExpanded && loraEntries.length > LORA_PREVIEW_COUNT && (
-                          <motion.div
-                            key="more-loras"
-                            initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                            animate={reduceMotion ? { opacity: 1 } : { height: "auto", opacity: 1 }}
-                            exit={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                            transition={reduceMotion ? { duration: 0.12 } : { duration: 0.28, ease: [0.32, 0.72, 0, 1] }}
-                            className="overflow-hidden"
-                          >
-                            <div className="divide-y divide-line-soft border-t border-line-soft">
-                              {loraEntries.slice(LORA_PREVIEW_COUNT).map((lora, i) => renderLoraRow(lora, i + LORA_PREVIEW_COUNT))}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-
-                      {loraEntries.length > LORA_PREVIEW_COUNT && (
-                        <div className="border-t border-line-soft">
-                          <button
-                            type="button"
-                            aria-expanded={lorasExpanded}
-                            aria-controls="detail-lora-list"
-                            onClick={() => {
-                              setLoraMenu(null);
-                              setLorasExpanded((v) => !v);
-                            }}
-                            className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 text-[11.5px] font-medium text-action transition-colors duration-150 hover:bg-action/[0.06] focus-visible:-outline-offset-2"
-                          >
-                            <span>{lorasExpanded ? t("detail.lora.showLess") : t("detail.lora.showAll", { n: loraEntries.length })}</span>
-                            <ChevronDown size={12} className={`transition-transform duration-200 ${lorasExpanded ? "rotate-180" : ""}`} />
-                          </button>
+                    <div id="detail-lora-list" className="mt-2.5 grid grid-cols-[1.08fr_0.92fr] items-start gap-x-2.5">
+                      <div className="flex flex-col">
+                        <div className="flex flex-col gap-2">
+                          {leftPreview.map((lora, i) => (
+                            <LoraTile
+                              key={`${lora.name}-l-${i}`}
+                              lora={lora}
+                              active={loraMenu?.lora.name === lora.name}
+                              onOpen={(l, anchor) => setLoraMenu({ lora: l, anchor })}
+                            />
+                          ))}
                         </div>
-                      )}
+                        {renderExtraColumn(leftExtra, "extra-l")}
+                      </div>
+
+                      {/* Right column is narrower and dropped down for a staggered rhythm */}
+                      <div className="mt-4 flex flex-col">
+                        <div className="flex flex-col gap-2">
+                          {rightPreview.map((lora, i) => (
+                            <LoraTile
+                              key={`${lora.name}-r-${i}`}
+                              lora={lora}
+                              active={loraMenu?.lora.name === lora.name}
+                              onOpen={(l, anchor) => setLoraMenu({ lora: l, anchor })}
+                            />
+                          ))}
+                        </div>
+                        {renderExtraColumn(rightExtra, "extra-r")}
+                      </div>
                     </div>
+
+                    {loraEntries.length > LORA_PREVIEW_COUNT && (
+                      <div className="mt-2.5 flex items-baseline gap-3 pl-0.5">
+                        <button
+                          type="button"
+                          aria-expanded={lorasExpanded}
+                          aria-controls="detail-lora-list"
+                          onClick={() => {
+                            setLoraMenu(null);
+                            setLorasExpanded((v) => !v);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-action transition-opacity duration-150 hover:opacity-75"
+                        >
+                          <span>{lorasExpanded ? t("detail.lora.showLess") : t("detail.lora.showAll", { n: loraEntries.length })}</span>
+                          <ChevronDown size={12} className={`transition-transform duration-200 ${lorasExpanded ? "rotate-180" : ""}`} />
+                        </button>
+                        <span className="text-[10.5px] tracking-[0.04em] text-faint tabular-nums">
+                          {lorasExpanded
+                            ? String(loraEntries.length).padStart(2, "0")
+                            : String(LORA_PREVIEW_COUNT).padStart(2, "0")}{" "}
+                          / {String(loraEntries.length).padStart(2, "0")}
+                        </span>
+                      </div>
+                    )}
                   </section>
                 )}
 
@@ -1149,5 +1203,106 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
         </div>
       )}
     </div>
+  );
+}
+
+/** LoRA specimen tag: strength numeral above a two-line name, pebble silhouette. */
+function LoraTile({
+  lora,
+  active,
+  onOpen
+}: {
+  lora: LoraItem;
+  active: boolean;
+  onOpen: (lora: LoraItem, anchor: HTMLElement) => void;
+}) {
+  const tuned = isTunedLora(lora);
+  return (
+    <button
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded={active}
+      title={`<lora:${lora.name}:${lora.value || "1"}>`}
+      onClick={(e) => onOpen(lora, e.currentTarget)}
+      className={`press group relative flex w-full cursor-pointer flex-col items-start border px-3 py-2 text-left transition-[transform,background-color,border-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:-outline-offset-2 ${loraShape(lora)} ${
+        active
+          ? "border-action/60 bg-card"
+          : tuned
+            ? "border-action/25 bg-parchment hover:border-action/50 hover:bg-card"
+            : "border-hairline bg-parchment hover:border-line-hover hover:bg-card"
+      }`}
+    >
+      <span className="flex w-full items-center justify-between gap-2">
+        <span className={`text-[13px] leading-none tracking-[-0.02em] tabular-nums ${tuned ? "font-semibold text-action" : "font-normal text-faint"}`}>
+          {lora.value || "1"}
+        </span>
+        {tuned && !active ? (
+          <span className="relative flex h-3 w-3 items-center justify-center">
+            <span className="h-1 w-1 rounded-full bg-action transition-transform duration-200 group-hover:scale-0" />
+            <ArrowUpRight
+              size={12}
+              className="absolute -top-0.5 -right-0.5 text-action opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+            />
+          </span>
+        ) : (
+          <ArrowUpRight
+            size={12}
+            className={`transition-all duration-150 ${active ? "text-action opacity-100" : "text-faint opacity-0 group-hover:opacity-100"}`}
+          />
+        )}
+      </span>
+
+      <span
+        className={`mt-1.5 line-clamp-2 break-words text-[12px] leading-[1.32] tracking-[-0.01em] transition-colors duration-150 ${
+          tuned || active ? "text-ink" : "text-body group-hover:text-ink"
+        }`}
+      >
+        {lora.name}
+      </span>
+    </button>
+  );
+}
+
+/** Tiny diverging profile of the LoRA strengths against the neutral 1.0 —
+ *  non-unit weights rise/fall as blue bars, unit weights stay quiet ticks. */
+function LoraStrengthSparkline({ loras }: { loras: LoraItem[] }) {
+  const W = 64;
+  const H = 20;
+  const BASE = 12;
+  const n = loras.length;
+  const step = W / Math.max(1, n);
+  const barW = Math.max(1.4, Math.min(2.6, step - 1.4));
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-5 w-16 shrink-0" aria-hidden="true">
+      <line x1={0} x2={W} y1={BASE + 0.5} y2={BASE + 0.5} className="stroke-faint" strokeWidth={1} opacity={0.22} />
+      {loras.map((lora, i) => {
+        const w = lora.value.trim() ? loraNumericWeight(lora.value) : 1;
+        const dev = Math.max(-3, Math.min(3, w - 1));
+        const x = i * step + (step - barW) / 2;
+        const label = `${lora.name}: ${lora.value || "1"}`;
+        if (dev === 0) {
+          return (
+            <rect key={i} x={x} y={BASE - 1} width={barW} height={3} rx={0.75} className="fill-faint" opacity={0.42}>
+              <title>{label}</title>
+            </rect>
+          );
+        }
+        const h = dev > 0 ? (dev / 3) * 10 : (Math.abs(dev) / 3) * 6.5;
+        return (
+          <rect
+            key={i}
+            x={x}
+            y={dev > 0 ? BASE - h : BASE + 1}
+            width={barW}
+            height={dev > 0 ? h : h - 0.5}
+            rx={0.75}
+            className="fill-action"
+          >
+            <title>{label}</title>
+          </rect>
+        );
+      })}
+    </svg>
   );
 }
