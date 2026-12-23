@@ -1339,17 +1339,33 @@ function LoraBranch({
 
   return (
     <div className="group/branch relative">
-      {/* horizontal twig from the card edge to the trunk centre (12px gutter half) */}
-      <span
+      {/* gently curved twig: leaves the trunk 4px above the card's midpoint and
+          arches down into the card — gravity curve, not a right-angle bus */}
+      <svg
         aria-hidden
-        className={`pointer-events-none absolute top-1/2 h-px w-3 -translate-y-1/2 transition-colors duration-150 ${
+        viewBox="0 0 12 12"
+        className={`pointer-events-none absolute top-1/2 -mt-2 h-3 w-3 overflow-visible transition-colors duration-150 ${
           isLeft ? "-right-3" : "-left-3"
-        } ${active ? "bg-action/70" : tuned ? "bg-action/35 group-hover/branch:bg-action/70" : "bg-line-hover group-hover/branch:bg-action/60"}`}
-      />
-      {/* node bead centred on the trunk */}
+        } ${
+          active
+            ? "text-action/75"
+            : tuned
+              ? "text-action/35 group-hover/branch:text-action/75"
+              : "text-line-hover group-hover/branch:text-action/60"
+        }`}
+      >
+        <path
+          d={isLeft ? "M 0 4 C 5 4, 7 9, 12 9" : "M 12 4 C 7 4, 5 9, 0 9"}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.25}
+          strokeLinecap="round"
+        />
+      </svg>
+      {/* node bead at the point where the twig leaves the trunk */}
       <span
         aria-hidden
-        className={`pointer-events-none absolute top-1/2 h-[5px] w-[5px] -translate-y-1/2 rounded-full transition-colors duration-150 ${
+        className={`pointer-events-none absolute top-1/2 -mt-[6.5px] h-[5px] w-[5px] rounded-full transition-colors duration-150 ${
           isLeft ? "-right-[14.5px]" : "-left-[14.5px]"
         } ${active || tuned ? "bg-action" : "bg-line-active group-hover/branch:bg-action"}`}
       />
