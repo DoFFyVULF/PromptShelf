@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { animate, stagger, utils } from "animejs";
+import { animate, cubicBezier, stagger, utils } from "animejs";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -36,11 +36,34 @@ const EASE = [0.32, 0.72, 0, 1] as const;
  *  centred label even air on both sides. */
 const CONTROL_W = 200;
 /** The model picker needs room for a name, a checkbox, a count and the back
- *  chevron; the panel widens to this when the menu morphs into it. */
+ *  chevron; it is centred on the trigger, so the extra width grows evenly to
+ *  both sides and the menu never drifts left. */
 const MODELS_W = 256;
 const GAP = 7;
 const EDGE = 8;
 const MAX_H = "min(380px, calc(100vh - 16px))";
+/** The same swift-out curve for the anime.js panel morph. */
+const MORPH_EASE = cubicBezier(0.32, 0.72, 0, 1);
+
+interface PanelGeometry {
+  left: number;
+  top: number;
+  up: boolean;
+}
+
+/** Fixed panel box for a trigger rect. Horizontally the panel stays centred on
+ *  the trigger at every width; vertically it opens below, flipping above only
+ *  when that side has more room. */
+function panelGeometry(r: DOMRect, width: number, height: number): PanelGeometry {
+  const below = window.innerHeight - r.bottom - GAP - EDGE;
+  const above = r.top - GAP - EDGE;
+  const up = height > 0 && height > below && above > below;
+  const maxLeft = Math.max(EDGE, window.innerWidth - width - EDGE);
+  const center = r.left + r.width / 2;
+  const left = Math.min(Math.max(center - width / 2, EDGE), maxLeft);
+  const top = up ? Math.max(EDGE, r.top - GAP - height) : r.bottom + GAP;
+  return { left, top, up };
+}
 
 interface SortChoice {
   value: Sort;
@@ -111,9 +134,10 @@ interface AnimHandle {
  * shelf.
  *
  * "By models" morphs the same panel into a wider, searchable multi-select
- * model picker with anime.js: the panel glides and resizes between the two
- * layouts, and the rows cascade in. While a model filter is active the trigger
- * keeps showing it instead of the order, so the narrowing is never invisible.
+ * model picker with anime.js: the panel grows symmetrically around its
+ * trigger so its centre never moves, and the rows cascade in. While a model
+ * filter is active the trigger keeps showing it instead of the order, so the
+ * narrowing is never invisible.
  *
  * The panel is portalled to <body> because the header's backdrop blur makes it
  * a containing block — a fixed child would be positioned against the 56px bar.
@@ -207,8 +231,9 @@ export function SortMenu({
     return modelOptions.filter((o) => o.name.toLowerCase().includes(q));
   }, [modelFilter, modelOptions]);
 
-  // The panel is right-aligned to the trigger, so it sits exactly over the
-  // pill. It flips above when the space below is tighter than the panel.
+  // The panel is centred on the trigger at every width, so widening to the
+  // model picker grows evenly to both sides instead of drifting left. It flips
+  // above only when the space below is tighter than the panel.
   const measure = useCallback(() => {
     if (morphing.current) return;
     const el = buttonRef.current;
@@ -216,18 +241,11 @@ export function SortMenu({
     const width = widthFor(viewRef.current);
     const r = el.getBoundingClientRect();
     const height = panelRef.current?.offsetHeight ?? 0;
-    const below = window.innerHeight - r.bottom - GAP - EDGE;
-    const above = r.top - GAP - EDGE;
-    const up = height > 0 && height > below && above > below;
-    const left = Math.max(
-      EDGE,
-      Math.min(r.right - width, window.innerWidth - width - EDGE),
-    );
-    const top = up ? Math.max(EDGE, r.top - GAP - height) : r.bottom + GAP;
+    const next = panelGeometry(r, width, height);
     const prev = lastBox.current;
-    if (prev.left === left && prev.top === top && prev.up === up) return;
-    lastBox.current = { left, top, up };
-    setBox({ left, top, up });
+    if (prev.left === next.left && prev.top === next.top && prev.up === next.up) return;
+    lastBox.current = next;
+    setBox(next);
   }, []);
 
   // Remember the live rect, then let the layout effect below animate from it.
@@ -315,8 +333,10 @@ export function SortMenu({
   }, [open, measure]);
 
   // Morph the panel between the sort list and the model picker. Runs before
-  // paint: capture the old floor, measure the new content naturally, then
-  // hand the four edges to anime.js. Reduced motion snaps straight to target.
+  // paint: measure the new view naturally, then tween the panel's geometry
+  // with anime.js. Left and width share one ease and duration, so the panel's
+  // centre stays locked to the trigger and the width grows symmetrically.
+  // Reduced motion snaps straight to target.
   useLayoutEffect(() => {
     if (!open) return;
     const from = morphRef.current;
@@ -333,16 +353,8 @@ export function SortMenu({
 
     const button = buttonRef.current;
     if (!button) return;
-    const r = button.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom - GAP - EDGE;
-    const above = r.top - GAP - EDGE;
-    const up = height > below && above > below;
-    const left = Math.max(
-      EDGE,
-      Math.min(r.right - width, window.innerWidth - width - EDGE),
-    );
-    const top = up ? Math.max(EDGE, r.top - GAP - height) : r.bottom + GAP;
-    const target = { left, top, up };
+    const target = panelGeometry(button.getBoundingClientRect(), width, height);
+    const { left, top } = target;
 
     const commit = () => {
       el.style.height = "";
@@ -350,7 +362,8 @@ export function SortMenu({
       setBox(target);
     };
 
-    // The entering rows cascade just behind the panel's own motion.
+    // Entering rows cascade in on transform + opacity only (compositor-friendly),
+    // just behind the panel's own motion.
     const rows = el.querySelectorAll<HTMLElement>("[data-menu-row]");
     let rowsAnim: AnimHandle | null = null;
     if (!reduce && rows.length > 0) {
@@ -359,7 +372,7 @@ export function SortMenu({
         opacity: 1,
         y: 0,
         duration: 220,
-        delay: stagger(18, { start: 70 }),
+        delay: stagger(14, { start: 60 }),
         ease: "out(3)",
         onComplete: () => {
           if (rowAnim.current === rowsAnim) rowAnim.current = null;
@@ -389,11 +402,13 @@ export function SortMenu({
     morphing.current = true;
     const anim = animate(el, {
       left,
-      top,
       width,
       height,
-      duration: 340,
-      ease: "out(4)",
+      // Top normally holds while the panel grows downward; only tween it when
+      // the panel actually flips sides or its height moves the bottom anchor.
+      ...(Math.abs(from.top - top) > 0.01 ? { top } : {}),
+      duration: 360,
+      ease: MORPH_EASE,
       onComplete: () => {
         if (morphAnim.current === anim) morphAnim.current = null;
         morphing.current = false;
@@ -626,9 +641,9 @@ export function SortMenu({
               id={menuId}
               role="menu"
               aria-label={view === "models" ? t("sort.models") : t("sort.label")}
-              // The menu unfurls out of its trigger like the Dock collapsing an
-              // app: `scaleY` grows the panel from the right edge it shares with
-              // the button that opened it.
+              // The menu unfurls vertically out of its trigger like the Dock
+              // collapsing an app: `scaleY` grows away from the edge nearest
+              // the button, while the width stays centred on the pill.
               initial={
                 reduce
                   ? { opacity: 0 }
@@ -661,7 +676,7 @@ export function SortMenu({
                 width: widthFor(view),
                 maxHeight: MAX_H,
                 zIndex: 130,
-                transformOrigin: box.up ? "bottom right" : "top right",
+                transformOrigin: box.up ? "bottom center" : "top center",
               }}
               className={`border border-hairline bg-card/95 shadow-tile-hover backdrop-blur-xl ${
                 view === "models"
@@ -671,7 +686,7 @@ export function SortMenu({
             >
               {view === "models" ? (
                 <>
-                  <div className="flex shrink-0 items-center gap-1 px-1.5 pt-1.5 pb-1">
+                  <div data-menu-row className="flex shrink-0 items-center gap-1 px-1.5 pt-1.5 pb-1">
                     <button
                       ref={backRef}
                       type="button"
@@ -688,7 +703,7 @@ export function SortMenu({
                     </span>
                   </div>
 
-                  <div className="relative shrink-0 px-1.5 pb-1.5">
+                  <div data-menu-row className="relative shrink-0 px-1.5 pb-1.5">
                     <Search
                       size={13}
                       className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-faint"
