@@ -86,6 +86,9 @@ pub struct ListFilter {
     pub sort: Option<String>,
     #[serde(default)]
     pub group_id: Option<String>,
+    /// Model names (base model families) to narrow the shelf to; empty = all.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

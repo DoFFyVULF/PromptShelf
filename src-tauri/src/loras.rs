@@ -198,6 +198,22 @@ fn build_filter_sql(filter: &ListFilter) -> (String, Vec<rusqlite::types::Value>
         vals.push(Value::Text(g.to_string()));
     }
 
+    let models: Vec<String> = filter
+        .models
+        .iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if !models.is_empty() {
+        let placeholders = vec!["?"; models.len()].join(",");
+        clauses.push(format!(
+            "TRIM(c.base_model) COLLATE NOCASE IN ({placeholders})"
+        ));
+        for m in models {
+            vals.push(Value::Text(m));
+        }
+    }
+
     let where_sql = if clauses.is_empty() {
         String::new()
     } else {
@@ -862,6 +878,33 @@ pub fn list_lora_tags_inner(dir: &Path) -> Result<Vec<TagCount>, String> {
     Ok(out)
 }
 
+/// Distinct lora base models on the shelf, counted shelf-wide for the filter
+/// list (newest/most-used first).
+pub fn list_lora_models_inner(dir: &Path) -> Result<Vec<TagCount>, String> {
+    let conn = store::open(dir)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT TRIM(base_model) AS model, COUNT(*) FROM loras
+             WHERE TRIM(base_model) <> ''
+             GROUP BY TRIM(base_model) COLLATE NOCASE
+             ORDER BY COUNT(*) DESC, model COLLATE NOCASE",
+        )
+        .map_err(es)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(TagCount {
+                name: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })
+        .map_err(es)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(es)?);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- duplicates
 
 /// Duplicate lookup for the lora shelf: by imported origin key when given,
@@ -1023,6 +1066,14 @@ pub async fn list_lora_tags(state: tauri::State<'_, crate::AppState>) -> Result<
 }
 
 #[tauri::command]
+pub async fn list_lora_models(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_lora_models_inner(&dir))
+        .await
+        .map_err(es)?
+}
+
+#[tauri::command]
 pub fn list_lora_groups(state: tauri::State<'_, crate::AppState>) -> Result<Vec<GroupInfo>, String> {
     list_lora_groups_inner(&state.dir)
 }
@@ -1150,6 +1201,7 @@ mod tests {
             min_rating: 0,
             sort: None,
             group_id: None,
+            models: vec![],
         };
         let listed = list_loras_inner(&dir, &filter).unwrap();
         assert!(listed.iter().find(|l| l.id == created.id).unwrap().downloaded);

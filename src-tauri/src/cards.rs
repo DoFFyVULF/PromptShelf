@@ -283,6 +283,22 @@ fn build_filter_sql(filter: &ListFilter) -> (String, Vec<rusqlite::types::Value>
         vals.push(Value::Text(g.to_string()));
     }
 
+    let models: Vec<String> = filter
+        .models
+        .iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if !models.is_empty() {
+        let placeholders = vec!["?"; models.len()].join(",");
+        clauses.push(format!(
+            "TRIM(c.base_model) COLLATE NOCASE IN ({placeholders})"
+        ));
+        for m in models {
+            vals.push(Value::Text(m));
+        }
+    }
+
     let where_sql = if clauses.is_empty() {
         String::new()
     } else {
@@ -937,6 +953,35 @@ pub fn list_tags_inner(dir: &Path) -> Result<Vec<TagCount>, String> {
     Ok(out)
 }
 
+/// Distinct base model families on the prompt shelf, counted shelf-wide (all
+/// groups) so the filter list stays stable while searching. Cards that never
+/// had a base model recorded (legacy imports not yet backfilled, manual cards)
+/// stay out: a checkpoint name is not a model family.
+pub fn list_card_models_inner(dir: &Path) -> Result<Vec<TagCount>, String> {
+    let conn = store::open(dir)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT TRIM(base_model) AS model, COUNT(*) FROM cards
+             WHERE TRIM(base_model) <> ''
+             GROUP BY TRIM(base_model) COLLATE NOCASE
+             ORDER BY COUNT(*) DESC, model COLLATE NOCASE",
+        )
+        .map_err(es)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(TagCount {
+                name: r.get(0)?,
+                count: r.get(1)?,
+            })
+        })
+        .map_err(es)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(es)?);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------- commands (thin wrappers)
 
 // Reads and image writes are dispatched to the blocking pool: the plain
@@ -1015,6 +1060,14 @@ pub fn set_card_pinned(
 pub async fn list_tags(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
     let dir = state.dir.clone();
     tauri::async_runtime::spawn_blocking(move || list_tags_inner(&dir))
+        .await
+        .map_err(es)?
+}
+
+#[tauri::command]
+pub async fn list_card_models(state: tauri::State<'_, crate::AppState>) -> Result<Vec<TagCount>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || list_card_models_inner(&dir))
         .await
         .map_err(es)?
 }

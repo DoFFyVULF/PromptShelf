@@ -1303,7 +1303,227 @@ fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport,
     })
 }
 
+// ---------------------------------------------------------------- base model backfill
+
+/// Settings flag for the one-time legacy base-model backfill.
+const BASE_MODEL_BACKFILL_KEY: &str = "base_model_backfill_v1";
+/// Requests in flight while filling base models; kept low out of respect for
+/// CivitAI's public API and rate limits.
+const BACKFILL_WORKERS: usize = 4;
+
+fn parse_meta_base_model(meta_json: &str) -> String {
+    let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(meta_json) else {
+        return String::new();
+    };
+    for row in rows {
+        let key = row.get("k").and_then(scalar).unwrap_or_default().to_ascii_lowercase();
+        if matches!(key.as_str(), "basemodel" | "base model" | "base_model") {
+            if let Some(v) = row.get("v").and_then(scalar) {
+                return v;
+            }
+        }
+    }
+    String::new()
+}
+
+/// Base model family of a CivitAI image, read from the same generation-data
+/// tRPC the importer uses. `Ok(None)` means the image has no public data
+/// (deleted, gated, or no base model); `Err` is a transport failure.
+fn image_base_model(
+    agent: &ureq::Agent,
+    api_key: Option<&str>,
+    image_id: &str,
+) -> Result<Option<String>, String> {
+    let Ok(id) = image_id.parse::<i64>() else {
+        return Ok(None);
+    };
+    let input = serde_json::json!({ "json": { "id": id } });
+    let Ok(input) = serde_json::to_string(&input) else {
+        return Ok(None);
+    };
+    let path = format!("/api/trpc/image.getGenerationData?input={}", pct_encode(&input));
+    let Some(v) = get_json(agent, &path, api_key)? else {
+        return Ok(None);
+    };
+    if let Some(base) = v.pointer("/result/data/json/baseModel").and_then(scalar) {
+        return Ok(Some(base));
+    }
+    let resources = parse_generation_resources(&v);
+    let base = resources
+        .iter()
+        .find(|r| r.kind == "checkpoint" && !r.base_model.is_empty())
+        .or_else(|| resources.iter().find(|r| !r.base_model.is_empty()))
+        .map(|r| r.base_model.clone())
+        .unwrap_or_default();
+    Ok((!base.is_empty()).then_some(base))
+}
+
+/// One-time upgrade: cards imported before base models were stored carry only
+/// a checkpoint (the model file's name), which is not a model family. Fill
+/// `base_model` from the import's own metadata, then from CivitAI's generation
+/// data for the card's origin image. Grouped by checkpoint so a checkpoint
+/// shared by many cards costs one request. Safe to call repeatedly; a settings
+/// flag retires it once a full pass completed without transport errors.
+pub fn backfill_card_base_models_inner(dir: &Path) -> Result<usize, String> {
+    let conn = crate::store::open(dir)?;
+    if crate::store::read_setting(&conn, BASE_MODEL_BACKFILL_KEY)?.as_deref() == Some("1") {
+        return Ok(0);
+    }
+
+    struct Pending {
+        id: String,
+        source_key: Option<String>,
+        checkpoint: String,
+        meta_json: String,
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, source_key, COALESCE(TRIM(checkpoint), ''), meta_json
+             FROM cards WHERE TRIM(base_model) = ''",
+        )
+        .map_err(es)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(Pending {
+                id: r.get(0)?,
+                source_key: r.get(1)?,
+                checkpoint: r.get(2)?,
+                meta_json: r.get(3)?,
+            })
+        })
+        .map_err(es)?;
+    let mut pending = Vec::new();
+    for row in rows {
+        pending.push(row.map_err(es)?);
+    }
+    drop(stmt);
+
+    let mut updated = 0usize;
+    let mut remote: Vec<Pending> = Vec::new();
+    for p in pending {
+        let base = parse_meta_base_model(&p.meta_json);
+        if base.is_empty() {
+            remote.push(p);
+        } else {
+            updated += conn
+                .execute(
+                    "UPDATE cards SET base_model = ?1 WHERE id = ?2 AND TRIM(base_model) = ''",
+                    rusqlite::params![base, p.id],
+                )
+                .map_err(es)?;
+        }
+    }
+
+    struct Group {
+        images: Vec<String>,
+        ids: Vec<String>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut group_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for p in remote {
+        let Some(image_id) = p.source_key.as_deref().and_then(|s| s.strip_prefix("civitai:images:")) else {
+            continue;
+        };
+        if image_id.is_empty() {
+            continue;
+        }
+        let key = if p.checkpoint.is_empty() {
+            format!("img:{image_id}")
+        } else {
+            format!("ckpt:{}", p.checkpoint.to_lowercase())
+        };
+        let idx = match group_index.get(&key) {
+            Some(&i) => i,
+            None => {
+                let i = groups.len();
+                groups.push(Group { images: Vec::new(), ids: Vec::new() });
+                group_index.insert(key, i);
+                i
+            }
+        };
+        if !groups[idx].images.iter().any(|x| x == image_id) {
+            groups[idx].images.push(image_id.to_string());
+        }
+        groups[idx].ids.push(p.id);
+    }
+
+    let mut any_network_error = false;
+    if !groups.is_empty() {
+        let api_key = crate::store::read_civitai_key(&conn).unwrap_or_default();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let network_error = std::sync::atomic::AtomicBool::new(false);
+        let results: std::sync::Mutex<Vec<(Vec<String>, String)>> =
+            std::sync::Mutex::new(Vec::new());
+        let workers = BACKFILL_WORKERS.min(groups.len()).max(1);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    let agent = agent();
+                    let key = option_key(&api_key);
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(group) = groups.get(i) else { break };
+                        let mut found = String::new();
+                        for image_id in &group.images {
+                            match image_base_model(&agent, key, image_id) {
+                                Ok(Some(base)) => {
+                                    found = base;
+                                    break;
+                                }
+                                Ok(None) => {}
+                                Err(_) => {
+                                    // One flaky request must not strand the
+                                    // remaining groups; the pass stays
+                                    // unflagged so the next launch retries.
+                                    network_error.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    break;
+                                }
+                            }
+                        }
+                        if !found.is_empty() {
+                            results
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push((group.ids.clone(), found));
+                        }
+                    }
+                });
+            }
+        });
+        any_network_error = network_error.load(std::sync::atomic::Ordering::Relaxed);
+        for (ids, base) in results.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            for id in ids {
+                updated += conn
+                    .execute(
+                        "UPDATE cards SET base_model = ?1 WHERE id = ?2 AND TRIM(base_model) = ''",
+                        rusqlite::params![base, id],
+                    )
+                    .map_err(es)?;
+            }
+        }
+    }
+
+    if !any_network_error {
+        crate::store::put_setting(&conn, BASE_MODEL_BACKFILL_KEY, "1")?;
+    }
+    Ok(updated)
+}
+
 // ---------------------------------------------------------------- command
+
+#[tauri::command]
+pub async fn backfill_card_base_models(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<usize, String> {
+    let dir = state.dir.clone();
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        backfill_card_base_models_inner(&dir)
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {}", es(e))),
+    }
+}
 
 #[tauri::command]
 pub async fn civitai_import(
@@ -1972,6 +2192,39 @@ mod tests {
         for img in &res.images {
             let _ = std::fs::remove_file(&img.temp_path);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn base_model_backfill_uses_import_meta_and_ignores_checkpoints() {
+        let dir = std::env::temp_dir().join(format!("promptshelf-backfill-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::store::open(&dir).unwrap();
+        init_schema(&conn).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO cards (id, prompt, created_at, updated_at, checkpoint, base_model, meta_json, source_key) VALUES
+                ('a', 'p', '2026-11-10', '2026-11-10', 'krea2_turbo_fp8', '', '[{"k":"baseModel","v":"Krea 2"}]', 'civitai:images:1'),
+                ('b', 'p', '2026-11-10', '2026-11-10', 'Krea2_Something', '', '[]', NULL),
+                ('c', 'p', '2026-11-10', '2026-11-10', 'krea2_v1', '', '[{"k":"Base model","v":"Krea 2 Turbo"}]', 'civitai:images:2'),
+                ('d', 'p', '2026-11-10', '2026-11-10', 'KREA2\\file_v15', '', '[]', NULL);"#,
+        )
+        .unwrap();
+
+        let updated = backfill_card_base_models_inner(&dir).unwrap();
+        assert_eq!(updated, 2);
+        let read = |id: &str| -> String {
+            conn.query_row("SELECT base_model FROM cards WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(read("a"), "Krea 2");
+        assert_eq!(read("c"), "Krea 2 Turbo");
+        // No origin to ask and no stored family: the checkpoint name is not a model.
+        assert_eq!(read("b"), "");
+        assert_eq!(read("d"), "");
+        let options = crate::cards::list_card_models_inner(&dir).unwrap();
+        assert_eq!(options.len(), 2);
+        assert!(options.iter().all(|m| !m.name.contains("Krea2_") && !m.name.contains("KREA2")));
+        // A completed pass is retired; later calls are cheap no-ops.
+        assert_eq!(backfill_card_base_models_inner(&dir).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -29,6 +29,7 @@ fn no_filter() -> ListFilter {
         min_rating: 0,
         sort: Some("newest".to_string()),
         group_id: None,
+        models: vec![],
     }
 }
 
@@ -172,7 +173,8 @@ fn test_card_crud_cover_and_loras() {
                 match_all_tags: false,
                 min_rating: 0,
                 sort: None,
-        group_id: None,
+                group_id: None,
+                models: vec![],
             },
         )
         .unwrap();
@@ -188,7 +190,8 @@ fn test_card_crud_cover_and_loras() {
             match_all_tags: false,
             min_rating: 0,
             sort: None,
-        group_id: None,
+            group_id: None,
+            models: vec![],
         },
     )
     .unwrap();
@@ -451,6 +454,7 @@ fn test_groups_crud_move_and_default() {
             min_rating: 0,
             sort: None,
             group_id: Some(g.id.clone()),
+            models: vec![],
         },
     )
     .unwrap();
@@ -591,6 +595,7 @@ fn test_prompt_variants_roundtrip_and_search() {
             min_rating: 0,
             sort: None,
             group_id: None,
+            models: vec![],
         },
     )
     .unwrap();
@@ -868,5 +873,79 @@ fn test_pinned_column_migrates_old_libraries() {
         .query_row("SELECT pinned FROM loras WHERE id = 'l'", [], |r| r.get(0))
         .unwrap();
     assert_eq!((card_pinned, lora_pinned), (0, 0));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_model_filter_and_options_on_both_shelves() {
+    let dir = tmp_dir("model-filter");
+    let conn = crate::store::open(&dir).unwrap();
+    for (id, base, checkpoint) in [
+        ("a", "Krea 2", "krea2_v1"),
+        ("b", "krea 2", "twin"),
+        ("c", "SDXL 1.0", "juggernaut"),
+        ("d", "", "LegacyCheckpoint"),
+        ("e", "", ""),
+    ] {
+        conn.execute(
+            "INSERT INTO cards (id, prompt, created_at, updated_at, base_model, checkpoint)
+             VALUES (?1, 'p', '2026-11-10', '2026-11-10', ?2, ?3)",
+            rusqlite::params![id, base, checkpoint],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO loras (id, name, base_model, created_at, updated_at) VALUES
+            ('la', 'L1', 'Krea 2', '2026-11-10', '2026-11-10'),
+            ('lb', 'L2', 'SDXL 1.0', '2026-11-10', '2026-11-10'),
+            ('lc', 'L3', '', '2026-11-10', '2026-11-10');",
+    )
+    .unwrap();
+
+    let card_ids = |filter: &ListFilter| -> Vec<String> {
+        let mut ids: Vec<String> = list_cards_inner(&dir, filter)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let lora_ids = |filter: &ListFilter| -> Vec<String> {
+        let mut ids: Vec<String> = crate::loras::list_loras_inner(&dir, filter)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    // Case-insensitive base model match, multiple models unioned.
+    let krea = ListFilter { models: vec!["krea 2".into()], ..no_filter() };
+    assert_eq!(card_ids(&krea), vec!["a", "b"]);
+    assert_eq!(lora_ids(&krea), vec!["la"]);
+    let both = ListFilter { models: vec!["Krea 2".into(), "SDXL 1.0".into()], ..no_filter() };
+    assert_eq!(card_ids(&both), vec!["a", "b", "c"]);
+    assert_eq!(lora_ids(&both), vec!["la", "lb"]);
+    // A checkpoint is not a model family: cards without a base model are never
+    // matched by it and never listed as an option.
+    let legacy = ListFilter { models: vec!["LegacyCheckpoint".into()], ..no_filter() };
+    assert!(card_ids(&legacy).is_empty());
+
+    // Options: non-empty base models only, case-folded counts, ordered by count.
+    let card_models = crate::cards::list_card_models_inner(&dir).unwrap();
+    assert_eq!(card_models.len(), 2);
+    let krea_opt = card_models
+        .iter()
+        .find(|m| m.name.eq_ignore_ascii_case("krea 2"))
+        .unwrap();
+    assert_eq!(krea_opt.count, 2);
+    assert!(card_models.iter().all(|m| !m.name.trim().is_empty()));
+    assert!(card_models.iter().all(|m| m.name != "LegacyCheckpoint"));
+    let lora_models = crate::loras::list_lora_models_inner(&dir).unwrap();
+    assert_eq!(lora_models.len(), 2);
+    assert_eq!(lora_models[0].name, "Krea 2");
+    assert_eq!(lora_models[0].count, 1);
     std::fs::remove_dir_all(&dir).ok();
 }
