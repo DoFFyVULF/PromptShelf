@@ -260,6 +260,8 @@ export const ru: Record<DictKey, string> = {
   "detail.civitaiPage": "Страница CivitAI",
   "detail.lora.copyTag": "Копировать тег",
   "detail.lora.copyAll": "Копировать все теги",
+  "detail.lora.listView": "Компактный список",
+  "detail.lora.treeView": "Древовидный вид",
   "detail.lora.showAll": "Показать все ({n})",
   "detail.lora.showLess": "Скрыть",
   "detail.lora.import": "Импортировать в LoraShelf",

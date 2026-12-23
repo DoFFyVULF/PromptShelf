@@ -258,6 +258,8 @@ export const en = {
   "detail.civitaiPage": "CivitAI page",
   "detail.lora.copyTag": "Copy tag",
   "detail.lora.copyAll": "Copy all tags",
+  "detail.lora.listView": "Compact list view",
+  "detail.lora.treeView": "Tree view",
   "detail.lora.showAll": "Show all ({n})",
   "detail.lora.showLess": "Show less",
   "detail.lora.import": "Import to LoraShelf",
