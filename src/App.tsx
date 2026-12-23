@@ -1330,6 +1330,7 @@ function Shell() {
           group_id: groupId,
           author: res.author || null,
           checkpoint: res.checkpoint || null,
+          base_model: res.base_model || null,
           meta: res.meta,
           workflow: res.workflow ?? null,
           source_key: res.source_key,

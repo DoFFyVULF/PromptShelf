@@ -38,6 +38,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const [rating, setRating] = useState(card?.rating ?? 0);
   const [loras, setLoras] = useState<LoraItem[]>(card?.loras ?? []);
   const [author, setAuthor] = useState(card?.author ?? "");
+  const [baseModel, setBaseModel] = useState(card?.base_model ?? "");
   const [checkpoint, setCheckpoint] = useState(card?.checkpoint ?? "");
   // "Other metadata" from an import travels with the card; edited nowhere.
   const [meta] = useState(card?.meta ?? []);
@@ -195,6 +196,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           loras: finalLoras,
           author: author.trim() || null,
           checkpoint: checkpoint.trim() || null,
+          base_model: baseModel.trim() || null,
           meta
         });
         for (const id of removed) {
@@ -229,6 +231,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           images: staged.map((s) => s.path),
           author: author.trim() || null,
           checkpoint: checkpoint.trim() || null,
+          base_model: baseModel.trim() || null,
           meta
         });
         onSaved(created);
@@ -238,7 +241,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       toast(msg.includes("PROMPT_REQUIRED") ? t("toast.promptRequired") : t("toast.error"), "error");
       setSaving(false);
     }
-  }, [card, groupId, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, checkpoint, meta]);
+  }, [card, groupId, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, baseModel, checkpoint, meta]);
 
   const existing = (card?.images ?? []).filter((i) => !removed.includes(i.id));
   const hasImages = existing.length > 0 || staged.length > 0;
@@ -393,7 +396,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
 
           <LoraEditor loras={loras} onChange={setLoras} draft={loraDraft} onDraft={setLoraDraft} t={t} />
 
-          <section className="grid grid-cols-2 gap-5">
+          <section className="grid gap-5 sm:grid-cols-3">
             <div>
               <label className="t-section block" htmlFor="editor-author">
                 {t("editor.author")}
@@ -404,6 +407,20 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                 value={author}
                 onChange={(e) => setAuthor(e.target.value)}
                 placeholder={t("editor.author.placeholder")}
+                spellCheck={false}
+                className="field mt-2 select-text"
+              />
+            </div>
+            <div>
+              <label className="t-section block" htmlFor="editor-base-model">
+                {t("editor.baseModel")}
+              </label>
+              <input
+                id="editor-base-model"
+                type="text"
+                value={baseModel}
+                onChange={(e) => setBaseModel(e.target.value)}
+                placeholder={t("editor.baseModel.placeholder")}
                 spellCheck={false}
                 className="field mt-2 select-text"
               />

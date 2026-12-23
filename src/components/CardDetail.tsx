@@ -15,6 +15,7 @@ import {
   Loader2,
   User,
   Cpu,
+  Boxes,
   ExternalLink,
   Download,
   Workflow
@@ -122,6 +123,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   const [rating, setRating] = useState(card.rating);
   const [tags, setTags] = useState<string[]>(card.tags);
   const [author, setAuthor] = useState(card.author ?? "");
+  const [baseModel, setBaseModel] = useState(card.base_model ?? "");
   const [checkpoint, setCheckpoint] = useState(card.checkpoint ?? "");
   const [loras, setLoras] = useState<LoraItem[]>(card.loras ?? []);
   const [loraDraft, setLoraDraft] = useState<LoraDraft | null>(null);
@@ -150,6 +152,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     setRating(card.rating);
     setTags(card.tags);
     setAuthor(card.author ?? "");
+    setBaseModel(card.base_model ?? "");
     setCheckpoint(card.checkpoint ?? "");
     setLoras(card.loras ?? []);
     setLoraDraft(null);
@@ -206,6 +209,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     setRating(card.rating);
     setTags(card.tags);
     setAuthor(card.author ?? "");
+    setBaseModel(card.base_model ?? "");
     setCheckpoint(card.checkpoint ?? "");
     setLoras(card.loras ?? []);
     setLoraDraft(null);
@@ -230,6 +234,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
         loras: applyLoraDraft(loras, loraDraft),
         author: author.trim() || null,
         checkpoint: checkpoint.trim() || null,
+        base_model: baseModel.trim() || null,
         meta: card.meta ?? []
       });
       const fresh = await api.getCard(card.id);
@@ -240,7 +245,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     } finally {
       setSaving(false);
     }
-  }, [card, loras, loraDraft, note, onChanged, prompt, negativePrompt, rating, t, tags, toast, author, checkpoint]);
+  }, [card, loras, loraDraft, note, onChanged, prompt, negativePrompt, rating, t, tags, toast, author, baseModel, checkpoint]);
 
   // ---------------------------------------------------------------- actions
 
@@ -304,6 +309,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
           loras: card.loras ?? [],
           author: card.author ?? null,
           checkpoint: card.checkpoint ?? null,
+          base_model: card.base_model ?? null,
           meta: card.meta ?? []
         });
         onChanged({ ...card, rating: v });
@@ -626,7 +632,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
 
                 <LoraEditor loras={loras} onChange={setLoras} draft={loraDraft} onDraft={setLoraDraft} t={t} />
 
-                <section className="grid grid-cols-2 gap-5">
+                <section className="grid gap-5 sm:grid-cols-3">
                   <div>
                     <label className="t-section block" htmlFor="detail-author">
                       {t("editor.author")}
@@ -637,6 +643,20 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                       value={author}
                       onChange={(e) => setAuthor(e.target.value)}
                       placeholder={t("editor.author.placeholder")}
+                      spellCheck={false}
+                      className="field mt-2 select-text"
+                    />
+                  </div>
+                  <div>
+                    <label className="t-section block" htmlFor="detail-base-model">
+                      {t("editor.baseModel")}
+                    </label>
+                    <input
+                      id="detail-base-model"
+                      type="text"
+                      value={baseModel}
+                      onChange={(e) => setBaseModel(e.target.value)}
+                      placeholder={t("editor.baseModel.placeholder")}
                       spellCheck={false}
                       className="field mt-2 select-text"
                     />
@@ -811,7 +831,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                             {savedFile ? t("detail.workflow.already") : t("detail.workflow.hint")}
                           </div>
                         </div>
-                        <motion.button
+                        <button
                           type="button"
                           onClick={(e) => {
                             if (savedFile) {
@@ -826,10 +846,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                           aria-label={savedFile ? t("detail.workflow.open") : t("detail.workflow.download")}
                           aria-haspopup={savedFile ? "menu" : undefined}
                           aria-expanded={savedFile ? workflowMenu !== null : undefined}
-                          initial={false}
-                          whileTap={reduceMotion ? undefined : { scale: 0.95 }}
-                          transition={{ type: "spring", visualDuration: 0.2, bounce: 0 }}
-                          className={`press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border bg-card pr-2.5 pl-2 text-[11.5px] font-medium text-ink transition-colors disabled:cursor-default disabled:opacity-60 ${
+                          className={`flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border bg-card pr-2.5 pl-2 text-[11.5px] font-medium text-ink transition-colors disabled:cursor-default disabled:opacity-60 ${
                             savedFile && workflowMenu ? "border-line-active" : "border-hairline hover:border-line-hover"
                           }`}
                         >
@@ -847,7 +864,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                               className={`opacity-55 transition-transform duration-200 ${workflowMenu ? "rotate-180" : ""}`}
                             />
                           )}
-                        </motion.button>
+                        </button>
                       </div>
                       {card.workflow.node_types.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 px-3.5 pt-3 pb-3.5">
@@ -869,12 +886,18 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                   </section>
                 )}
 
-                {(card.author || card.checkpoint || card.source_url) && (
+                {(card.author || card.base_model || card.checkpoint || card.source_url) && (
                   <section className="flex flex-wrap gap-x-5 gap-y-1.5">
                     {card.author && (
                       <span className="flex cursor-default items-center gap-1.5 text-[12.5px] text-muted" title={t("editor.author")}>
                         <User size={12.5} className="shrink-0 text-faint" />
                         <span className="max-w-[220px] truncate">{card.author}</span>
+                      </span>
+                    )}
+                    {card.base_model && (
+                      <span className="flex cursor-default items-center gap-1.5 text-[12.5px] text-muted" title={t("editor.baseModel")}>
+                        <Boxes size={12.5} className="shrink-0 text-faint" />
+                        <span className="max-w-[220px] truncate">{card.base_model}</span>
                       </span>
                     )}
                     {card.checkpoint && (

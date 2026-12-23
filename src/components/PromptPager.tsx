@@ -458,6 +458,7 @@ export function PromptPager({ card, idx, onIdxChange, onChanged, copyText, trans
           loras: card.loras ?? [],
           author: card.author ?? null,
           checkpoint: card.checkpoint ?? null,
+          base_model: card.base_model ?? null,
           meta: card.meta ?? []
         });
         const fresh = await api.getCard(card.id);

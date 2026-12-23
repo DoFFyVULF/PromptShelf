@@ -70,6 +70,8 @@ export interface CardDetail {
   images: ImageInfo[];
   author: string | null;
   checkpoint: string | null;
+  /** Base model family (SDXL, Flux, Krea 2…), separate from the checkpoint. */
+  base_model: string;
   meta: MetaItem[];
   /** CivitAI page link behind the import origin ("" → manual card). */
   source_url: string;
@@ -152,6 +154,7 @@ export interface NewCardInput {
   group_id: string;
   author: string | null;
   checkpoint: string | null;
+  base_model: string | null;
   meta: MetaItem[];
   /** Compact ComfyUI graph summary from the import (optional). */
   workflow?: WorkflowInfo | null;
@@ -173,6 +176,7 @@ export interface UpdateCardInput {
   loras: LoraItem[];
   author: string | null;
   checkpoint: string | null;
+  base_model: string | null;
   meta: MetaItem[];
 }
 
@@ -258,6 +262,8 @@ export interface CivitaiImport {
   negative_prompt: string;
   author: string;
   checkpoint: string;
+  /** Base model family reported by CivitAI for the checkpoint's version. */
+  base_model: string;
   loras: LoraItem[];
   tags: string[];
   meta: MetaItem[];

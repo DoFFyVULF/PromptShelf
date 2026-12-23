@@ -215,7 +215,9 @@ export const ru: Record<DictKey, string> = {
   "editor.negative.placeholder": "Чего избегать — необязательно",
   "editor.author.placeholder": "Имя автора — необязательно",
   "editor.checkpoint": "Чекпоинт",
-  "editor.checkpoint.placeholder": "Чекпоинт / базовая модель — необязательно",
+  "editor.checkpoint.placeholder": "Конкретный чекпоинт — необязательно",
+  "editor.baseModel": "Базовая модель",
+  "editor.baseModel.placeholder": "напр. SDXL, Krea 2…",
   "editor.meta": "Прочие параметры",
   "editor.meta.hint": "Данные генерации из импорта, сохраняются вместе с карточкой",
 

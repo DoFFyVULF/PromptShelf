@@ -125,8 +125,8 @@ fn test_card_crud_cover_and_loras() {
         }],
         group_id: None,
         author: None,
-        checkpoint: None,
-        base_model: None,
+        checkpoint: Some("krea2_v1".to_string()),
+        base_model: Some("Krea 2".to_string()),
         meta: vec![],
         workflow: None,
         source_key: None,
@@ -135,6 +135,8 @@ fn test_card_crud_cover_and_loras() {
     };
 
     let detail = create_card_inner(&dir, input).unwrap();
+    assert_eq!(detail.checkpoint.as_deref(), Some("krea2_v1"));
+    assert_eq!(detail.base_model, "Krea 2");
     assert_eq!(detail.images.len(), 1);
     assert_eq!(detail.tags, vec!["film", "portrait"]);
     assert_eq!(detail.loras.len(), 1);
@@ -218,7 +220,7 @@ fn test_card_crud_cover_and_loras() {
             ],
             author: Some("  SomeAuthor  ".to_string()),
             checkpoint: None,
-            base_model: None,
+            base_model: Some("SDXL 1.0".to_string()),
             meta: vec![crate::models::MetaItem { k: "Seed".to_string(), v: "42".to_string() }],
             variants: vec![],
         },
@@ -226,6 +228,7 @@ fn test_card_crud_cover_and_loras() {
     .unwrap();
     let updated = get_card_inner(&dir, &detail.id).unwrap();
     assert_eq!(updated.prompt, "updated prompt");
+    assert_eq!(updated.base_model, "SDXL 1.0");
     assert_eq!(updated.loras.len(), 1, "duplicate lora names must dedupe");
     assert_eq!(updated.loras[0].value, "1.2");
     assert_eq!(updated.tags, vec!["only-one"]);

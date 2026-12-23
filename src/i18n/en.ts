@@ -213,7 +213,9 @@ export const en = {
   "editor.negative.placeholder": "What to avoid — optional",
   "editor.author.placeholder": "Author name — optional",
   "editor.checkpoint": "Checkpoint",
-  "editor.checkpoint.placeholder": "Checkpoint / base model — optional",
+  "editor.checkpoint.placeholder": "Specific checkpoint — optional",
+  "editor.baseModel": "Base model",
+  "editor.baseModel.placeholder": "e.g. SDXL, Krea 2…",
   "editor.meta": "Other metadata",
   "editor.meta.hint": "Imported generation data, saved with the card",
 
