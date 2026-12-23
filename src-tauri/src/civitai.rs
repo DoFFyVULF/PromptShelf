@@ -223,6 +223,8 @@ struct ResolvedVersion {
     name: String,
     value: String,
     url: Option<String>,
+    /// Base model family reported by the model-version API ("" when unknown).
+    base_model: String,
 }
 
 /// Resolve a model-version id: the response carries the model's type (which
@@ -248,7 +250,8 @@ fn resolve_version(
         .and_then(|i| i.as_i64())
         .or_else(|| model.get("id").and_then(|i| i.as_i64()));
     let url = mid.map(|mid| format!("https://civitai.com/models/{mid}?modelVersionId={id}"));
-    Some(ResolvedVersion { id, kind, name, value: value.to_string(), url })
+    let base_model = v.get("baseModel").and_then(scalar).unwrap_or_default();
+    Some(ResolvedVersion { id, kind, name, value: value.to_string(), url, base_model })
 }
 
 /// "urn:air:sdxl:lora:civitai:120723@145907" → ("lora", 120723, 145907).
@@ -581,6 +584,10 @@ fn parse_generation_resources(v: &Value) -> Vec<ResolvedVersion> {
         .and_then(|r| r.as_array())
         .or_else(|| v.pointer("/result/data/resources").and_then(|r| r.as_array()));
     let Some(arr) = arr else { return Vec::new() };
+    let shared_base = v
+        .pointer("/result/data/json/baseModel")
+        .and_then(scalar)
+        .unwrap_or_default();
     let mut out: Vec<ResolvedVersion> = Vec::new();
     for r in arr {
         let Some(name) = r.get("modelName").and_then(scalar) else { continue };
@@ -597,8 +604,12 @@ fn parse_generation_resources(v: &Value) -> Vec<ResolvedVersion> {
             .and_then(|v| v.as_i64())
             .map(|mid| format!("https://civitai.com/models/{mid}?modelVersionId={id}"));
         let value = r.get("strength").and_then(scalar).unwrap_or_else(|| "1".to_string());
+        let base_model = r
+            .get("baseModel")
+            .and_then(scalar)
+            .unwrap_or_else(|| shared_base.clone());
         if !out.iter().any(|e| e.name.eq_ignore_ascii_case(&name)) {
-            out.push(ResolvedVersion { id, kind, name, value, url });
+            out.push(ResolvedVersion { id, kind, name, value, url, base_model });
         }
     }
     out
@@ -793,25 +804,50 @@ fn run(data_dir: &std::path::Path, url: &str) -> Result<CivitaiImport, String> {
     // resolves to the display name; the URN's checkpoint is normally among the
     // resources, so this usually costs nothing extra.
     let model_field = meta.get("Model").and_then(scalar).unwrap_or_default();
+    let mut checkpoint_vid: Option<i64> = None;
     let mut checkpoint = match parse_resource_urn(&model_field) {
-        Some(("checkpoint", _, vid)) => resolved
-            .iter()
-            .find(|r| r.id == vid && r.kind == "checkpoint")
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| {
-                resolve_version(&agent, option_key(&api_key), vid, "1")
+        Some(("checkpoint", _, vid)) => {
+            checkpoint_vid = Some(vid);
+            match resolved
+                .iter()
+                .find(|r| r.id == vid && r.kind == "checkpoint")
+                .map(|r| r.name.clone())
+            {
+                Some(name) => name,
+                None => resolve_version(&agent, option_key(&api_key), vid, "1")
                     .filter(|r| r.kind == "checkpoint")
                     .map(|r| r.name)
-                    .unwrap_or_default()
-            }),
+                    .unwrap_or_default(),
+            }
+        }
         _ => model_field,
     };
     if checkpoint.is_empty() {
-        checkpoint = resolved
-            .iter()
-            .find(|r| r.kind == "checkpoint")
-            .map(|r| r.name.clone())
-            .unwrap_or_default();
+        if let Some(r) = resolved.iter().find(|r| r.kind == "checkpoint") {
+            checkpoint = r.name.clone();
+            checkpoint_vid = Some(r.id);
+        }
+    }
+
+    // Base model family: free from the image meta when present, otherwise
+    // read from the checkpoint's version (already resolved or one lookup).
+    let mut base_model = meta
+        .get("baseModel")
+        .and_then(scalar)
+        .unwrap_or_default();
+    if base_model.is_empty() {
+        if let Some(vid) = checkpoint_vid {
+            if let Some(r) = resolved.iter().find(|r| r.id == vid && r.kind == "checkpoint") {
+                base_model = r.base_model.clone();
+            }
+            if base_model.is_empty() {
+                if let Some(r) = resolve_version(&agent, option_key(&api_key), vid, "1")
+                    .filter(|r| r.kind == "checkpoint")
+                {
+                    base_model = r.base_model;
+                }
+            }
+        }
     }
 
     // Tags: the post carries the uploader's tags; the extra community-voted
@@ -892,6 +928,7 @@ fn run(data_dir: &std::path::Path, url: &str) -> Result<CivitaiImport, String> {
         negative_prompt,
         author,
         checkpoint,
+        base_model,
         loras,
         tags,
         meta: meta_rows,
@@ -1595,6 +1632,7 @@ mod tests {
             name: name.to_string(),
             value: "1".to_string(),
             url: url.then(|| format!("https://civitai.com/models/{id}")),
+            base_model: String::new(),
         };
 
         let resolved = vec![

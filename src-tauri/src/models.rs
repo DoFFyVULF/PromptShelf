@@ -58,6 +58,9 @@ pub struct CardDetail {
     pub images: Vec<ImageInfo>,
     pub author: Option<String>,
     pub checkpoint: Option<String>,
+    /// Base model family (SDXL, Flux, Krea 2…), kept separately from the
+    /// specific checkpoint so the shelf can group/filter by model.
+    pub base_model: String,
     /// Ordered "other metadata" rows (seed, steps, sampler…) from an import.
     pub meta: Vec<MetaItem>,
     /// CivitAI page link behind `source_key` ("civitai:images:<id>" /
@@ -167,6 +170,8 @@ pub struct NewCardInput {
     #[serde(default)]
     pub checkpoint: Option<String>,
     #[serde(default)]
+    pub base_model: Option<String>,
+    #[serde(default)]
     pub meta: Vec<MetaItem>,
     /// Compact ComfyUI graph summary from a CivitAI import.
     #[serde(default)]
@@ -202,6 +207,8 @@ pub struct UpdateCardInput {
     pub author: Option<String>,
     #[serde(default)]
     pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub base_model: Option<String>,
     #[serde(default)]
     pub meta: Vec<MetaItem>,
 }
@@ -522,6 +529,8 @@ pub struct CivitaiImport {
     pub negative_prompt: String,
     pub author: String,
     pub checkpoint: String,
+    /// Base model family from the checkpoint's version (e.g. "Krea 2").
+    pub base_model: String,
     pub loras: Vec<Lora>,
     pub tags: Vec<String>,
     pub meta: Vec<MetaItem>,

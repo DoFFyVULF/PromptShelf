@@ -398,14 +398,14 @@ pub fn get_card_inner(dir: &Path, id: &str) -> Result<CardDetail, String> {
 
     let mut card = conn
         .query_row(
-            "SELECT id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, meta_json, variants_json, source_key, workflow_summary FROM cards WHERE id = ?1",
+            "SELECT id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, base_model, meta_json, variants_json, source_key, workflow_summary FROM cards WHERE id = ?1",
             params![id],
             |r| {
                 let loras_raw: String = r.get(7)?;
-                let meta_raw: String = r.get(11)?;
-                let variants_raw: String = r.get(12)?;
-                let source_key: Option<String> = r.get(13)?;
-                let workflow_raw: String = r.get(14)?;
+                let meta_raw: String = r.get(12)?;
+                let variants_raw: String = r.get(13)?;
+                let source_key: Option<String> = r.get(14)?;
+                let workflow_raw: String = r.get(15)?;
                 Ok(CardDetail {
                     id: r.get(0)?,
                     prompt: r.get(1)?,
@@ -419,6 +419,7 @@ pub fn get_card_inner(dir: &Path, id: &str) -> Result<CardDetail, String> {
                     group_id: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
                     author: r.get(9)?,
                     checkpoint: r.get(10)?,
+                    base_model: r.get(11)?,
                     meta: parse_meta(&meta_raw),
                     tags: Vec::new(),
                     images: Vec::new(),
@@ -513,6 +514,7 @@ pub fn create_card_inner(dir: &Path, input: NewCardInput) -> Result<CardDetail, 
     let loras = loras_json(&input.loras);
     let author = input.author.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
     let checkpoint = input.checkpoint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let base_model = input.base_model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_default();
     let meta = meta_json(&input.meta);
     let variants = variants_json(&input.variants);
     let workflow = workflow_json(&input.workflow);
@@ -532,9 +534,9 @@ pub fn create_card_inner(dir: &Path, input: NewCardInput) -> Result<CardDetail, 
     };
 
     conn.execute(
-        "INSERT INTO cards(id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, meta_json, source_key, text_hash, variants_json, workflow_summary)
-         VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-        params![id, prompt, negative_prompt, note, rating, ts, loras, group_id, author, checkpoint, meta, source_key, text_hash, variants, workflow],
+        "INSERT INTO cards(id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, base_model, meta_json, source_key, text_hash, variants_json, workflow_summary)
+         VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+        params![id, prompt, negative_prompt, note, rating, ts, loras, group_id, author, checkpoint, base_model, meta, source_key, text_hash, variants, workflow],
     )
     .map_err(es)?;
 
@@ -585,6 +587,7 @@ pub fn update_card_inner(dir: &Path, input: UpdateCardInput) -> Result<(), Strin
     let loras = loras_json(&input.loras);
     let author = input.author.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
     let checkpoint = input.checkpoint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    let base_model = input.base_model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_default();
     let meta = meta_json(&input.meta);
     let variants = variants_json(&input.variants);
     let negative_prompt = input.negative_prompt.trim().to_string();
@@ -592,8 +595,8 @@ pub fn update_card_inner(dir: &Path, input: UpdateCardInput) -> Result<(), Strin
     let text_hash = dedup::text_fingerprint(&prompt);
 
     conn.execute(
-        "UPDATE cards SET prompt = ?1, negative_prompt = ?2, note = ?3, rating = ?4, loras = ?5, author = ?6, checkpoint = ?7, meta_json = ?8, text_hash = ?9, variants_json = ?10, updated_at = ?11 WHERE id = ?12",
-        params![prompt, negative_prompt, note, rating, loras, author, checkpoint, meta, text_hash, variants, now(), input.id],
+        "UPDATE cards SET prompt = ?1, negative_prompt = ?2, note = ?3, rating = ?4, loras = ?5, author = ?6, checkpoint = ?7, base_model = ?8, meta_json = ?9, text_hash = ?10, variants_json = ?11, updated_at = ?12 WHERE id = ?13",
+        params![prompt, negative_prompt, note, rating, loras, author, checkpoint, base_model, meta, text_hash, variants, now(), input.id],
     )
     .map_err(es)?;
 

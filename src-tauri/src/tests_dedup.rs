@@ -24,6 +24,7 @@ fn card_prompt(dir: &Path, prompt: &str, source_key: Option<String>) -> String {
             group_id: None,
             author: None,
             checkpoint: None,
+            base_model: None,
             meta: vec![],
             workflow: None,
             source_key,

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS cards (
     group_id TEXT,
     author TEXT,
     checkpoint TEXT,
+    base_model TEXT NOT NULL DEFAULT '',
     meta_json TEXT NOT NULL DEFAULT '[]',
     workflow_summary TEXT NOT NULL DEFAULT '',
     source_key TEXT,
@@ -196,6 +197,10 @@ fn ensure_columns(conn: &Connection) -> Result<(), String> {
     }
     if !names.iter().any(|n| n == "checkpoint") {
         conn.execute("ALTER TABLE cards ADD COLUMN checkpoint TEXT", []).map_err(es)?;
+    }
+    if !names.iter().any(|n| n == "base_model") {
+        conn.execute("ALTER TABLE cards ADD COLUMN base_model TEXT NOT NULL DEFAULT ''", [])
+            .map_err(es)?;
     }
     if !names.iter().any(|n| n == "meta_json") {
         conn.execute("ALTER TABLE cards ADD COLUMN meta_json TEXT NOT NULL DEFAULT '[]'", [])
