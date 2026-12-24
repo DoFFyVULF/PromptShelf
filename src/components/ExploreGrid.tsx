@@ -227,7 +227,9 @@ function useDownloadedSeal(enabled: boolean, reduced: boolean | null) {
 
 interface ExploreCardProps {
   card: CardSummary;
-  height: number;
+  /** Height only selects a 2- or 3-line caption; the box itself is CSS-sized
+   * by WallCell, so exact pixel height must not invalidate the memo. */
+  compact: boolean;
   delay: number;
   enter: boolean;
   selectMode: boolean;
@@ -242,7 +244,7 @@ interface ExploreCardProps {
 
 function ExploreCardBase({
   card,
-  height,
+  compact,
   delay,
   enter,
   selectMode,
@@ -269,7 +271,7 @@ function ExploreCardBase({
   const variantLabel = t(`variant.more.${variantKey}`, { n: card.variant_count });
   // A short tile can only afford two lines of prompt before the caption
   // starts crowding the photo.
-  const lines = height < 196 ? 2 : 3;
+  const lines = compact ? 2 : 3;
 
   const activate = () => {
     if (selectMode) onToggleSelect(card.id);
@@ -453,7 +455,7 @@ function ExploreCardBase({
 
 const ExploreCard = memo(ExploreCardBase, (a: ExploreCardProps, b: ExploreCardProps) => (
   a.card === b.card &&
-  a.height === b.height &&
+  a.compact === b.compact &&
   a.selected === b.selected &&
   a.selectMode === b.selectMode &&
   a.selection === b.selection &&
@@ -468,7 +470,7 @@ const ExploreCard = memo(ExploreCardBase, (a: ExploreCardProps, b: ExploreCardPr
 
 interface ExploreLoraCardProps {
   lora: LoraSummary;
-  height: number;
+  compact: boolean;
   delay: number;
   enter: boolean;
   selectMode: boolean;
@@ -482,7 +484,7 @@ interface ExploreLoraCardProps {
 
 function ExploreLoraCardBase({
   lora,
-  height,
+  compact,
   delay,
   enter,
   selectMode,
@@ -501,7 +503,7 @@ function ExploreLoraCardBase({
   const [dragging, setDragging] = useState(false);
   const [stagger] = useState(() => Math.min(delay, 320));
   const [entrance] = useState(enter);
-  const lines = height < 196 ? 2 : 3;
+  const lines = compact ? 2 : 3;
   const seal = useDownloadedSeal(lora.downloaded && !selectMode, reduced);
 
   const activate = () => {
@@ -701,7 +703,7 @@ function ExploreLoraCardBase({
 
 const ExploreLoraCard = memo(ExploreLoraCardBase, (a: ExploreLoraCardProps, b: ExploreLoraCardProps) => (
   a.lora === b.lora &&
-  a.height === b.height &&
+  a.compact === b.compact &&
   a.selected === b.selected &&
   a.selectMode === b.selectMode &&
   a.onOpen === b.onOpen &&
@@ -715,7 +717,7 @@ const ExploreLoraCard = memo(ExploreLoraCardBase, (a: ExploreLoraCardProps, b: E
 
 interface ExploreFamilyCardProps {
   family: LoraFamily;
-  height: number;
+  compact: boolean;
   delay: number;
   enter: boolean;
   onOpen: (id: string) => void;
@@ -724,7 +726,7 @@ interface ExploreFamilyCardProps {
 
 function ExploreFamilyCardBase({
   family,
-  height,
+  compact,
   delay,
   enter,
   onOpen,
@@ -737,7 +739,7 @@ function ExploreFamilyCardBase({
   const pinned = family.members.every((lora) => lora.pinned);
   const memberIds = family.members.map((lora) => lora.id);
   const cover = family.members[0].cover;
-  const lines = height < 196 ? 2 : 3;
+  const lines = compact ? 2 : 3;
 
   const n = family.members.length;
   const variantKey: "one" | "few" | "many" | "other" =
@@ -1050,7 +1052,7 @@ export function ExploreCardGrid({
                 <TileShell pinned={card.pinned}>
                   <ExploreCard
                     card={card}
-                    height={tile.height}
+                    compact={tile.height < 196}
                     delay={enter ? tile.index * 26 : 0}
                     enter={enter}
                     selectMode={selectMode}
@@ -1183,7 +1185,7 @@ export function ExploreLoraGrid({
                   <TileShell pinned={pinned}>
                     <ExploreFamilyCard
                       family={entry.family}
-                      height={tile.height}
+                      compact={tile.height < 196}
                       delay={enter ? tile.index * 26 : 0}
                       enter={enter}
                       onOpen={onOpenFamily}
@@ -1205,7 +1207,7 @@ export function ExploreLoraGrid({
                 <TileShell pinned={entry.lora.pinned}>
                   <ExploreLoraCard
                     lora={entry.lora}
-                    height={tile.height}
+                    compact={tile.height < 196}
                     delay={enter ? tile.index * 26 : 0}
                     enter={enter}
                     selectMode={selectMode}
