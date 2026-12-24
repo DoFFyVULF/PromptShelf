@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Compass, Copy, Download, ExternalLink, Link2Off } from "lucide-react";
+import { Check, Compass, Copy, Download, ExternalLink, Library, Link2Off } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
+import { lookupLoraShelf, useLoraShelfIndex } from "../lib/loraShelfIndex";
 import { isLoraKind, type LoraItem } from "../lib/types";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
@@ -77,6 +78,7 @@ export function LoraMenu({ menu, boundaryRef, onClose, onCopy, onImport, onOpenI
   const { t } = useI18n();
   const reduce = useReducedMotion();
   const open = menu !== null;
+  const shelfIndex = useLoraShelfIndex();
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState<MenuBox>(INITIAL_BOX);
@@ -183,6 +185,12 @@ export function LoraMenu({ menu, boundaryRef, onClose, onCopy, onImport, onOpenI
 
   const lora = menu?.lora;
   const asLora = lora !== undefined && isLoraKind(lora.kind);
+  // A lora already on the shelf is not offered for import again: the row
+  // reports the shelf state instead (leaf green when downloaded, blue when
+  // only catalogued). Another version on the shelf keeps the import action,
+  // with a note so the duplicate-looking model is explained.
+  const shelfStatus = lora && asLora ? lookupLoraShelf(lora, shelfIndex) : null;
+  const imported = shelfStatus === "downloaded" || shelfStatus === "inShelf";
 
   const motionProps = reduce
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: { duration: 0.12 } }
@@ -238,11 +246,16 @@ export function LoraMenu({ menu, boundaryRef, onClose, onCopy, onImport, onOpenI
             )}
             {menu.lora.url ? (
               <>
-                <MenuRow
-                  icon={<Download size={13.5} />}
-                  label={t("detail.lora.import")}
-                  onClick={() => act(() => onImport(menu.lora.url as string))}
-                />
+                {imported ? (
+                  <MenuShelfRow downloaded={shelfStatus === "downloaded"} />
+                ) : (
+                  <MenuRow
+                    icon={<Download size={13.5} />}
+                    label={t("detail.lora.import")}
+                    hint={shelfStatus === "otherVersion" ? t("lora.shelf.otherVersion") : undefined}
+                    onClick={() => act(() => onImport(menu.lora.url as string))}
+                  />
+                )}
                 <div className="mx-2.5 my-1 h-px bg-line-soft" aria-hidden />
                 <MenuRow
                   icon={<Compass size={13.5} />}
@@ -269,6 +282,45 @@ export function LoraMenu({ menu, boundaryRef, onClose, onCopy, onImport, onOpenI
       )}
     </AnimatePresence>,
     document.body
+  );
+}
+
+/** Replaces the import action once the lora already lives in LoraShelf.
+ *  Same anatomy as an action row, but informational and tinted like the
+ *  shelf marks (leaf green when on disk, Action Blue when not downloaded). */
+function MenuShelfRow({ downloaded }: { downloaded: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="note"
+      title={t(downloaded ? "lora.shelf.downloaded.hint" : "lora.shelf.inShelf.hint")}
+      className="flex min-h-[52px] w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left"
+    >
+      <span
+        aria-hidden
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] ${
+          downloaded ? "bg-leaf-soft text-leaf-strong" : "bg-action/10 text-action"
+        }`}
+      >
+        {downloaded ? (
+          <Check size={14} strokeWidth={2.8} />
+        ) : (
+          <Library size={13.5} strokeWidth={2.1} />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span
+          className={`block truncate text-[12.5px] font-medium ${
+            downloaded ? "text-leaf-strong" : "text-action"
+          }`}
+        >
+          {t("detail.lora.imported")}
+        </span>
+        <span className="mt-0.5 block truncate text-[10.5px] text-faint">
+          {t(downloaded ? "detail.lora.imported.downloaded" : "detail.lora.imported.notDownloaded")}
+        </span>
+      </span>
+    </div>
   );
 }
 
