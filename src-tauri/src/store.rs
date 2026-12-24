@@ -1,5 +1,5 @@
 use crate::dedup;
-use crate::models::{app_settings_default, es, AppSettings, SettingsPatch};
+use crate::models::{app_settings_default, clamp_card_size, es, AppSettings, SettingsPatch};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
@@ -410,6 +410,11 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                     s.card_style = v;
                 }
             }
+            "card_size" => {
+                if let Ok(n) = v.parse::<u32>() {
+                    s.card_size = clamp_card_size(n);
+                }
+            }
             "smooth_scroll" => s.smooth_scroll = v == "true",
             "civitai_api_key" => s.civitai_api_key_set = !v.trim().is_empty(),
             "lora_previews" => {
@@ -483,6 +488,10 @@ pub fn set_settings(
     patch: SettingsPatch,
 ) -> Result<AppSettings, String> {
     let conn = open(&state.dir)?;
+    apply_settings_patch(&conn, patch)
+}
+
+fn apply_settings_patch(conn: &Connection, patch: SettingsPatch) -> Result<AppSettings, String> {
     if let Some(v) = patch.max_side {
         put_setting(&conn, "max_side", &v.clamp(320, 4096).to_string())?;
     }
@@ -520,6 +529,9 @@ pub fn set_settings(
             put_setting(&conn, "card_style", &v)?;
         }
     }
+    if let Some(v) = patch.card_size {
+        put_setting(conn, "card_size", &clamp_card_size(v).to_string())?;
+    }
     if let Some(v) = patch.smooth_scroll {
         put_setting(&conn, "smooth_scroll", if v { "true" } else { "false" })?;
     }
@@ -551,5 +563,39 @@ pub fn set_settings(
     if let Some(v) = patch.auto_add_lora {
         put_setting(&conn, "auto_add_lora", if v { "true" } else { "false" })?;
     }
-    read_settings(&conn)
+    read_settings(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{CARD_SIZE_DEFAULT, CARD_SIZE_MAX, CARD_SIZE_MIN};
+
+    #[test]
+    fn card_size_defaults_to_current_wall_width_and_clamps() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-card-size-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir).unwrap();
+        assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
+
+        let mut patch = SettingsPatch::default();
+        patch.card_size = Some(300);
+        assert_eq!(apply_settings_patch(&conn, patch).unwrap().card_size, 300);
+
+        let mut low = SettingsPatch::default();
+        low.card_size = Some(40);
+        assert_eq!(apply_settings_patch(&conn, low).unwrap().card_size, CARD_SIZE_MIN);
+
+        let mut high = SettingsPatch::default();
+        high.card_size = Some(900);
+        assert_eq!(apply_settings_patch(&conn, high).unwrap().card_size, CARD_SIZE_MAX);
+
+        put_setting(&conn, "card_size", "not-a-number").unwrap();
+        assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
+        drop(conn);
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

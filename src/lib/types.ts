@@ -198,6 +198,8 @@ export interface AppSettings {
   dark_variant: DarkVariant;
   /** Card language for both shelves: paper cards or the Explore wall. */
   card_style: CardStyle;
+  /** Target column width (px) for the Explore wall on both shelves. */
+  card_size: number;
   /** Inertial wheel scrolling for the main feeds (off → native scroll). */
   smooth_scroll: boolean;
   /** Whether a CivitAI key is stored — the key itself stays in the backend. */
@@ -226,6 +228,7 @@ export interface SettingsPatch {
   theme?: Theme;
   dark_variant?: DarkVariant;
   card_style?: CardStyle;
+  card_size?: number;
   smooth_scroll?: boolean;
   civitai_api_key?: string | null;
   lora_previews?: number;

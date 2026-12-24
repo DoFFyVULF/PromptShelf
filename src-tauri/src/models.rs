@@ -426,6 +426,8 @@ pub struct AppSettings {
     pub dark_variant: String,
     /// Card language for both shelves: "classic" paper cards or "explore" wall.
     pub card_style: String,
+    /// Target column width (px) for the Explore wall on both shelves.
+    pub card_size: u32,
     /// Inertial wheel scrolling for the main feeds (off → native scroll).
     pub smooth_scroll: bool,
     /// Whether a CivitAI API key is stored. The key itself never leaves the
@@ -461,6 +463,7 @@ pub struct SettingsPatch {
     pub theme: Option<String>,
     pub dark_variant: Option<String>,
     pub card_style: Option<String>,
+    pub card_size: Option<u32>,
     pub smooth_scroll: Option<bool>,
     pub civitai_api_key: Option<String>,
     pub lora_previews: Option<u32>,
@@ -484,6 +487,14 @@ pub fn is_valid_dark_variant(v: &str) -> bool {
 /// Valid values for the persisted card layout.
 pub fn is_valid_card_style(v: &str) -> bool {
     v == "classic" || v == "explore"
+}
+
+pub const CARD_SIZE_MIN: u32 = 160;
+pub const CARD_SIZE_MAX: u32 = 360;
+pub const CARD_SIZE_DEFAULT: u32 = 236;
+
+pub fn clamp_card_size(v: u32) -> u32 {
+    v.clamp(CARD_SIZE_MIN, CARD_SIZE_MAX)
 }
 
 #[derive(Serialize)]
@@ -582,6 +593,7 @@ pub fn app_settings_default() -> AppSettings {
         theme: "system".to_string(),
         dark_variant: "classic".to_string(),
         card_style: "classic".to_string(),
+        card_size: CARD_SIZE_DEFAULT,
         smooth_scroll: false,
         civitai_api_key_set: false,
         lora_previews: 1,
