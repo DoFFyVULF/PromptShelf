@@ -247,6 +247,81 @@ pub(crate) fn target_subdir_for(
     target_subdir(kind)
 }
 
+/// Normalizes a user-chosen subfolder path relative to `models/<subdir>`:
+/// forward slashes, no empty/dot/dot-dot segments, no filesystem-reserved
+/// characters. Returns an error code (`INVALID_SUBDIR`) on unsafe input.
+pub(crate) fn sanitize_relative_subdir(raw: &str) -> Result<String, String> {
+    let replaced = raw.trim().replace('\\', "/");
+    if replaced.len() > 400 {
+        return Err("INVALID_SUBDIR".to_string());
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for piece in replaced.split('/') {
+        let seg = piece.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        if seg == "." || seg == ".." {
+            return Err("INVALID_SUBDIR".to_string());
+        }
+        if seg.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        }) {
+            return Err("INVALID_SUBDIR".to_string());
+        }
+        let clean = seg.trim_end_matches(['.', ' ']).to_string();
+        if clean.is_empty() {
+            return Err("INVALID_SUBDIR".to_string());
+        }
+        parts.push(clean);
+    }
+    if parts.is_empty() || parts.len() > 8 {
+        return Err("INVALID_SUBDIR".to_string());
+    }
+    let joined = parts.join("/");
+    if joined.len() > 240 {
+        return Err("INVALID_SUBDIR".to_string());
+    }
+    Ok(joined)
+}
+
+/// Keeps only safe base-subdir keys and valid non-empty relative subpaths.
+pub(crate) fn sanitize_subfolder_map(
+    raw: HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for (key, value) in raw {
+        let base = key.trim();
+        if base.is_empty()
+            || base.contains('/')
+            || base.contains('\\')
+            || base == "."
+            || base == ".."
+        {
+            continue;
+        }
+        if let Ok(rel) = sanitize_relative_subdir(&value) {
+            out.insert(base.to_string(), rel);
+        }
+    }
+    out
+}
+
+/// Full relative folder inside `models/`, e.g. `loras` or `loras/KREA2/styles`.
+pub(crate) fn effective_subdir(
+    base_subdir: &str,
+    subfolders: &HashMap<String, String>,
+) -> String {
+    match subfolders.get(base_subdir).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(rel) => match sanitize_relative_subdir(rel) {
+            Ok(clean) => format!("{base_subdir}/{clean}"),
+            Err(_) => base_subdir.to_string(),
+        },
+        None => base_subdir.to_string(),
+    }
+}
+
 fn sanitize_file_name(raw: &str, fallback: &str) -> String {
     let name = raw
         .rsplit(['/', '\\'])
@@ -575,7 +650,10 @@ fn resolve_recorded_path(
     if models_dir.is_empty() || subdir.is_empty() {
         return None;
     }
-    let root = Path::new(models_dir).join(subdir);
+    // Scan from the top-level model folder (`loras`), not a nested subfolder,
+    // so files moved between subfolders are still found.
+    let base_subdir = subdir.split(['/', '\\']).next().unwrap_or(subdir);
+    let root = Path::new(models_dir).join(base_subdir);
     if !root.is_dir() {
         return None;
     }
@@ -1203,13 +1281,17 @@ fn start_download(
     if input.model_id <= 0 || input.version_id <= 0 || input.file_id <= 0 {
         return Err("CIVITAI_INVALID_REQUEST".to_string());
     }
-    let subdir = target_subdir_for(&input.kind, &input.format, &input.file_name)?;
+    let base_subdir = target_subdir_for(&input.kind, &input.format, &input.file_name)?;
 
-    let (models_dir, api_key) = {
+    let (models_dir, api_key, subdir) = {
         let conn = crate::store::open(dir)?;
         let settings = crate::store::read_settings(&conn)?;
         let api_key = crate::store::read_civitai_key(&conn)?;
-        (settings.comfyui_models_dir.trim().to_string(), api_key)
+        (
+            settings.comfyui_models_dir.trim().to_string(),
+            api_key,
+            effective_subdir(base_subdir, &settings.download_subfolders),
+        )
     };
     if models_dir.is_empty() || !Path::new(&models_dir).is_dir() {
         return Err("COMFYUI_DIR_MISSING".to_string());
@@ -1258,7 +1340,7 @@ fn start_download(
         .filter(|kb| kb.is_finite() && *kb > 0.0)
         .map(|kb| (kb * 1024.0).round() as u64);
 
-    let dest_dir = Path::new(&models_dir).join(subdir);
+    let dest_dir = Path::new(&models_dir).join(&subdir);
     fs::create_dir_all(&dest_dir).map_err(es)?;
     let (final_path, already) = unique_target(&dest_dir, &file_name, expected);
     let target_path = final_path.to_string_lossy().into_owned();
@@ -1283,7 +1365,7 @@ fn start_download(
             version_name,
             kind: input.kind.clone(),
             file_name,
-            target_subdir: subdir.to_string(),
+            target_subdir: subdir.clone(),
             target_path,
             status: DownloadStatus::Completed,
             downloaded_bytes: expected.unwrap_or(0),
@@ -1317,7 +1399,7 @@ fn start_download(
         version_name,
         kind: input.kind,
         file_name,
-        target_subdir: subdir.to_string(),
+        target_subdir: subdir,
         target_path: target_path.clone(),
         status: DownloadStatus::Queued,
         downloaded_bytes: partial_bytes,
@@ -1509,6 +1591,89 @@ pub fn civitai_downloads_clear_history(
     Ok(snap)
 }
 
+/// Lists existing subfolders inside `comfyui_models_dir/<subdir>` (relative
+/// `/`-separated paths, sorted case-insensitively). Skips hidden folders and
+/// symlinks; bounded in depth and count so large trees stay fast.
+#[tauri::command]
+pub async fn civitai_list_model_subdirs(
+    state: tauri::State<'_, crate::AppState>,
+    subdir: String,
+) -> Result<Vec<String>, String> {
+    let base = subdir.trim().to_string();
+    if base.is_empty()
+        || base == "."
+        || base == ".."
+        || base.contains('/')
+        || base.contains('\\')
+    {
+        return Err("INVALID_SUBDIR".to_string());
+    }
+    let models_dir = {
+        let conn = crate::store::open(&state.dir)?;
+        crate::store::read_settings(&conn)?
+            .comfyui_models_dir
+            .trim()
+            .to_string()
+    };
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&models_dir);
+        if models_dir.is_empty() || !root.is_dir() {
+            return Err("COMFYUI_DIR_MISSING".to_string());
+        }
+        let base_root = root.join(&base);
+        if !base_root.is_dir() {
+            return Ok(Vec::new());
+        }
+        const MAX_DEPTH: usize = 8;
+        const MAX_DIRS: usize = 4000;
+        let mut out: Vec<String> = Vec::new();
+        let mut stack: Vec<(PathBuf, String, usize)> =
+            vec![(base_root.clone(), String::new(), 0)];
+        while let Some((dir, rel_prefix, depth)) = stack.pop() {
+            if out.len() >= MAX_DIRS || depth >= MAX_DEPTH {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    continue;
+                }
+                if !kind.is_dir() {
+                    continue;
+                }
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if name.starts_with('.') || name.starts_with('$') {
+                    continue;
+                }
+                if name
+                    .chars()
+                    .any(|c| matches!(c, ':' | '"' | '<' | '>' | '|' | '?' | '*'))
+                {
+                    continue;
+                }
+                let rel = if rel_prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{rel_prefix}/{name}")
+                };
+                out.push(rel.clone());
+                stack.push((entry.path(), rel, depth + 1));
+                if out.len() >= MAX_DIRS {
+                    break;
+                }
+            }
+        }
+        out.sort_by_key(|a| a.to_lowercase());
+        Ok(out)
+    });
+    handle
+        .await
+        .map_err(|e| format!("CIVITAI_IO: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1573,6 +1738,86 @@ mod tests {
         assert_eq!(other.file_name().unwrap(), "a (2).safetensors");
         assert!(!already2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitizes_relative_subdirs() {
+        assert_eq!(
+            sanitize_relative_subdir("KREA2/styles").unwrap(),
+            "KREA2/styles"
+        );
+        assert_eq!(
+            sanitize_relative_subdir(" /KREA2\\styles// ").unwrap(),
+            "KREA2/styles"
+        );
+        assert_eq!(
+            sanitize_relative_subdir("My Styles").unwrap(),
+            "My Styles"
+        );
+        assert!(sanitize_relative_subdir("").is_err());
+        assert!(sanitize_relative_subdir("   ").is_err());
+        assert!(sanitize_relative_subdir("../outside").is_err());
+        assert!(sanitize_relative_subdir("a/../../b").is_err());
+        assert!(sanitize_relative_subdir("a/b/..").is_err());
+        assert!(sanitize_relative_subdir("C:/evil").is_err());
+        assert!(sanitize_relative_subdir("a\\b:c").is_err());
+        assert!(sanitize_relative_subdir("a/bad?name").is_err());
+        assert!(sanitize_relative_subdir(&"a/".repeat(9)).is_err());
+    }
+
+    #[test]
+    fn resolves_effective_subdir_from_map() {
+        let mut map = HashMap::new();
+        map.insert("loras".to_string(), "KREA2/styles".to_string());
+        map.insert("../bad".to_string(), "x".to_string());
+        map.insert("checkpoints".to_string(), "../escape".to_string());
+        let clean = sanitize_subfolder_map(map);
+        assert_eq!(clean.len(), 1);
+        assert_eq!(effective_subdir("loras", &clean), "loras/KREA2/styles");
+        assert_eq!(effective_subdir("checkpoints", &clean), "checkpoints");
+        assert_eq!(effective_subdir("vae", &clean), "vae");
+    }
+
+    #[test]
+    fn nested_target_subdir_heals_within_base_loras_tree() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-dl-nested-lib-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let models = std::env::temp_dir().join(format!(
+            "promptshelf-dl-nested-models-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let loras = models.join("loras");
+        let custom = loras.join("KREA2").join("styles");
+        fs::create_dir_all(&custom).unwrap();
+        {
+            let conn = crate::store::open(&dir).unwrap();
+            crate::store::put_setting(&conn, "comfyui_models_dir", &models.to_string_lossy())
+                .unwrap();
+        }
+        let file = custom.join("nested.safetensors");
+        fs::write(&file, b"12345").unwrap();
+        let mut task = moved_task("nested.safetensors", &file, 5);
+        task.target_subdir = "loras/KREA2/styles".to_string();
+        record_completed(&dir, &task);
+        assert_eq!(
+            downloaded_path_for_key(&dir, "civitai:model:70:80").as_deref(),
+            Some(file.to_string_lossy().as_ref())
+        );
+
+        // Move the file elsewhere inside `models/loras`: the search must scan
+        // the whole `loras` tree rather than only `loras/KREA2/styles`.
+        let elsewhere = loras.join("Other").join("nested.safetensors");
+        fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+        fs::rename(&file, &elsewhere).unwrap();
+        assert_eq!(
+            downloaded_path_for_key(&dir, "civitai:model:70:80").as_deref(),
+            Some(elsewhere.to_string_lossy().as_ref())
+        );
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&models);
     }
 
     #[test]

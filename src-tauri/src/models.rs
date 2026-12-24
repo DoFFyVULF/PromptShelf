@@ -442,6 +442,10 @@ pub struct AppSettings {
     /// Base ComfyUI `models` folder where downloaded models are installed
     /// ("" → not chosen yet). Checkpoints go to `checkpoints`, loras to `loras`.
     pub comfyui_models_dir: String,
+    /// Optional subfolders inside a base model folder, keyed by base subdir
+    /// (`"loras"` → `"KREA2/styles"`). Missing or empty = base folder itself.
+    #[serde(default)]
+    pub download_subfolders: std::collections::HashMap<String, String>,
     /// Automatically add a downloaded lora to the LoraShelf.
     pub auto_add_lora: bool,
 }
@@ -463,6 +467,7 @@ pub struct SettingsPatch {
     pub update_auto_check: Option<bool>,
     pub translate_lang: Option<String>,
     pub comfyui_models_dir: Option<String>,
+    pub download_subfolders: Option<std::collections::HashMap<String, String>>,
     pub auto_add_lora: Option<bool>,
 }
 
@@ -583,6 +588,7 @@ pub fn app_settings_default() -> AppSettings {
         update_auto_check: true,
         translate_lang: String::new(),
         comfyui_models_dir: String::new(),
+        download_subfolders: std::collections::HashMap::new(),
         auto_add_lora: true,
     }
 }

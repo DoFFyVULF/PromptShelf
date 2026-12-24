@@ -82,6 +82,8 @@ interface CivitaiBrowserProps {
   /** Live model download queue, owned by the app shell. */
   downloads: DownloadsController;
   autoAddLora: boolean;
+  downloadSubfolders: Record<string, string>;
+  onChangeDownloadSubfolder: (baseDir: string, subpath: string) => Promise<void>;
   hasComfyDir: boolean;
   onOpenComfySettings: () => void;
 }
@@ -794,6 +796,8 @@ export function CivitaiBrowser({
   onOpenModelInApp,
   downloads,
   autoAddLora,
+  downloadSubfolders,
+  onChangeDownloadSubfolder,
   hasComfyDir,
   onOpenComfySettings,
 }: CivitaiBrowserProps) {
@@ -1257,6 +1261,9 @@ export function CivitaiBrowser({
       onClearDownload: clearDownload,
       onRevealDownload: revealDownload,
       autoAddLora,
+      downloadSubfolders,
+      onChangeDownloadSubfolder,
+      onOpenComfySettings,
     }),
     [
       downloads.tasks,
@@ -1267,6 +1274,9 @@ export function CivitaiBrowser({
       clearDownload,
       revealDownload,
       autoAddLora,
+      downloadSubfolders,
+      onChangeDownloadSubfolder,
+      onOpenComfySettings,
     ],
   );
 

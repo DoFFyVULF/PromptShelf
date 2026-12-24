@@ -2157,6 +2157,19 @@ function Shell() {
       .catch(() => undefined);
   }, []);
 
+  const changeDownloadSubfolder = useCallback(
+    async (baseDir: string, subpath: string) => {
+      const nextMap: Record<string, string> = {
+        ...(settings?.download_subfolders ?? {}),
+      };
+      if (subpath) nextMap[baseDir] = subpath;
+      else delete nextMap[baseDir];
+      const s = await api.setSettings({ download_subfolders: nextMap });
+      setSettings(s);
+    },
+    [settings?.download_subfolders],
+  );
+
   // ---------------------------------------------------------------- render
 
   const activeCards = mode === "prompt" ? cards : loras;
@@ -2240,6 +2253,8 @@ function Shell() {
       onSelectTag={searchTagInExplore}
       downloads={downloads}
       autoAddLora={settings?.auto_add_lora ?? true}
+      downloadSubfolders={settings?.download_subfolders ?? {}}
+      onChangeDownloadSubfolder={changeDownloadSubfolder}
       onOpenComfySettings={() => {
         setSettingsFocus("downloads");
         setSettingsOpen(true);
@@ -2275,6 +2290,8 @@ function Shell() {
           onOpenModelInApp={openModelInApp}
           downloads={downloads}
           autoAddLora={settings?.auto_add_lora ?? true}
+          downloadSubfolders={settings?.download_subfolders ?? {}}
+          onChangeDownloadSubfolder={changeDownloadSubfolder}
           hasComfyDir={Boolean(settings?.comfyui_models_dir?.trim())}
         />
         {modelPreviewModal}

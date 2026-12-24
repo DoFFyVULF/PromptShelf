@@ -428,6 +428,11 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                 }
             }
             "comfyui_models_dir" => s.comfyui_models_dir = v.trim().to_string(),
+            "download_subfolders" => {
+                if let Ok(map) = serde_json::from_str(&v) {
+                    s.download_subfolders = crate::downloads::sanitize_subfolder_map(map);
+                }
+            }
             "auto_add_lora" => s.auto_add_lora = v != "false", // absent → default true
             _ => {}
         }
@@ -537,6 +542,11 @@ pub fn set_settings(
     }
     if let Some(v) = patch.comfyui_models_dir {
         put_setting(&conn, "comfyui_models_dir", v.trim())?;
+    }
+    if let Some(v) = patch.download_subfolders {
+        let clean = crate::downloads::sanitize_subfolder_map(v);
+        let json = serde_json::to_string(&clean).map_err(es)?;
+        put_setting(&conn, "download_subfolders", &json)?;
     }
     if let Some(v) = patch.auto_add_lora {
         put_setting(&conn, "auto_add_lora", if v { "true" } else { "false" })?;

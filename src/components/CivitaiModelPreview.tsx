@@ -46,6 +46,8 @@ interface CivitaiModelPreviewProps {
   /** Live model download queue, owned by the app shell. */
   downloads: DownloadsController;
   autoAddLora: boolean;
+  downloadSubfolders: Record<string, string>;
+  onChangeDownloadSubfolder: (baseDir: string, subpath: string) => Promise<void>;
   onOpenComfySettings: () => void;
   onOpenKeySettings: () => void;
 }
@@ -142,6 +144,8 @@ export function CivitaiModelPreview({
   onSelectTag,
   downloads,
   autoAddLora,
+  downloadSubfolders,
+  onChangeDownloadSubfolder,
   onOpenComfySettings,
   onOpenKeySettings,
 }: CivitaiModelPreviewProps) {
@@ -162,6 +166,8 @@ export function CivitaiModelPreview({
           onSelectTag={onSelectTag}
           downloads={downloads}
           autoAddLora={autoAddLora}
+          downloadSubfolders={downloadSubfolders}
+          onChangeDownloadSubfolder={onChangeDownloadSubfolder}
           onOpenComfySettings={onOpenComfySettings}
           onOpenKeySettings={onOpenKeySettings}
         />
@@ -179,6 +185,8 @@ function ModelPreviewModal({
   onSelectTag,
   downloads,
   autoAddLora,
+  downloadSubfolders,
+  onChangeDownloadSubfolder,
   onOpenComfySettings,
   onOpenKeySettings,
 }: {
@@ -194,6 +202,8 @@ function ModelPreviewModal({
   onSelectTag: (tag: string) => void;
   downloads: DownloadsController;
   autoAddLora: boolean;
+  downloadSubfolders: Record<string, string>;
+  onChangeDownloadSubfolder: (baseDir: string, subpath: string) => Promise<void>;
   onOpenComfySettings: () => void;
   onOpenKeySettings: () => void;
 }) {
@@ -327,10 +337,15 @@ function ModelPreviewModal({
         void api.revealFile(path).catch(() => undefined);
       },
       autoAddLora,
+      downloadSubfolders,
+      onChangeDownloadSubfolder,
+      onOpenComfySettings,
     };
   }, [
     downloads,
     autoAddLora,
+    downloadSubfolders,
+    onChangeDownloadSubfolder,
     onOpenComfySettings,
     onOpenKeySettings,
     t,

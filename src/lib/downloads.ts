@@ -59,7 +59,41 @@ export const downloadsApi = {
   clear: (id: string) => invoke<DownloadTask[]>("civitai_download_clear", { id }),
   clearHistory: () =>
     invoke<DownloadTask[]>("civitai_downloads_clear_history"),
+  listSubdirs: (subdir: string) =>
+    invoke<string[]>("civitai_list_model_subdirs", { subdir }),
 };
+
+/** Normalizes a relative subfolder (`KREA2\\styles` → `KREA2/styles`) or returns
+ *  null when it contains traversal, reserved characters, or too many levels.
+ *  Mirrors `sanitize_relative_subdir` on the Rust side. */
+export function normalizeRelativeSubdir(raw: string): string | null {
+  const replaced = raw.trim().replace(/\\/g, "/");
+  if (replaced.length > 400) return null;
+  const parts: string[] = [];
+  for (const piece of replaced.split("/")) {
+    const seg = piece.trim();
+    if (!seg) continue;
+    if (seg === "." || seg === "..") return null;
+    if (/[<>:"|?*\u0000-\u001f]/.test(seg)) return null;
+    const clean = seg.replace(/[. ]+$/g, "");
+    if (!clean) return null;
+    parts.push(clean);
+  }
+  if (parts.length === 0 || parts.length > 8) return null;
+  const joined = parts.join("/");
+  return joined.length > 240 ? null : joined;
+}
+
+/** Full relative folder inside `models/`, e.g. `loras` or `loras/KREA2/styles`. */
+export function effectiveDownloadSubdir(
+  baseDir: string,
+  subfolders?: Record<string, string> | null,
+): string {
+  const custom = subfolders?.[baseDir]?.trim();
+  if (!custom) return baseDir;
+  const clean = normalizeRelativeSubdir(custom);
+  return clean ? `${baseDir}/${clean}` : baseDir;
+}
 
 /** True for the Civitai types that live in ComfyUI's `loras` folder. */
 export function isLoraKind(kind: string): boolean {

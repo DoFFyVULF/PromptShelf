@@ -210,6 +210,8 @@ export interface AppSettings {
   translate_lang: string;
   /** ComfyUI models folder downloads are installed into ("" = not picked). */
   comfyui_models_dir: string;
+  /** Custom subfolder per base model dir (`loras` → `KREA2/styles`); "" or missing = root. */
+  download_subfolders: Record<string, string>;
   /** Automatically add a downloaded lora to the LoraShelf. */
   auto_add_lora: boolean;
 }
@@ -230,6 +232,7 @@ export interface SettingsPatch {
   update_auto_check?: boolean;
   translate_lang?: string;
   comfyui_models_dir?: string;
+  download_subfolders?: Record<string, string>;
   auto_add_lora?: boolean;
 }
 

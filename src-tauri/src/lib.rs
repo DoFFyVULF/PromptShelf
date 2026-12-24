@@ -115,6 +115,7 @@ pub fn run() {
             downloads::civitai_download_cancel,
             downloads::civitai_download_clear,
             downloads::civitai_downloads_clear_history,
+            downloads::civitai_list_model_subdirs,
             account::civitai_account,
             account::civitai_set_local_avatar,
             account::civitai_clear_local_avatar,
