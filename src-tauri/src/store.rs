@@ -1,5 +1,8 @@
 use crate::dedup;
-use crate::models::{app_settings_default, clamp_card_size, es, AppSettings, SettingsPatch};
+use crate::models::{
+    app_settings_default, clamp_card_size, es, normalize_stored_card_size, AppSettings,
+    SettingsPatch,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
@@ -412,7 +415,7 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
             }
             "card_size" => {
                 if let Ok(n) = v.parse::<u32>() {
-                    s.card_size = clamp_card_size(n);
+                    s.card_size = normalize_stored_card_size(n);
                 }
             }
             "smooth_scroll" => s.smooth_scroll = v == "true",
@@ -572,7 +575,7 @@ mod tests {
     use crate::models::{CARD_SIZE_DEFAULT, CARD_SIZE_MAX, CARD_SIZE_MIN};
 
     #[test]
-    fn card_size_defaults_to_current_wall_width_and_clamps() {
+    fn card_size_defaults_to_auto_and_clamps_scale() {
         let dir = std::env::temp_dir().join(format!(
             "promptshelf-card-size-{}",
             uuid::Uuid::new_v4()
@@ -582,16 +585,28 @@ mod tests {
         assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
 
         let mut patch = SettingsPatch::default();
-        patch.card_size = Some(300);
-        assert_eq!(apply_settings_patch(&conn, patch).unwrap().card_size, 300);
+        patch.card_size = Some(60);
+        assert_eq!(apply_settings_patch(&conn, patch).unwrap().card_size, 60);
+
+        let mut auto = SettingsPatch::default();
+        auto.card_size = Some(0);
+        assert_eq!(apply_settings_patch(&conn, auto).unwrap().card_size, 0);
 
         let mut low = SettingsPatch::default();
-        low.card_size = Some(40);
+        low.card_size = Some(1);
         assert_eq!(apply_settings_patch(&conn, low).unwrap().card_size, CARD_SIZE_MIN);
 
         let mut high = SettingsPatch::default();
         high.card_size = Some(900);
         assert_eq!(apply_settings_patch(&conn, high).unwrap().card_size, CARD_SIZE_MAX);
+
+        // Legacy pixel widths from the first slider are read back as auto.
+        put_setting(&conn, "card_size", "236").unwrap();
+        assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
+        put_setting(&conn, "card_size", "360").unwrap();
+        assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
+        put_setting(&conn, "card_size", "57").unwrap();
+        assert_eq!(read_settings(&conn).unwrap().card_size, 57);
 
         put_setting(&conn, "card_size", "not-a-number").unwrap();
         assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);

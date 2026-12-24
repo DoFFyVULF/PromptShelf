@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { jumpScroll } from "./smoothScroll";
-import { CARD_SIZE_DEFAULT } from "./cardSize";
+import { CARD_SIZE_AUTO, reportWallWidth } from "./cardSize";
 
 /**
  * The Explore wall: columns of image tiles, each one as tall as its cover
@@ -11,16 +11,75 @@ import { CARD_SIZE_DEFAULT } from "./cardSize";
  * height and the window of visible tiles are pure arithmetic.
  */
 
-export const WALL_MIN_COLUMN = CARD_SIZE_DEFAULT;
+/** Original auto-fill minimum column (the untouched default layout). */
+export const WALL_MIN_COLUMN = 236;
+/** Narrowest target used to compute how many compact stops fit a width. */
+export const WALL_COMPACT_COLUMN = 150;
 export const WALL_GAP = 16;
 /** Never collapse the wall to a single card per row, even at the largest size. */
 export const WALL_MIN_COLUMNS = 2;
 
-export function idealWallColumns(width: number, minColumnWidth: number, gap: number): number {
-  return Math.max(
+export interface WallStops {
+  /** Columns at the compact end (the most the width can fit). */
+  maxColumns: number;
+  /** Columns of the original 236px auto-fill wall — the default stop. */
+  defaultColumns: number;
+  /** Number of distinct stops, from maxColumns down to 2. */
+  stopCount: number;
+  /** Stop index shown for the auto/default value. */
+  defaultIndex: number;
+}
+
+const clampInt = (v: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, Math.round(v)));
+
+/**
+ * Every stop is one real column count. A fill-width wall can only show whole
+ * columns, so offering exactly those stops removes the dead zones and
+ * duplicate layouts a pixel-range slider had.
+ */
+export function wallStops(width: number, gap = WALL_GAP): WallStops {
+  if (!(width > 0)) {
+    return {
+      maxColumns: WALL_MIN_COLUMNS,
+      defaultColumns: WALL_MIN_COLUMNS,
+      stopCount: 1,
+      defaultIndex: 0,
+    };
+  }
+  const maxColumns = Math.max(
     WALL_MIN_COLUMNS,
-    Math.floor((width + gap) / (minColumnWidth + gap)),
+    Math.floor((width + gap) / (WALL_COMPACT_COLUMN + gap)),
   );
+  const defaultColumns = Math.min(
+    maxColumns,
+    Math.max(WALL_MIN_COLUMNS, Math.floor((width + gap) / (WALL_MIN_COLUMN + gap))),
+  );
+  return {
+    maxColumns,
+    defaultColumns,
+    stopCount: maxColumns - 1,
+    defaultIndex: maxColumns - defaultColumns,
+  };
+}
+
+/** Normalised 0..100 preference → the nearest feasible stop index. */
+export function stopIndexForValue(value: number, stops: WallStops): number {
+  const last = Math.max(0, stops.stopCount - 1);
+  if (value <= 0 || last === 0) return Math.min(stops.defaultIndex, last);
+  return clampInt(((value - 1) / 99) * last, 0, last);
+}
+
+/** Normalised 0..100 preference → the real column count it renders. */
+export function columnsForCardSize(value: number, stops: WallStops): number {
+  return stops.maxColumns - stopIndexForValue(value, stops);
+}
+
+/** Stop index → the persisted normalised value (1..100). */
+export function valueForStopIndex(index: number, stops: WallStops): number {
+  const last = Math.max(0, stops.stopCount - 1);
+  if (last === 0) return 100;
+  return 1 + Math.round((clampInt(index, 0, last) / last) * 99);
 }
 
 /** Explore clamps cover ratios too: no sliver panoramas, no mile-high strips. */
@@ -95,7 +154,8 @@ interface UseMasonryWallOptions {
   entries: WallEntry[];
   /** The element that actually scrolls — `<main>` in App. */
   scrollRef: RefObject<HTMLElement | null>;
-  minColumnWidth?: number;
+  /** 0 = auto (236px auto-fill), 1..100 = a stop on the density slider. */
+  cardSize?: number;
   gap?: number;
   /** Extra pixels of wall kept mounted above and below the viewport. */
   overscan?: number;
@@ -105,6 +165,7 @@ interface UseMasonryWallOptions {
 
 interface MasonryWall {
   containerRef: RefObject<HTMLDivElement>;
+  /** Target columns for the current width and cardSize (before entries). */
   columns: number;
   columnWidth: number;
   totalHeight: number;
@@ -116,37 +177,22 @@ interface MasonryWall {
 export function useMasonryWall({
   entries,
   scrollRef,
-  minColumnWidth = WALL_MIN_COLUMN,
+  cardSize = CARD_SIZE_AUTO,
   gap = WALL_GAP,
   overscan = 520,
   revision = 0,
 }: UseMasonryWallOptions): MasonryWall {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, viewport: 0 });
-  const [columns, setColumns] = useState(0);
-  const columnsReadyRef = useRef(false);
   const [visible, setVisible] = useState<WallTile[] | null>(null);
 
-  const idealColumns = idealWallColumns(size.width, minColumnWidth, gap);
+  const stops = useMemo(() => wallStops(size.width, gap), [size.width, gap]);
+  const columns = columnsForCardSize(cardSize, stops);
 
-  // A wall sitting right on a column boundary would flip between four and
-  // five columns whenever the scrollbar appears. Give the switch a dead zone.
-  useLayoutEffect(() => {
-    if (size.width <= 0) return;
-    if (!columnsReadyRef.current) {
-      columnsReadyRef.current = true;
-      setColumns(idealColumns);
-      return;
-    }
-    setColumns((current) => {
-      if (idealColumns === current) return current;
-      const threshold = (n: number) => n * (minColumnWidth + gap) - gap;
-      if (idealColumns > current) {
-        return size.width >= threshold(idealColumns) + 12 ? idealColumns : current;
-      }
-      return size.width < threshold(current) - 12 ? idealColumns : current;
-    });
-  }, [size.width, idealColumns, gap, minColumnWidth]);
+  // The settings slider offers exactly the stops that exist for this width.
+  useEffect(() => {
+    if (size.width > 0) reportWallWidth(size.width);
+  }, [size.width]);
 
   // The container is the measuring stick; the scroller gives the viewport.
   useLayoutEffect(() => {
@@ -281,7 +327,7 @@ export function useMasonryWall({
 
   return {
     containerRef,
-    columns: layout.columns,
+    columns,
     columnWidth: layout.columnWidth,
     totalHeight: layout.totalHeight,
     tiles,

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Download, Upload, FolderOpen, Loader2, Pencil, RotateCcw, Trash2, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
+import { Download, Upload, FolderOpen, Loader2, Pencil, Trash2, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
 import { save as saveFileDialog, open as openFileDialog, message } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "../i18n";
@@ -9,7 +9,8 @@ import { api } from "../lib/api";
 import type { UpdateAvailability } from "../lib/useUpdateCheck";
 import type { AppSettings, CardStyle, DarkVariant, Lang, LibraryPaths, Theme } from "../lib/types";
 import { TRANSLATE_LANGUAGES } from "../lib/translateLanguages";
-import { CARD_SIZE_DEFAULT, CARD_SIZE_MAX, CARD_SIZE_MIN, CARD_SIZE_STEP, clampCardSize } from "../lib/cardSize";
+import { getCardSize } from "../lib/cardSize";
+import { CardSizeControl } from "./CardSizeControl";
 import { CardStylePicker } from "./CardStylePicker";
 import { Dialog } from "./Dialog";
 import { useToast } from "./Toasts";
@@ -29,8 +30,6 @@ interface SettingsDialogProps {
   onDarkVariant: (v: DarkVariant) => void;
   cardStyle: CardStyle;
   onCardStyle: (v: CardStyle) => void;
-  cardSize: number;
-  onCardSize: (v: number) => void;
   smoothScroll: boolean;
   onSmoothScroll: (v: boolean) => void;
   onClose: () => void;
@@ -91,7 +90,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, cardSize, onCardSize, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const reducedMotion = useReducedMotion();
@@ -147,10 +146,9 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
       theme,
       dark_variant: darkVariant,
       card_style: cardStyle,
-      card_size: cardSize,
       smooth_scroll: smoothScroll,
     }));
-  }, [theme, darkVariant, cardStyle, cardSize, smoothScroll]);
+  }, [theme, darkVariant, cardStyle, smoothScroll]);
 
   // Deep links into one section (the card's translation setup bubble, the
   // Civitai account dialog's "add key" CTA): scroll the row into view once
@@ -193,7 +191,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           theme: next.theme,
           dark_variant: next.dark_variant,
           card_style: next.card_style,
-          card_size: next.card_size,
+          card_size: getCardSize(),
           smooth_scroll: next.smooth_scroll ?? false,
           ...(apiKey !== undefined ? { civitai_api_key: apiKey } : {}),
           lora_previews: next.lora_previews,
@@ -598,64 +596,8 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
                     duration: reducedMotion ? 0 : 0.2,
                     ease: [0.32, 0.72, 0, 1],
                   }}
-                  className="rounded-xl border border-hairline bg-card px-4 pt-3.5 pb-3"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <label htmlFor="settings-card-size" className="block text-[13.5px] font-medium text-ink">
-                        {t("settings.cardSize")}
-                      </label>
-                      <p className="mt-0.5 text-[11.5px] leading-snug text-faint">
-                        {t("settings.cardSize.hint")}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                      <output
-                        htmlFor="settings-card-size"
-                        className="flex min-w-[58px] items-center justify-center rounded-full bg-parchment px-2.5 py-1 text-[11.5px] font-medium tabular-nums text-body"
-                      >
-                        {cardSize} px
-                      </output>
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-end">
-                        {cardSize !== CARD_SIZE_DEFAULT && (
-                          <button
-                            type="button"
-                            className="press flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-faint transition-colors hover:bg-parchment hover:text-ink"
-                            aria-label={t("settings.cardSize.reset")}
-                            title={t("settings.cardSize.reset")}
-                            onClick={() => {
-                              onCardSize(CARD_SIZE_DEFAULT);
-                            }}
-                          >
-                            <RotateCcw size={12.5} strokeWidth={2} />
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-3">
-                    <input
-                      id="settings-card-size"
-                      type="range"
-                      className="range card-size-range"
-                      min={CARD_SIZE_MIN}
-                      max={CARD_SIZE_MAX}
-                      step={CARD_SIZE_STEP}
-                      value={cardSize}
-                      aria-valuetext={`${cardSize} px`}
-                      style={
-                        {
-                          "--range-progress": `${((cardSize - CARD_SIZE_MIN) / (CARD_SIZE_MAX - CARD_SIZE_MIN)) * 100}%`,
-                        } as CSSProperties
-                      }
-                      onChange={(e) => onCardSize(clampCardSize(Number(e.target.value)))}
-                    />
-                    <div className="mt-1 flex items-center justify-between text-[10.5px] text-faint" aria-hidden>
-                      <span>{t("settings.cardSize.compact")}</span>
-                      <span>{t("settings.cardSize.large")}</span>
-                    </div>
-                  </div>
+                  <CardSizeControl />
                 </motion.div>
               )}
             </AnimatePresence>

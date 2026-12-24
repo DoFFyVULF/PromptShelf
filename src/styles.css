@@ -2521,6 +2521,10 @@ kbd.kbd {
 .card-size-range:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 3px var(--color-card), 0 0 0 5px var(--color-action);
 }
+.card-size-range:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
 
 .line-clamp-2 {
   display: -webkit-box;

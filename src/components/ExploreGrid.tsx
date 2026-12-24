@@ -1,14 +1,16 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { createTimeline, svg } from "animejs";
+import { animate, createTimeline, svg, utils } from "animejs";
+import type { JSAnimation } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
 import { groupColorStyle } from "../lib/groupStyle";
 import { useTintFlash } from "../lib/tintFlash";
-import { coverRatio, useMasonryWall, WALL_GAP, WALL_MIN_COLUMN } from "../lib/masonryWall";
+import { coverRatio, useMasonryWall, WALL_GAP } from "../lib/masonryWall";
 import type { WallEntry } from "../lib/masonryWall";
+import { useCardSize } from "../lib/cardSize";
 import { useEntranceWindow } from "../lib/virtualGrid";
 import { attachCardGhost, EXPLORE_GHOST_SCALE } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
@@ -863,16 +865,81 @@ interface WallCellProps {
   children: React.ReactNode;
 }
 
-/** One absolutely placed cell. `top`/`left` are written once per layout, so
- * the browser can keep the tile on its own composited layer while scrolling.
- * It is a grid (like a shelf row) so the tile stretches to the cell on both
- * axes — a block child would collapse to zero height. */
+/** One absolutely placed cell. A grid (like a shelf row) so the tile stretches
+ * to the cell on both axes — a block child would collapse to zero height.
+ *
+ * Geometry is owned by Anime.js after mount: React only passes the target, and
+ * each stop change tweens from the cell's current painted box to the new one.
+ * The slider emits whole stops, so an animation is created on a stop change
+ * (not per pointer pixel) and only for mounted cells. The previous tween is
+ * paused and reverted with the cell; reduced motion sets the box directly. */
 function WallCell({ left, top, width, height, children }: WallCellProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const animRef = useRef<JSAnimation | null>(null);
+  const pausedRef = useRef<JSAnimation[]>([]);
+  const targetRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  const reduced = useReducedMotion() ?? false;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const prev = targetRef.current;
+    targetRef.current = { left, top, width, height };
+    if (!prev) {
+      utils.set(el, { left, top, width, height });
+      return;
+    }
+    if (
+      prev.left === left &&
+      prev.top === top &&
+      prev.width === width &&
+      prev.height === height
+    ) {
+      return;
+    }
+
+    // Interrupt the in-flight tween without snapping: pause keeps the current
+    // painted values, which become the start of the next tween.
+    if (animRef.current) {
+      animRef.current.pause();
+      pausedRef.current.push(animRef.current);
+      animRef.current = null;
+    }
+
+    if (reduced) {
+      for (const anim of pausedRef.current) anim.revert();
+      pausedRef.current = [];
+      utils.set(el, { left, top, width, height });
+      return;
+    }
+
+    const cs = getComputedStyle(el);
+    const px = (raw: string, fallback: number) => {
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    animRef.current = animate(el, {
+      left: [px(cs.left, prev.left), left],
+      top: [px(cs.top, prev.top), top],
+      width: [px(cs.width, prev.width), width],
+      height: [px(cs.height, prev.height), height],
+      duration: 280,
+      ease: "out(3)",
+    });
+  }, [left, top, width, height, reduced]);
+
+  useEffect(
+    () => () => {
+      animRef.current?.revert();
+      animRef.current = null;
+      for (const anim of pausedRef.current) anim.revert();
+      pausedRef.current = [];
+    },
+    [],
+  );
+
   return (
-    <div
-      className="absolute grid"
-      style={{ left, top, width, height }}
-    >
+    <div ref={ref} className="absolute grid">
       {children}
     </div>
   );
@@ -883,18 +950,19 @@ function JobsStrip({
   onJobRetry,
   onJobDismiss,
   lora,
-  minColumnWidth = WALL_MIN_COLUMN,
+  columns,
 }: {
   jobs: ImportJob[];
   onJobRetry: (job: ImportJob) => void;
   onJobDismiss: (id: string) => void;
   lora?: boolean;
-  minColumnWidth?: number;
+  /** The wall's current column count, so placeholders match its geometry. */
+  columns: number;
 }) {
   return (
     <div
       className="jobs-strip relative grid gap-4"
-      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minColumnWidth}px, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, columns)}, minmax(0, 1fr))` }}
     >
       <AnimatePresence mode="popLayout">
         {jobs.map((job) => (
@@ -925,7 +993,6 @@ interface ExploreCardGridProps {
   onTogglePin: (id: string, pinned: boolean) => void;
   groups: GroupInfo[];
   scrollRef: RefObject<HTMLElement | null>;
-  minColumnWidth?: number;
 }
 
 export function ExploreCardGrid({
@@ -940,18 +1007,18 @@ export function ExploreCardGrid({
   onTogglePin,
   groups,
   scrollRef,
-  minColumnWidth,
 }: ExploreCardGridProps) {
   const entering = useEntranceWindow();
+  const cardSize = useCardSize();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const entries = useMemo<WallEntry[]>(
     () => cards.map((card) => ({ key: card.id, ratio: coverRatio(card.cover) })),
     [cards],
   );
-  const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
+  const { containerRef, columns, tiles, totalHeight, ready } = useMasonryWall({
     entries,
     scrollRef,
-    minColumnWidth,
+    cardSize,
     gap: WALL_GAP,
     revision: jobs.length,
   });
@@ -962,7 +1029,7 @@ export function ExploreCardGrid({
         jobs={jobs}
         onJobRetry={onJobRetry}
         onJobDismiss={onJobDismiss}
-        minColumnWidth={minColumnWidth}
+        columns={columns}
       />
 
       <WallFrame containerRef={containerRef} totalHeight={totalHeight}>
@@ -1023,7 +1090,6 @@ interface ExploreLoraGridProps {
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
   groups: GroupInfo[];
   scrollRef: RefObject<HTMLElement | null>;
-  minColumnWidth?: number;
 }
 
 export function ExploreLoraGrid({
@@ -1041,9 +1107,9 @@ export function ExploreLoraGrid({
   onToggleFamilyPin,
   groups,
   scrollRef,
-  minColumnWidth,
 }: ExploreLoraGridProps) {
   const entering = useEntranceWindow();
+  const cardSize = useCardSize();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
 
   // A family folds its members into one deck tile, exactly like the paper
@@ -1080,10 +1146,10 @@ export function ExploreLoraGrid({
     [entries],
   );
 
-  const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
+  const { containerRef, columns, tiles, totalHeight, ready } = useMasonryWall({
     entries: wallEntries,
     scrollRef,
-    minColumnWidth,
+    cardSize,
     gap: WALL_GAP,
     revision: jobs.length,
   });
@@ -1095,7 +1161,7 @@ export function ExploreLoraGrid({
         onJobRetry={onJobRetry}
         onJobDismiss={onJobDismiss}
         lora
-        minColumnWidth={minColumnWidth}
+        columns={columns}
       />
 
       <WallFrame containerRef={containerRef} totalHeight={totalHeight}>

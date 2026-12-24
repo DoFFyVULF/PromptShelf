@@ -198,7 +198,7 @@ export interface AppSettings {
   dark_variant: DarkVariant;
   /** Card language for both shelves: paper cards or the Explore wall. */
   card_style: CardStyle;
-  /** Target column width (px) for the Explore wall on both shelves. */
+  /** Explore wall density: 0 = auto, 1..100 = compact-to-large stop. */
   card_size: number;
   /** Inertial wheel scrolling for the main feeds (off → native scroll). */
   smooth_scroll: boolean;

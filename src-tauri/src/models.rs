@@ -426,7 +426,8 @@ pub struct AppSettings {
     pub dark_variant: String,
     /// Card language for both shelves: "classic" paper cards or "explore" wall.
     pub card_style: String,
-    /// Target column width (px) for the Explore wall on both shelves.
+    /// Explore wall density: 0 = auto (original 236px auto-fill wall),
+    /// 1..100 = normalised compact-to-large slider stop.
     pub card_size: u32,
     /// Inertial wheel scrolling for the main feeds (off → native scroll).
     pub smooth_scroll: bool,
@@ -489,12 +490,26 @@ pub fn is_valid_card_style(v: &str) -> bool {
     v == "classic" || v == "explore"
 }
 
-pub const CARD_SIZE_MIN: u32 = 160;
-pub const CARD_SIZE_MAX: u32 = 360;
-pub const CARD_SIZE_DEFAULT: u32 = 236;
+pub const CARD_SIZE_MIN: u32 = 1;
+pub const CARD_SIZE_MAX: u32 = 100;
+pub const CARD_SIZE_DEFAULT: u32 = 0;
 
 pub fn clamp_card_size(v: u32) -> u32 {
-    v.clamp(CARD_SIZE_MIN, CARD_SIZE_MAX)
+    if v == CARD_SIZE_DEFAULT {
+        CARD_SIZE_DEFAULT
+    } else {
+        v.clamp(CARD_SIZE_MIN, CARD_SIZE_MAX)
+    }
+}
+
+/// Stored values above the scale are legacy pixel widths from the first
+/// slider implementation — treat them as "auto" instead of clamping to max.
+pub fn normalize_stored_card_size(v: u32) -> u32 {
+    if v > CARD_SIZE_MAX {
+        CARD_SIZE_DEFAULT
+    } else {
+        clamp_card_size(v)
+    }
 }
 
 #[derive(Serialize)]
