@@ -30,6 +30,7 @@ import {
   Info,
   Laugh,
   Layers,
+  Library,
   Loader2,
   MessageCircle,
   Palette,
@@ -74,6 +75,12 @@ import {
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { CivitaiGallery } from "./CivitaiGallery";
+import { LoraShelfMark } from "./LoraShelfMark";
+import {
+  lookupModelVersionShelf,
+  lookupVersionShelf,
+  useLoraShelfIndex,
+} from "../lib/loraShelfIndex";
 import { SavePathPicker } from "./SavePathPicker";
 import { ResourceList } from "./ResourceMenu";
 import { useToast } from "./Toasts";
@@ -488,25 +495,61 @@ function WorkflowBlock({ workflow }: { workflow: BrowseWorkflow }) {
 
 function AddButton({
   state,
+  shelf,
   label,
   onAdd,
 }: {
   state: BrowseAddState;
+  /** Exact shelf state for the shown version once the shelf index knows it. */
+  shelf?: "downloaded" | "inShelf" | null;
   label: string;
   onAdd: () => void;
 }) {
   const { t } = useI18n();
+  // Already in LoraShelf: the primary add button gives way to a quiet status
+  // pill — leaf green when the file is downloaded, Action Blue when it is not
+  // (still in the shelf, just not on disk yet).
+  if (
+    (shelf || state === "inShelf") &&
+    state !== "loading" &&
+    state !== "added" &&
+    state !== "error"
+  ) {
+    const downloaded = shelf === "downloaded";
+    const hint = downloaded
+      ? t("lora.shelf.downloaded.hint")
+      : t("lora.shelf.inShelf.hint");
+    return (
+      <div
+        role="status"
+        title={hint}
+        aria-label={hint}
+        className={`flex h-10 w-full items-center justify-center gap-2 rounded-full border text-[13px] ${
+          downloaded
+            ? "border-leaf-edge bg-leaf-soft font-semibold text-leaf-strong"
+            : "border-action/25 bg-action/[0.08] font-medium text-action"
+        }`}
+      >
+        {downloaded ? (
+          <Check size={15} strokeWidth={2.8} aria-hidden />
+        ) : (
+          <Library size={15} strokeWidth={2.1} aria-hidden />
+        )}
+        {shelf
+          ? t(downloaded ? "lora.shelf.downloaded" : "lora.shelf.notDownloaded")
+          : t("browse.inShelf")}
+      </div>
+    );
+  }
   const text =
     state === "loading"
       ? t("browse.adding")
       : state === "added"
         ? t("browse.added")
-        : state === "inShelf"
-          ? t("browse.inShelf")
-          : state === "error"
-            ? t("browse.addFailed")
-            : label;
-  const settled = state === "added" || state === "inShelf";
+        : state === "error"
+          ? t("browse.addFailed")
+          : label;
+  const settled = state === "added";
   return (
     <button
       type="button"
@@ -1448,6 +1491,7 @@ function ModelDetail({
 }) {
   const { t, formatDate, lang } = useI18n();
   const reduce = useReducedMotion() ?? false;
+  const shelfIndex = useLoraShelfIndex();
   const wide = useMediaQuery("(min-width: 768px)");
   const perView = wide ? 2 : 1;
 
@@ -1572,6 +1616,16 @@ function ModelDetail({
     activeFiles[0] ??
     null;
   const model = detail?.model ?? item;
+  // Shelf knowledge for the model card: the active version on its own (the
+  // trigger shows other-version matches too), and the exact version match for
+  // the footer button and version picker rows.
+  const activeShelfStatus = activeVersion
+    ? lookupModelVersionShelf(model.id, activeVersion.id, shelfIndex)
+    : null;
+  const activeShelfExact: "downloaded" | "inShelf" | null =
+    activeShelfStatus === "downloaded" || activeShelfStatus === "inShelf"
+      ? activeShelfStatus
+      : null;
 
   // Selecting another variant swaps the file line in the trigger; a short
   // anime.js settle makes the change visible without moving the layout.
@@ -2242,6 +2296,9 @@ function ModelDetail({
                     <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
                       {activeVersion.name || `#${activeVersion.id}`}
                     </span>
+                    {activeShelfStatus && (
+                      <LoraShelfMark status={activeShelfStatus} />
+                    )}
                     {activeVersion.base_model && (
                       <span className="max-w-[44%] shrink-0 truncate rounded-full bg-parchment px-2 py-0.5 text-[10px] font-medium text-muted">
                         {activeVersion.base_model}
@@ -2443,6 +2500,7 @@ function ModelDetail({
                         const selected = v.id === activeVersion.id;
                         const files = versionFiles(v);
                         const showFiles = selected && files.length > 1;
+                        const shelf = lookupVersionShelf(model.id, v.id, shelfIndex);
                         return (
                           <div
                             key={v.id}
@@ -2482,6 +2540,7 @@ function ModelDetail({
                                   <span>{compactCount(v.downloads)} ↓</span>
                                 </span>
                               </span>
+                              <LoraShelfMark status={shelf} />
                               {v.paid_access && (
                                 <PriceTag access={v.paid_access} compact />
                               )}
@@ -2781,8 +2840,15 @@ function ModelDetail({
                   </p>
                 </>
               ))}
+            {activeShelfStatus === "otherVersion" && (
+              <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-muted">
+                <LoraShelfMark status="otherVersion" />
+                {t("lora.shelf.otherVersion")}
+              </p>
+            )}
             <AddButton
               state={addState}
+              shelf={activeShelfExact}
               label={t("browse.addLora")}
               onAdd={() => onAdd(activeVersion?.id ?? versionId)}
             />
