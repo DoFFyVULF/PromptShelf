@@ -7,7 +7,7 @@ import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
 import { groupColorStyle } from "../lib/groupStyle";
 import { useTintFlash } from "../lib/tintFlash";
-import { coverRatio, useMasonryWall, WALL_GAP } from "../lib/masonryWall";
+import { coverRatio, useMasonryWall, WALL_GAP, WALL_MIN_COLUMN } from "../lib/masonryWall";
 import type { WallEntry } from "../lib/masonryWall";
 import { useEntranceWindow } from "../lib/virtualGrid";
 import { attachCardGhost, EXPLORE_GHOST_SCALE } from "../lib/dragGhost";
@@ -883,14 +883,19 @@ function JobsStrip({
   onJobRetry,
   onJobDismiss,
   lora,
+  minColumnWidth = WALL_MIN_COLUMN,
 }: {
   jobs: ImportJob[];
   onJobRetry: (job: ImportJob) => void;
   onJobDismiss: (id: string) => void;
   lora?: boolean;
+  minColumnWidth?: number;
 }) {
   return (
-    <div className="jobs-strip relative grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-4">
+    <div
+      className="jobs-strip relative grid gap-4"
+      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${minColumnWidth}px, 1fr))` }}
+    >
       <AnimatePresence mode="popLayout">
         {jobs.map((job) => (
           <ImportJobTile
@@ -953,7 +958,12 @@ export function ExploreCardGrid({
 
   return (
     <div className="px-5 pt-5 pb-10">
-      <JobsStrip jobs={jobs} onJobRetry={onJobRetry} onJobDismiss={onJobDismiss} />
+      <JobsStrip
+        jobs={jobs}
+        onJobRetry={onJobRetry}
+        onJobDismiss={onJobDismiss}
+        minColumnWidth={minColumnWidth}
+      />
 
       <WallFrame containerRef={containerRef} totalHeight={totalHeight}>
         {ready &&
@@ -1080,7 +1090,13 @@ export function ExploreLoraGrid({
 
   return (
     <div className="px-5 pt-5 pb-10">
-      <JobsStrip jobs={jobs} onJobRetry={onJobRetry} onJobDismiss={onJobDismiss} lora />
+      <JobsStrip
+        jobs={jobs}
+        onJobRetry={onJobRetry}
+        onJobDismiss={onJobDismiss}
+        lora
+        minColumnWidth={minColumnWidth}
+      />
 
       <WallFrame containerRef={containerRef} totalHeight={totalHeight}>
         {ready &&
