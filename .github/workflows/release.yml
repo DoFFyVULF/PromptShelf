@@ -65,45 +65,35 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.5**
+            **What's new in v0.3.6**
 
-            **Workflows open straight in ComfyUI**
+            **LoRAs know when they're already on the shelf**
 
-            - A workflow on a detail card now opens a compact menu with **Open in ComfyUI** and **Show in folder** actions.
-            - The saved workflow uploads and opens as a tab inside the **ComfyUI Desktop** window — including on macOS.
-            - API-format and legacy-frontend workflows open through a loader extension, so more files work out of the box.
-            - If a workflow can't be opened, a clear toast explains why instead of failing silently.
+            - A compact LoraShelf lookup index is built and stored, so the app can tell at a glance whether a LoRA is already in your library.
+            - Prompt cards in the detail panel mark LoRAs that are already in LoraShelf, and the LoRA menu shows the same status before you add a duplicate.
+            - Civitai model cards in Explore wear the LoraShelf status too, so a model you already own is obvious while browsing.
 
-            **LoRA files, managed in place**
+            **Explore card size, your call**
 
-            - The **Downloaded** badge on a LoRA card expands to list the installed files, with an animated delete on each.
-            - The installed file path is exposed, with a delete-file command right on the card.
-            - Downloads find model files that were moved into subfolders, so links stay alive after reorganising.
-            - The delete confirmation shows a countdown ring and stays white-on-red in the dark theme.
-            - You can link a manually downloaded model file and edit its path in the LoRA detail; the LoRA menu stays inside the card panel.
+            - Card size is now a setting that persists between launches, and the Explore wall applies it.
+            - The card size steps through real column layouts instead of scaling a single grid, and card bodies stay memoized while the wall resizes — so resizing is smooth, not a rebuild.
+            - Import placeholders line up with the chosen card size.
 
-            **Smooth scrolling, with a custom rail**
+            **Save models where you want**
 
-            - A **Lenis** smooth-scroll controller drives PromptShelf, LoraShelf and Explore, with an eased offset helper for jumps.
-            - A **Smooth scrolling** toggle in settings turns it off when you prefer the native feel.
-            - The native scrollbar is replaced by a custom overlay rail on the shelf and Explore; its rest state and tooltip clearance were refined, and redundant frame writes are skipped so an idle rail costs nothing.
+            - Downloads now support custom subfolders inside the ComfyUI model directories, and you can pick a custom ComfyUI save folder right from the model card.
 
-            **Workflow seal on Explore images**
+            **LoRAs, drawn as a tree**
 
-            - Image feed rows now expose workflow presence, and cards with a workflow show a seal.
-            - Hovering blooms the seal, while the constellation geometry is shared across cards.
-            - Workflow metadata is typed on browse images, and the seal stays static on card hover.
+            - LoRAs in the detail panel grow on a central strength tree with a compact list toggle, and the tree twigs curve into soft gravity arches.
+            - LoRA tiles are sculpted asymmetrically with a strength sparkline, and column previews are balanced with hyphens kept whole.
+            - Ragged LoRA chips are replaced by an aligned, collapsible list.
 
-            **Civitai image resources get a menu**
+            **Base models, split and filterable**
 
-            - Image resources on Civitai now have an action menu.
-            - Model and version titles are shown for image resources, and version-only resource titles are promoted from enrichment.
-            - The resource bubble and chooser stay inside the detail panel instead of spilling out.
-
-            **Small things**
-
-            - The Explore filter sheet is reworked around model type and tightened to fit the default window.
-            - **Ctrl+Left/Right** flips prompt variants in the detail panel.
+            - Prompt cards now store the base model separately from the checkpoint, and the base model is extracted automatically on CivitAI import.
+            - Shelves can be filtered by canonical base model.
+            - The sort menu gains a **by models** picker; the models menu grows symmetrically around its trigger, and scrollbars stay hidden while the sort menu morphs.
 
             ---
 
