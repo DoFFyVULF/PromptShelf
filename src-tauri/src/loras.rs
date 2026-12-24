@@ -7,8 +7,8 @@ use crate::dedup;
 use crate::images::{self, ImportSettings};
 use crate::models::{
     es, DuplicateCheckInput, DuplicateHit, GroupInfo, GroupStyleInput, ImageInfo, ListFilter, LoraDetail,
-    LoraSummary, MoveCardsInput, NewGroupInput, NewLoraInput, ReorderGroupsInput, RenameGroupInput, TagCount,
-    UpdateLoraInput,
+    LoraShelfIndexEntry, LoraSummary, MoveCardsInput, NewGroupInput, NewLoraInput, ReorderGroupsInput,
+    RenameGroupInput, TagCount, UpdateLoraInput,
 };
 use crate::store;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -81,6 +81,18 @@ fn drop_orphan_tags(conn: &Connection) -> Result<(), String> {
 
 fn abs(dir: &Path, rel_path: &str) -> String {
     dir.join(rel_path).to_string_lossy().into_owned()
+}
+
+/// True when the lora has a model file on disk: a user-linked path that still
+/// exists, or an installed CivitAI download matching its origin key.
+fn lora_is_downloaded(
+    installed: &[crate::downloads::InstalledFile],
+    source_key: &str,
+    file_path: &str,
+) -> bool {
+    let manual = file_path.trim();
+    (!manual.is_empty() && Path::new(manual).is_file())
+        || crate::downloads::installed_path_for(installed, source_key).is_some()
 }
 
 /// Resolves the model file behind a shelf lora: a user-linked path wins while
@@ -270,9 +282,7 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
             let trigger_raw: String = r.get(5)?;
             let source_key = r.get::<_, Option<String>>(18)?.unwrap_or_default();
             let file_path = r.get::<_, Option<String>>(20)?.unwrap_or_default();
-            let manual = file_path.trim();
-            let downloaded = (!manual.is_empty() && Path::new(manual).is_file())
-                || crate::downloads::installed_path_for(&installed, &source_key).is_some();
+            let downloaded = lora_is_downloaded(&installed, &source_key, &file_path);
             Ok(LoraSummary {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -314,6 +324,35 @@ pub fn list_loras_inner(dir: &Path, filter: &ListFilter) -> Result<Vec<LoraSumma
             }
             s.group_id = fallback.clone().unwrap_or_default();
         }
+    }
+    Ok(out)
+}
+
+/// Compact shelf index: one tiny row per lora (name, CivitAI origin, whether
+/// its model file is on disk). Used by the prompt card's LoRA list/tree and
+/// the CivitAI model card to mark what already lives in LoraShelf; no covers,
+/// tags, filters, ordering or paging, and `list_installed` runs once.
+pub fn lora_shelf_index_inner(dir: &Path) -> Result<Vec<LoraShelfIndexEntry>, String> {
+    let conn = store::open(dir)?;
+    let installed = crate::downloads::list_installed(dir);
+    let mut stmt = conn
+        .prepare("SELECT name, source_key, file_path FROM loras")
+        .map_err(es)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let name: String = r.get(0)?;
+            let source_key: String = r.get::<_, Option<String>>(1)?.unwrap_or_default();
+            let file_path: String = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+            Ok(LoraShelfIndexEntry {
+                name,
+                downloaded: lora_is_downloaded(&installed, &source_key, &file_path),
+                source_key,
+            })
+        })
+        .map_err(es)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(es)?);
     }
     Ok(out)
 }
@@ -959,6 +998,16 @@ pub async fn list_loras(
 }
 
 #[tauri::command]
+pub async fn lora_shelf_index(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<LoraShelfIndexEntry>, String> {
+    let dir = state.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || lora_shelf_index_inner(&dir))
+        .await
+        .map_err(es)?
+}
+
+#[tauri::command]
 pub fn get_lora(state: tauri::State<'_, crate::AppState>, id: String) -> Result<LoraDetail, String> {
     get_lora_inner(&state.dir, &id)
 }
@@ -1218,6 +1267,116 @@ mod tests {
         assert!(!cleared.downloaded);
         assert_eq!(cleared.downloaded_path, None);
         assert_eq!(cleared.file_path, "");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shelf_index_flags_downloaded_loras() {
+        let dir = std::env::temp_dir().join(format!("lora-shelf-index-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let manual_file = dir.join("manual.safetensors");
+        std::fs::write(&manual_file, b"weights").unwrap();
+        let manual = create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Manual lora".into(),
+                base_model: String::new(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: None,
+            },
+        )
+        .unwrap();
+        let manual_path = manual_file.to_string_lossy().into_owned();
+        update_lora_inner(
+            &dir,
+            UpdateLoraInput {
+                id: manual.id,
+                name: manual.name,
+                base_model: manual.base_model,
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                file_path: manual_path.clone(),
+            },
+        )
+        .unwrap();
+
+        create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Shelf only".into(),
+                base_model: String::new(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: Some("civitai:model:10:20".into()),
+            },
+        )
+        .unwrap();
+
+        let installed_file = dir.join("civitai.safetensors");
+        std::fs::write(&installed_file, b"weights").unwrap();
+        create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Installed".into(),
+                base_model: String::new(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: Some("civitai:model:30:40".into()),
+            },
+        )
+        .unwrap();
+        store::open(&dir)
+            .unwrap()
+            .execute(
+                "INSERT INTO model_downloads
+                    (id, model_id, version_id, file_id, model_name, version_name, kind, file_name,
+                     target_subdir, target_path, total_bytes, created_at, completed_at)
+                 VALUES (?1, 30, 40, 0, 'Installed', 'v1', 'lora', 'civitai.safetensors',
+                         'loras', ?2, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                params!["dl-1", installed_file.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+
+        let index = lora_shelf_index_inner(&dir).unwrap();
+        let entry = |name: &str| index.iter().find(|e| e.name == name).unwrap();
+        assert!(entry("Manual lora").downloaded);
+        assert_eq!(entry("Manual lora").source_key, "");
+        assert!(!entry("Shelf only").downloaded);
+        assert_eq!(entry("Shelf only").source_key, "civitai:model:10:20");
+        assert!(entry("Installed").downloaded);
+        assert_eq!(entry("Installed").source_key, "civitai:model:30:40");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

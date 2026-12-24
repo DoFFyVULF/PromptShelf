@@ -244,6 +244,17 @@ pub struct LoraSummary {
     pub downloaded: bool,
 }
 
+/// Compact row for the LoraShelf lookup index: enough to match a CivitAI card
+/// or prompt lora to the shelf and tell whether its model file is on disk.
+/// Deliberately carries no cover, tags, group or description.
+#[derive(Serialize, Clone)]
+pub struct LoraShelfIndexEntry {
+    pub name: String,
+    /// "civitai:model:<modelId>[:<versionId>]"; "" for manual loras.
+    pub source_key: String,
+    pub downloaded: bool,
+}
+
 #[derive(Serialize)]
 pub struct LoraDetail {
     pub id: String,

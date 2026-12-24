@@ -80,6 +80,7 @@ pub fn run() {
             civitai::civitai_workflow_save,
             comfyui::comfyui_open_workflow,
             loras::list_loras,
+            loras::lora_shelf_index,
             loras::get_lora,
             loras::delete_lora_file,
             loras::create_lora,
