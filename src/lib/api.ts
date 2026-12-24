@@ -12,6 +12,7 @@ import type {
   LibraryPaths,
   ListFilter,
   LoraDetail,
+  LoraShelfIndexEntry,
   LoraSummary,
   NewCardInput,
   NewLoraInput,
@@ -89,6 +90,8 @@ export const api = {
 
   // LoraShelf
   listLoras: (filter: ListFilter) => invoke<LoraSummary[]>("list_loras", { filter }),
+  /** Tiny shelf index (name, origin, file-on-disk) for the in-shelf markers. */
+  loraShelfIndex: () => invoke<LoraShelfIndexEntry[]>("lora_shelf_index"),
   getLora: (id: string) => invoke<LoraDetail>("get_lora", { id }),
   /** Deletes the installed model file behind a downloaded lora from the ComfyUI folder. */
   deleteLoraFile: (id: string) => invoke<LoraDetail>("delete_lora_file", { id }),

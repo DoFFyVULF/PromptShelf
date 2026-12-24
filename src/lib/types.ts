@@ -308,6 +308,15 @@ export interface LoraSummary {
   downloaded: boolean;
 }
 
+/** Compact row from the LoraShelf lookup index: enough to match a CivitAI
+ * card or prompt lora to the shelf and tell whether its file is on disk. */
+export interface LoraShelfIndexEntry {
+  name: string;
+  /** `civitai:model:<modelId>[:<versionId>]`; empty for manual loras. */
+  source_key: string;
+  downloaded: boolean;
+}
+
 export interface LoraDetail {
   id: string;
   name: string;
