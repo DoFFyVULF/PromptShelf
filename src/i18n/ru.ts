@@ -590,6 +590,13 @@ export const ru: Record<DictKey, string> = {
   "lora.downloaded.confirmHint": "Нажмите ещё раз, чтобы удалить файл модели",
   "lora.downloaded.deleted": "Файл модели удалён",
 
+  "lora.shelf.downloaded": "В LoraShelf · скачана",
+  "lora.shelf.notDownloaded": "В LoraShelf · не скачана",
+  "lora.shelf.downloaded.hint": "Есть в LoraShelf и скачана в папку ComfyUI",
+  "lora.shelf.inShelf.hint": "Есть в LoraShelf, ещё не скачана",
+  "lora.shelf.otherVersion": "В LoraShelf другая версия",
+  "lora.shelf.otherVersion.hint": "В LoraShelf есть другая версия этой модели — этой там нет",
+
   "browse.detail.prompt": "Промпт",
   "browse.detail.negative": "Негативный промпт",
   "browse.detail.showNegative": "Показать негативный промпт",

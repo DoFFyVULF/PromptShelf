@@ -590,6 +590,13 @@ export const en = {
   "lora.downloaded.confirmHint": "Click again to delete the model file",
   "lora.downloaded.deleted": "Model file deleted",
 
+  "lora.shelf.downloaded": "In LoraShelf · Downloaded",
+  "lora.shelf.notDownloaded": "In LoraShelf · Not downloaded",
+  "lora.shelf.downloaded.hint": "In LoraShelf and installed into the ComfyUI folder",
+  "lora.shelf.inShelf.hint": "In LoraShelf, not downloaded yet",
+  "lora.shelf.otherVersion": "Another version is in LoraShelf",
+  "lora.shelf.otherVersion.hint": "LoraShelf has another version of this model — this one is not there",
+
   "browse.detail.prompt": "Prompt",
   "browse.detail.negative": "Negative prompt",
   "browse.detail.showNegative": "Show negative prompt",

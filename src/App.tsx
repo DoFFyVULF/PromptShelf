@@ -5,6 +5,7 @@ import { I18nProvider, useI18n, type DictKey } from "./i18n";
 import { api, setLibraryDir } from "./lib/api";
 import { isLoraKind, type DownloadTask } from "./lib/downloads";
 import { useDownloads } from "./lib/useDownloads";
+import { refreshLoraShelfIndex } from "./lib/loraShelfIndex";
 import type {
   AppSettings,
   CardDetail as CardDetailData,
@@ -633,6 +634,7 @@ function Shell() {
         api.listLoras(filter),
         api.listLoraTags(),
         api.listLoraModels(),
+        refreshLoraShelfIndex(),
       ]);
       setLoraModelOptions(modelList);
       setLoraModels((prev) => {
@@ -789,6 +791,9 @@ function Shell() {
   const [tagsOpen, setTagsOpen] = useState(false);
 
   useEffect(() => {
+    // In the lora room the first grid load already refreshes the shelf index,
+    // so only seed it here when the prompt room mounts.
+    if (mode !== "lora") void refreshLoraShelfIndex();
     void loadMeta();
     void loadGroups();
     void loadLoraGroups();
@@ -1855,6 +1860,7 @@ function Shell() {
       await loadCards();
     })();
     void loadMeta();
+    void refreshLoraShelfIndex();
   }, [loadCards, loadGroups, loadMeta]);
 
   // ---------------------------------------------------------------- keyboard
@@ -2183,6 +2189,7 @@ function Shell() {
       else delete nextMap[baseDir];
       const s = await api.setSettings({ download_subfolders: nextMap });
       setSettings(s);
+      void refreshLoraShelfIndex();
     },
     [settings?.download_subfolders],
   );
@@ -2237,7 +2244,10 @@ function Shell() {
         setSettingsOpen(false);
         setSettingsFocus(null);
       }}
-      onSaved={setSettings}
+      onSaved={(s) => {
+        setSettings(s);
+        void refreshLoraShelfIndex();
+      }}
       onImported={onImported}
       focusSection={settingsFocus}
       updateVersion={update.hasUpdate ? update.version : null}

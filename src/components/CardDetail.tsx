@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ChevronDown,
@@ -40,6 +40,12 @@ import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { PromptPager } from "./PromptPager";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { DetailPinControl } from "./DetailPinControl";
+import { LoraShelfMark } from "./LoraShelfMark";
+import {
+  lookupLoraShelf,
+  useLoraShelfIndex,
+  type LoraShelfStatus,
+} from "../lib/loraShelfIndex";
 import { IMAGE_EXTS } from "./Editor";
 
 /** Branches shown per side before the tree folds behind "Show all (N)". */
@@ -174,8 +180,26 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   // The import's loras list also carries other CivitAI resources (upscalers,
   // embeddings, workflows) tagged with their kind; they render as plain links
   // in their own section, no action bubble.
-  const loraEntries = (card.loras ?? []).filter((l) => isLoraKind(l.kind));
-  const otherRes = (card.loras ?? []).filter((l) => !isLoraKind(l.kind));
+  const loraEntries = useMemo(
+    () => (card.loras ?? []).filter((l) => isLoraKind(l.kind)),
+    [card.loras],
+  );
+  const otherRes = useMemo(
+    () => (card.loras ?? []).filter((l) => !isLoraKind(l.kind)),
+    [card.loras],
+  );
+
+  // One lookup per prompt lora against the shared shelf index (URL origin
+  // first, then normalised name) so both the list and the tree share marks.
+  const shelfIndex = useLoraShelfIndex();
+  const loraShelfMarks = useMemo(() => {
+    const marks = new Map<LoraItem, LoraShelfStatus>();
+    for (const lora of loraEntries) {
+      const status = lookupLoraShelf(lora, shelfIndex);
+      if (status) marks.set(lora, status);
+    }
+    return marks;
+  }, [loraEntries, shelfIndex]);
 
   // ---------------------------------------------------------------- edit mode
   const [editing, setEditing] = useState(false);
@@ -405,6 +429,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                 lora={lora}
                 side={side}
                 active={loraMenu?.lora.name === lora.name}
+                shelf={loraShelfMarks.get(lora) ?? null}
                 onOpen={openLoraFrom}
               />
             ))}
@@ -930,6 +955,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                                 >
                                   {lora.value || "1"}
                                 </span>
+                                <LoraShelfMark status={loraShelfMarks.get(lora) ?? null} />
                                 <ChevronDown
                                   size={11}
                                   className={`shrink-0 text-faint transition-transform duration-200 ${menuOpen ? "rotate-180" : ""}`}
@@ -959,6 +985,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                                   lora={lora}
                                   side="left"
                                   active={loraMenu?.lora.name === lora.name}
+                                  shelf={loraShelfMarks.get(lora) ?? null}
                                   onOpen={openLoraFrom}
                                 />
                               ))}
@@ -976,6 +1003,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                                   lora={lora}
                                   side="right"
                                   active={loraMenu?.lora.name === lora.name}
+                                  shelf={loraShelfMarks.get(lora) ?? null}
                                   onOpen={openLoraFrom}
                                 />
                               ))}
@@ -1324,11 +1352,13 @@ function LoraBranch({
   lora,
   side,
   active,
+  shelf,
   onOpen
 }: {
   lora: LoraItem;
   side: "left" | "right";
   active: boolean;
+  shelf: LoraShelfStatus | null;
   onOpen: (lora: LoraItem, anchor: HTMLElement) => void;
 }) {
   const tuned = isTunedLora(lora);
@@ -1384,12 +1414,15 @@ function LoraBranch({
           <span className={`text-[14px] leading-none font-semibold tracking-[-0.02em] tabular-nums ${tuned ? "text-action" : "text-body"}`}>
             {lora.value || "1"}
           </span>
-          <ArrowUpRight
-            size={12}
-            className={`transition-all duration-150 ${
-              active ? "text-action opacity-100" : "text-faint opacity-0 group-hover/branch:opacity-100"
-            }`}
-          />
+          <span className="flex items-center gap-1">
+            <LoraShelfMark status={shelf} />
+            <ArrowUpRight
+              size={12}
+              className={`transition-all duration-150 ${
+                active ? "text-action opacity-100" : "text-faint opacity-0 group-hover/branch:opacity-100"
+              }`}
+            />
+          </span>
         </span>
 
         <span className="mt-1.5 line-clamp-2 break-words text-[12px] leading-[1.3] font-medium text-ink">
