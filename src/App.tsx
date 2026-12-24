@@ -2255,6 +2255,8 @@ function Shell() {
       onDarkVariant={switchDarkVariant}
       cardStyle={cardStyle}
       onCardStyle={switchCardStyle}
+      cardSize={cardSize}
+      onCardSize={switchCardSize}
       smoothScroll={smoothScroll}
       onSmoothScroll={switchSmoothScroll}
       onClose={() => {

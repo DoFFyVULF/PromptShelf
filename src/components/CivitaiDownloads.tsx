@@ -347,7 +347,10 @@ export function CivitaiDownloads({
                         >
                           {task.model_name}
                         </p>
-                        <span className="shrink-0 text-[10.5px] font-medium text-faint">
+                        <span
+                          className="max-w-[48%] shrink-0 truncate text-[10.5px] font-medium text-faint"
+                          title={task.target_subdir}
+                        >
                           {t("downloads.toFolder", { dir: task.target_subdir })}
                         </span>
                       </div>

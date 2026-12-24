@@ -1347,7 +1347,7 @@ export function CivitaiBrowser({
       }
       if (
         document.querySelector(
-          '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls], [role="dialog"][aria-modal="true"]',
+          '[aria-haspopup="menu"][aria-expanded="true"], [aria-expanded="true"][aria-controls], [role="dialog"][aria-modal="true"], [data-save-path-picker]',
         )
       ) {
         return;

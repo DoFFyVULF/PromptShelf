@@ -2483,6 +2483,45 @@ kbd.kbd {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
 }
 
+/* Explore card-size slider: a 20px hit area around the 4px track, with the
+   quiet Action Blue fill showing the current position against the default. */
+.card-size-range {
+  height: 20px;
+  background: transparent;
+}
+.card-size-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--color-action) 0 var(--range-progress, 0%),
+    var(--color-hairline) var(--range-progress, 0%) 100%
+  );
+}
+.card-size-range::-webkit-slider-thumb {
+  margin-top: -7px;
+  transition: box-shadow 160ms ease;
+}
+.card-size-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-hairline);
+}
+.card-size-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-action);
+}
+.card-size-range:focus-visible {
+  outline: none;
+}
+.card-size-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--color-card), 0 0 0 5px var(--color-action);
+}
+.card-size-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--color-card), 0 0 0 5px var(--color-action);
+}
+
 .line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;

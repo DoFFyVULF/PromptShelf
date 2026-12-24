@@ -290,8 +290,9 @@ function ModelPreviewModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (rootRef.current?.querySelector('[role="listbox"]')) return;
-      // A resource action menu layered over the card takes Esc for itself.
-      if (document.querySelector('[role="menu"]')) return;
+      // A resource action menu or save-folder picker layered over the card
+      // takes Esc for itself.
+      if (document.querySelector('[role="menu"], [data-save-path-picker]')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (openedImage) setOpenedImage(null);

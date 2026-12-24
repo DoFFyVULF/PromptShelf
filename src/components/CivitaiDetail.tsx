@@ -74,6 +74,7 @@ import {
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { CivitaiGallery } from "./CivitaiGallery";
+import { SavePathPicker } from "./SavePathPicker";
 import { ResourceList } from "./ResourceMenu";
 import { useToast } from "./Toasts";
 
@@ -123,6 +124,10 @@ interface DownloadDetailProps {
   onRevealDownload: (path: string) => void;
   /** Whether finished loras are added to the LoraShelf automatically. */
   autoAddLora: boolean;
+  /** Custom subfolders per base model folder (`loras` → `KREA2/styles`). */
+  downloadSubfolders: Record<string, string>;
+  onChangeDownloadSubfolder: (baseDir: string, subpath: string) => Promise<void>;
+  onOpenComfySettings?: () => void;
 }
 
 type CivitaiDetailProps = DetailBaseProps & DownloadDetailProps;
@@ -1432,6 +1437,9 @@ function ModelDetail({
   onClearDownload,
   onRevealDownload,
   autoAddLora,
+  downloadSubfolders,
+  onChangeDownloadSubfolder,
+  onOpenComfySettings,
 }: Omit<
   CivitaiDetailProps,
   "target" | "onPrev" | "onNext" | "hasPrev" | "hasNext" | "onOpenModelInApp"
@@ -2759,9 +2767,12 @@ function ModelDetail({
                       : t("browse.download.button")}
                   </button>
                   <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center text-[11px] text-faint">
-                    <span>
-                      {t("browse.download.target", { dir: downloadDir })}
-                    </span>
+                    <SavePathPicker
+                      baseDir={downloadDir}
+                      downloadSubfolders={downloadSubfolders}
+                      onChangeDownloadSubfolder={onChangeDownloadSubfolder}
+                      onOpenComfySettings={onOpenComfySettings}
+                    />
                     {isLoraKind(model.kind) && autoAddLora && (
                       <span className="text-leaf-icon">
                         · {t("browse.download.autoAddHint")}
@@ -2864,6 +2875,9 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
         onClearDownload={props.onClearDownload}
         onRevealDownload={props.onRevealDownload}
         autoAddLora={props.autoAddLora}
+        downloadSubfolders={props.downloadSubfolders}
+        onChangeDownloadSubfolder={props.onChangeDownloadSubfolder}
+        onOpenComfySettings={props.onOpenComfySettings}
       />
     );
   }, [
@@ -2893,6 +2907,9 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
     props.onClearDownload,
     props.onRevealDownload,
     props.autoAddLora,
+    props.downloadSubfolders,
+    props.onChangeDownloadSubfolder,
+    props.onOpenComfySettings,
   ]);
 
   return (
