@@ -84,6 +84,7 @@ import {
   themeFromStorage,
 } from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
+import { cardSizeFromStorage, clampCardSize, storeCardSize } from "./lib/cardSize";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 import {
   jumpScroll,
@@ -233,6 +234,10 @@ function Shell() {
   // Card language is a shelf preference, not a theme: it rides the same
   // localStorage mirror so the wall paints its final shape before settings land.
   const [cardStyle, setCardStyle] = useState<CardStyle>(cardStyleFromStorage);
+  // Explore wall column width: live state for both shelves + localStorage first paint.
+  const [cardSize, setCardSize] = useState<number>(cardSizeFromStorage);
+  const cardSizeTimer = useRef<number | null>(null);
+  const pendingCardSize = useRef<number | null>(null);
   // Smooth scrolling is an opt-in preference, mirrored to localStorage by its
   // controller so the first scroll after a restart already behaves the same.
   const smoothScroll = useSmoothScrollEnabled();
@@ -546,6 +551,9 @@ function Shell() {
       window.localStorage.setItem("ps-theme", s.theme);
       window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
       window.localStorage.setItem("ps-card-style", s.card_style === "explore" ? "explore" : "classic");
+      const nextCardSize = clampCardSize(s.card_size);
+      setCardSize(nextCardSize);
+      storeCardSize(nextCardSize);
       setSmoothScrollEnabled(Boolean(s.smooth_scroll));
     } catch {
       setLoadError(true);
@@ -2147,6 +2155,39 @@ function Shell() {
     [setCardStyle],
   );
 
+  // The Explore wall resizes live while dragging; SQLite writes are debounced
+  // so a slider gesture is one quiet write rather than an IPC call per pixel.
+  const switchCardSize = useCallback((value: number) => {
+    const next = clampCardSize(value);
+    setCardSize(next);
+    storeCardSize(next);
+    pendingCardSize.current = next;
+    if (cardSizeTimer.current !== null) window.clearTimeout(cardSizeTimer.current);
+    cardSizeTimer.current = window.setTimeout(() => {
+      cardSizeTimer.current = null;
+      const pending = pendingCardSize.current;
+      pendingCardSize.current = null;
+      if (pending !== null) {
+        void api
+          .setSettings({ card_size: pending })
+          .then((s) => setSettings(s))
+          .catch(() => undefined);
+      }
+    }, 180);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (cardSizeTimer.current !== null) window.clearTimeout(cardSizeTimer.current);
+      if (pendingCardSize.current !== null) {
+        void api
+          .setSettings({ card_size: pendingCardSize.current })
+          .catch(() => undefined);
+      }
+    },
+    [],
+  );
+
   // Smooth scrolling flips live as well: the mounted feeds attach or drop
   // Lenis in place, keeping the current scroll position either way.
   const switchSmoothScroll = useCallback((v: boolean) => {
@@ -2405,6 +2446,7 @@ function Shell() {
                     onTogglePin={toggleCardPin}
                     groups={groups}
                     scrollRef={scrollRef}
+                    minColumnWidth={cardSize}
                   />
                 ) : (
                   <CardGrid
@@ -2444,6 +2486,7 @@ function Shell() {
                     onOpenFamily={setFamilyOpenId}
                     onToggleFamilyPin={toggleFamilyPin}
                     scrollRef={scrollRef}
+                    minColumnWidth={cardSize}
                   />
                 ) : (
                   <LoraGrid

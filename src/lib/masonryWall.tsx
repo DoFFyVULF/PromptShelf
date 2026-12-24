@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { jumpScroll } from "./smoothScroll";
+import { CARD_SIZE_DEFAULT } from "./cardSize";
 
 /**
  * The Explore wall: columns of image tiles, each one as tall as its cover
@@ -10,8 +11,17 @@ import { jumpScroll } from "./smoothScroll";
  * height and the window of visible tiles are pure arithmetic.
  */
 
-export const WALL_MIN_COLUMN = 236;
+export const WALL_MIN_COLUMN = CARD_SIZE_DEFAULT;
 export const WALL_GAP = 16;
+/** Never collapse the wall to a single card per row, even at the largest size. */
+export const WALL_MIN_COLUMNS = 2;
+
+export function idealWallColumns(width: number, minColumnWidth: number, gap: number): number {
+  return Math.max(
+    WALL_MIN_COLUMNS,
+    Math.floor((width + gap) / (minColumnWidth + gap)),
+  );
+}
 
 /** Explore clamps cover ratios too: no sliver panoramas, no mile-high strips. */
 const RATIO_MIN = 0.62;
@@ -117,10 +127,7 @@ export function useMasonryWall({
   const columnsReadyRef = useRef(false);
   const [visible, setVisible] = useState<WallTile[] | null>(null);
 
-  const idealColumns = Math.max(
-    2,
-    Math.floor((size.width + gap) / (minColumnWidth + gap)),
-  );
+  const idealColumns = idealWallColumns(size.width, minColumnWidth, gap);
 
   // A wall sitting right on a column boundary would flip between four and
   // five columns whenever the scrollbar appears. Give the switch a dead zone.

@@ -920,6 +920,7 @@ interface ExploreCardGridProps {
   onTogglePin: (id: string, pinned: boolean) => void;
   groups: GroupInfo[];
   scrollRef: RefObject<HTMLElement | null>;
+  minColumnWidth?: number;
 }
 
 export function ExploreCardGrid({
@@ -934,6 +935,7 @@ export function ExploreCardGrid({
   onTogglePin,
   groups,
   scrollRef,
+  minColumnWidth,
 }: ExploreCardGridProps) {
   const entering = useEntranceWindow();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
@@ -944,6 +946,7 @@ export function ExploreCardGrid({
   const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
     entries,
     scrollRef,
+    minColumnWidth,
     gap: WALL_GAP,
     revision: jobs.length,
   });
@@ -1010,6 +1013,7 @@ interface ExploreLoraGridProps {
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
   groups: GroupInfo[];
   scrollRef: RefObject<HTMLElement | null>;
+  minColumnWidth?: number;
 }
 
 export function ExploreLoraGrid({
@@ -1027,6 +1031,7 @@ export function ExploreLoraGrid({
   onToggleFamilyPin,
   groups,
   scrollRef,
+  minColumnWidth,
 }: ExploreLoraGridProps) {
   const entering = useEntranceWindow();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
@@ -1068,6 +1073,7 @@ export function ExploreLoraGrid({
   const { containerRef, tiles, totalHeight, ready } = useMasonryWall({
     entries: wallEntries,
     scrollRef,
+    minColumnWidth,
     gap: WALL_GAP,
     revision: jobs.length,
   });
