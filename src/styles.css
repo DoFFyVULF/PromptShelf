@@ -2388,6 +2388,60 @@ select {
   box-shadow: var(--shadow-focus);
 }
 
+/* Clipboard prompt suggestion (New card): the copied text sits as a translucent
+   ghost inside the empty prompt field; the label row carries the Tab hint. */
+.prompt-clip-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.prompt-clip-hint kbd.kbd {
+  flex: none;
+  height: 17px;
+  min-width: 17px;
+  padding: 0 4.5px;
+  font-size: 10px;
+}
+.prompt-clip-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prompt-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 10px 13px;
+  overflow: hidden;
+  border-radius: 12px;
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%);
+}
+.prompt-fill-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-ink) 14%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* The prompt-variant draft textarea lives inside the parchment block, so its
    fill must stay parchment in both themes (plain `.field` would go card-white). */
 .field-in-block {

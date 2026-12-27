@@ -179,6 +179,7 @@ export const ru: Record<DictKey, string> = {
   "editor.edit.title": "Изменение карточки",
   "editor.prompt": "Промпт",
   "editor.prompt.placeholder": "Вставьте или напишите промпт…",
+  "editor.prompt.clipboardHint": "— вставить из буфера",
   "editor.note": "Заметка",
   "editor.note.placeholder": "Что сработало, что поправить…",
   "editor.tags": "Теги",

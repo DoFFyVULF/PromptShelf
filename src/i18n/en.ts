@@ -177,6 +177,7 @@ export const en = {
   "editor.edit.title": "Edit card",
   "editor.prompt": "Prompt",
   "editor.prompt.placeholder": "Paste or write the prompt…",
+  "editor.prompt.clipboardHint": "to paste from clipboard",
   "editor.note": "Note",
   "editor.note.placeholder": "What works, what to tweak…",
   "editor.tags": "Tags",

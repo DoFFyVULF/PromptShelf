@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ClipboardPaste, FolderOpen, ImagePlus, Loader2, X, Star, AlertCircle } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
@@ -12,6 +13,13 @@ import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { DuplicateDialog } from "./DuplicateDialog";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
+
+/** Trim clipboard text into a prompt suggestion, or `null` when there is none. */
+function clipboardPrompt(raw: string | null): string | null {
+  if (!raw) return null;
+  const text = raw.replace(/\r\n?/g, "\n").trim();
+  return text ? text : null;
+}
 
 interface EditorProps {
   card: CardDetail | null;
@@ -53,6 +61,56 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
 
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
+  const isNew = card === null;
+  const [clip, setClip] = useState<string | null>(null);
+  const showClip = isNew && prompt === "" && clip !== null;
+
+  // New card: offer the copied text as a ghost prompt that Tab accepts.
+  useEffect(() => {
+    if (!isNew) {
+      setClip(null);
+      return;
+    }
+    let alive = true;
+    const load = async () => {
+      const raw = await api.pasteTextFromClipboard().catch(() => null);
+      if (!alive) return;
+      const next = clipboardPrompt(raw);
+      setClip((prev) => (prev === next ? prev : next));
+    };
+    void load();
+    // Coming back with fresh clipboard text refreshes the suggestion.
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isNew]);
+
+  const acceptClipboard = useCallback(() => {
+    if (!showClip || !clip) return;
+    setPrompt(clip);
+    if (error) setError(null);
+    requestAnimationFrame(() => {
+      const el = promptRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        /* ignore */
+      }
+    });
+  }, [clip, error, showClip]);
+
+  const onPromptKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (!showClip || e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    acceptClipboard();
+  };
 
   // keep latest staged in a ref for stable callbacks
   const stagedRef = useRef(staged);
@@ -265,23 +323,45 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-8 pt-3 pb-2">
           <section>
-            <label className="t-section block" htmlFor="editor-prompt">
-              {t("editor.prompt")}
-            </label>
-            <textarea
-              id="editor-prompt"
-              ref={promptRef}
-              value={prompt}
-              onChange={(e) => {
-                setPrompt(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder={t("editor.prompt.placeholder")}
-              spellCheck={false}
-              rows={5}
-              className="field mt-2 resize-none select-text"
-              style={{ minHeight: 110 }}
-            />
+            <div className="flex items-center justify-between gap-3">
+              <label className="t-section block" htmlFor="editor-prompt">
+                {t("editor.prompt")}
+              </label>
+              {isNew && clip && (
+                <span
+                  id="editor-prompt-clipboard-hint"
+                  aria-hidden={!showClip}
+                  className="prompt-clip-hint"
+                >
+                  <kbd className="kbd">Tab</kbd>
+                  <span>{t("editor.prompt.clipboardHint")}</span>
+                </span>
+              )}
+            </div>
+            <div className="relative mt-2">
+              <textarea
+                id="editor-prompt"
+                ref={promptRef}
+                value={prompt}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  if (error) setError(null);
+                }}
+                onKeyDown={onPromptKeyDown}
+                placeholder={showClip ? "" : t("editor.prompt.placeholder")}
+                spellCheck={false}
+                rows={5}
+                className="field resize-none select-text"
+                style={{ minHeight: 110 }}
+                aria-describedby={showClip ? "editor-prompt-clipboard-hint" : undefined}
+              />
+              {isNew && clip && (
+                <div className="prompt-ghost" aria-hidden="true">
+                  {clip}
+                </div>
+              )}
+              <div className="prompt-fill-flash" aria-hidden="true" />
+            </div>
             {error && (
               <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-destructive">
                 <AlertCircle size={12.5} />
