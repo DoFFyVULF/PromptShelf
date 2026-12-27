@@ -7,7 +7,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 import { api, assetUrl } from "../lib/api";
-import type { AppSettings, CardDetail, DuplicateHit, LoraItem, StagedImage, TagCount } from "../lib/types";
+import type { AppSettings, CardDetail, DuplicateHit, LoraItem, PasteImageResult, StagedImage, TagCount } from "../lib/types";
 import { Stars } from "./Stars";
 import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
@@ -21,6 +21,11 @@ function clipboardPrompt(raw: string | null): string | null {
   if (!raw) return null;
   const text = raw.replace(/\r\n?/g, "\n").trim();
   return text ? text : null;
+}
+
+/** Drop an unaccepted temp preview without surfacing cleanup failures. */
+function discardTemp(path: string) {
+  void api.discardTemp(path).catch(() => undefined);
 }
 
 interface EditorProps {
@@ -59,12 +64,32 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const [error, setError] = useState<string | null>(null);
   // duplicate warning for the new-card flow (`null` = dialog hidden)
   const [dupHits, setDupHits] = useState<DuplicateHit[] | null>(null);
+  // the staged image just accepted from the clipboard ghost settles in
+  const [settledPath, setSettledPath] = useState<string | null>(null);
   const dupProceedRef = useRef(false);
 
   const reduce = useReducedMotion() ?? false;
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
   const isNew = card === null;
+
+  // keep latest staged in a ref for stable callbacks
+  const stagedRef = useRef(staged);
+  useEffect(() => {
+    stagedRef.current = staged;
+  }, [staged]);
+
+  const addTemp = useCallback(
+    async (res: { temp_path: string; preview: string } | null) => {
+      if (!res) return false;
+      setSettledPath(res.temp_path);
+      onStaged([...stagedRef.current, { path: res.temp_path, preview: res.preview }]);
+      stagedRef.current = [...stagedRef.current, { path: res.temp_path, preview: res.preview }];
+      return true;
+    },
+    [onStaged]
+  );
+
   // `undefined` = clipboard not read yet, `null` = no text on the clipboard.
   const [clip, setClip] = useState<string | null | undefined>(isNew ? undefined : null);
   const showClip = isNew && prompt === "" && clip != null;
@@ -74,6 +99,26 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const ghostAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const hintAnimRef = useRef<ReturnType<typeof animate> | null>(null);
   const flashAnimRef = useRef<ReturnType<typeof createTimeline> | null>(null);
+
+  // Clipboard image: held as a preview tile until Tab or a click stages it.
+  const [clipImg, setClipImg] = useState<PasteImageResult | null>(null);
+  const clipImgRef = useRef<PasteImageResult | null>(null);
+  const [promptFocused, setPromptFocused] = useState(false);
+  const showClipImage = isNew && clipImg != null;
+  const tabTakesImage = showClipImage && !showClip && prompt === "" && promptFocused;
+  const imageClipKey = tabTakesImage ? "Tab" : `${modKey}V`;
+  const clipTileRef = useRef<HTMLButtonElement>(null);
+  const clipHintRef = useRef<HTMLSpanElement>(null);
+  const clipTileAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const clipHintAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+
+  const dropClipImg = useCallback(() => {
+    const pending = clipImgRef.current;
+    if (!pending) return;
+    clipImgRef.current = null;
+    setClipImg(null);
+    discardTemp(pending.temp_path);
+  }, []);
 
   // New card: offer the copied text as a ghost prompt that Tab accepts.
   useEffect(() => {
@@ -97,6 +142,63 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       window.removeEventListener("focus", onFocus);
     };
   }, [isNew]);
+
+  // New card: hold a clipboard image as a ghost tile in the Images grid.
+  // Reading on focus picks up a freshly copied image; anything already staged
+  // (or pasted through another route) is not offered a second time.
+  useEffect(() => {
+    if (!isNew) {
+      if (clipImgRef.current) {
+        discardTemp(clipImgRef.current.temp_path);
+        clipImgRef.current = null;
+        setClipImg(null);
+      }
+      return;
+    }
+    let alive = true;
+    let seq = 0;
+    const load = async () => {
+      const run = ++seq;
+      const res = await api.pasteImageFromClipboard().catch(() => null);
+      if (!alive || run !== seq) {
+        if (res) discardTemp(res.temp_path);
+        return;
+      }
+      const prev = clipImgRef.current;
+      if (!res) {
+        if (prev) dropClipImg();
+        return;
+      }
+      if (stagedRef.current.some((s) => s.preview === res.preview)) {
+        discardTemp(res.temp_path);
+        if (prev) dropClipImg();
+        return;
+      }
+      if (prev && prev.preview === res.preview) {
+        discardTemp(res.temp_path);
+        return;
+      }
+      if (prev) discardTemp(prev.temp_path);
+      clipImgRef.current = res;
+      setClipImg(res);
+    };
+    void load();
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [dropClipImg, isNew]);
+
+  // A clipboard image staged through another route (Ctrl+V, the Paste button,
+  // drop) consumes the pending ghost preview.
+  useEffect(() => {
+    const pending = clipImgRef.current;
+    if (!pending) return;
+    if (!staged.some((s) => s.preview === pending.preview)) return;
+    dropClipImg();
+  }, [dropClipImg, staged]);
 
   const acceptClipboard = useCallback(() => {
     if (!showClip || !clip) return;
@@ -128,6 +230,28 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       }
     });
   }, [clip, error, reduce, showClip]);
+
+  // Turn the ghost image into a staged image. The pending temp file is moved
+  // to the staged list, so it is cleared from the preview ref before adding.
+  const acceptClipImage = useCallback(() => {
+    if (!showClipImage) return;
+    const img = clipImgRef.current;
+    if (!img) return;
+    clipImgRef.current = null;
+    setClipImg(null);
+    void addTemp(img);
+    requestAnimationFrame(() => {
+      const el = promptRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        /* ignore */
+      }
+    });
+  }, [addTemp, showClipImage]);
 
   // Reveal the clipboard ghost when it becomes available and let it lift away
   // as soon as the field is claimed (typing or Tab). Reduced motion snaps.
@@ -172,27 +296,71 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     }
   }, [clip, showClip, reduce]);
 
+  // Clipboard image ghost: rises into the Images row while the kbd hint
+  // slides in. Reduced motion snaps to the resting state.
+  useLayoutEffect(() => {
+    clipTileAnimRef.current?.cancel();
+    clipTileAnimRef.current = null;
+    clipHintAnimRef.current?.cancel();
+    clipHintAnimRef.current = null;
+    if (!showClipImage) return;
+    const tile = clipTileRef.current;
+    const hint = clipHintRef.current;
+    if (reduce) {
+      if (tile) utils.set(tile, { opacity: 1, y: 0, scale: 1 });
+      if (hint) utils.set(hint, { opacity: 1, x: 0 });
+      return;
+    }
+    if (tile) {
+      utils.set(tile, { opacity: 0, y: 8, scale: 0.96 });
+      clipTileAnimRef.current = animate(tile, {
+        opacity: [0, 1],
+        y: [8, 0],
+        scale: [0.96, 1],
+        duration: 460,
+        ease: "out(3)"
+      });
+    }
+    if (hint) {
+      utils.set(hint, { opacity: 0, x: 5 });
+      clipHintAnimRef.current = animate(hint, {
+        opacity: [0, 1],
+        x: [5, 0],
+        duration: 380,
+        delay: 140,
+        ease: "out(3)"
+      });
+    }
+  }, [clipImg?.temp_path, reduce, showClipImage]);
+
   useEffect(
     () => () => {
       ghostAnimRef.current?.revert();
       hintAnimRef.current?.revert();
       flashAnimRef.current?.revert();
+      clipTileAnimRef.current?.revert();
+      clipHintAnimRef.current?.revert();
+      if (clipImgRef.current) {
+        discardTemp(clipImgRef.current.temp_path);
+        clipImgRef.current = null;
+      }
     },
     []
   );
 
   const onPromptKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (!showClip || e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.nativeEvent.isComposing) return;
-    e.preventDefault();
-    acceptClipboard();
+    if (showClip) {
+      e.preventDefault();
+      acceptClipboard();
+      return;
+    }
+    if (showClipImage && prompt === "") {
+      e.preventDefault();
+      acceptClipImage();
+    }
   };
-
-  // keep latest staged in a ref for stable callbacks
-  const stagedRef = useRef(staged);
-  useEffect(() => {
-    stagedRef.current = staged;
-  }, [staged]);
 
   useEffect(() => {
     window.setTimeout(() => promptRef.current?.focus(), 60);
@@ -214,20 +382,12 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  const addTemp = useCallback(
-    async (res: { temp_path: string; preview: string } | null) => {
-      if (!res) return false;
-      onStaged([...stagedRef.current, { path: res.temp_path, preview: res.preview }]);
-      stagedRef.current = [...stagedRef.current, { path: res.temp_path, preview: res.preview }];
-      return true;
-    },
-    [onStaged]
-  );
-
   const pasteFromClipboard = useCallback(async () => {
     setImporting((n) => n + 1);
     try {
       const res = await api.pasteImageFromClipboard();
+      // Pasting replaces any preview the ghost was holding.
+      dropClipImg();
       if (!res) {
         toast(t("toast.imageCopied"), "info");
         return;
@@ -238,7 +398,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     } finally {
       setImporting((n) => n - 1);
     }
-  }, [addTemp, t, toast]);
+  }, [addTemp, dropClipImg, t, toast]);
 
   const chooseFiles = useCallback(async () => {
     try {
@@ -274,16 +434,15 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
       if (files.length > 0) {
         e.preventDefault();
+        // Pasting replaces any preview the ghost was holding.
+        dropClipImg();
         busyRef.current = true;
         setImporting((n) => n + files.length);
         try {
           for (const f of files) {
             const bytes = new Uint8Array(await f.arrayBuffer());
             const res = await api.saveTempImage(bytes);
-            if (res) {
-              onStaged([...stagedRef.current, { path: res.temp_path, preview: res.preview }]);
-              stagedRef.current = [...stagedRef.current, { path: res.temp_path, preview: res.preview }];
-            }
+            if (res) await addTemp(res);
           }
         } catch {
           toast(t("toast.error"), "error");
@@ -301,7 +460,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [onStaged, pasteFromClipboard, t, toast]);
+  }, [addTemp, dropClipImg, pasteFromClipboard, t, toast]);
 
   // keep the draft readable from the Escape handler below
   const loraDraftRef = useRef(loraDraft);
@@ -408,7 +567,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                   ref={hintRef}
                   id="editor-prompt-clipboard-hint"
                   aria-hidden={!showClip}
-                  className="prompt-clip-hint"
+                  className="clipboard-hint"
                 >
                   <kbd className="kbd">Tab</kbd>
                   <span>{t("editor.prompt.clipboardHint")}</span>
@@ -424,6 +583,8 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                   setPrompt(e.target.value);
                   if (error) setError(null);
                 }}
+                onFocus={() => setPromptFocused(true)}
+                onBlur={() => setPromptFocused(false)}
                 onKeyDown={onPromptKeyDown}
                 placeholder={showClip || clip === undefined ? "" : t("editor.prompt.placeholder")}
                 spellCheck={false}
@@ -464,10 +625,22 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           </section>
 
           <section>
-            <div className="flex items-baseline justify-between">
-              <span className="t-section">{t("editor.images")}</span>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="t-section shrink-0">{t("editor.images")}</span>
+                {showClipImage && (
+                  <span
+                    ref={clipHintRef}
+                    id="editor-images-clipboard-hint"
+                    className="clipboard-hint"
+                  >
+                    <kbd className="kbd">{imageClipKey}</kbd>
+                    <span>{t("editor.images.clipboardHint")}</span>
+                  </span>
+                )}
+              </div>
               {settings && (
-                <span className="text-[11px] text-faint">
+                <span className="text-right text-[11px] text-faint">
                   {t("editor.compressHint", {
                     side: settings.max_side,
                     format: formatLabel,
@@ -501,7 +674,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
               {staged.map((img, i) => (
                 <div
                   key={img.path}
-                  className="group relative h-[96px] w-[96px] overflow-hidden rounded-tile border-2 border-ink/70 bg-parchment"
+                  className={`group relative h-[96px] w-[96px] overflow-hidden rounded-tile border-2 border-ink/70 bg-parchment${img.path === settledPath ? " image-tile-settle" : ""}`}
                 >
                   <img src={img.preview} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
                   {!card && i === 0 && (
@@ -523,6 +696,26 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                   </button>
                 </div>
               ))}
+
+              {showClipImage && clipImg && (
+                <button
+                  key={clipImg.temp_path}
+                  ref={clipTileRef}
+                  type="button"
+                  onClick={acceptClipImage}
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label={t("editor.images.clipboardAdd")}
+                  aria-describedby="editor-images-clipboard-hint"
+                  className="clip-image-tile relative h-[96px] w-[96px] shrink-0 cursor-pointer overflow-hidden rounded-tile border border-dashed border-line-active bg-parchment"
+                >
+                  <span className="clip-image-ghost">
+                    <img src={clipImg.preview} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
+                  </span>
+                  <span className="clip-image-tag" aria-hidden="true">
+                    <kbd className="kbd">{imageClipKey}</kbd>
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"

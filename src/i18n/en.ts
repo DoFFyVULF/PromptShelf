@@ -197,6 +197,8 @@ export const en = {
   "editor.tags.usage": "Used {n} times",
   "editor.tags.live": "{n} suggestions",
   "editor.images": "Images",
+  "editor.images.clipboardHint": "add from clipboard",
+  "editor.images.clipboardAdd": "Add clipboard image",
   "editor.images.empty": "No images yet",
   "editor.add": "Add images",
   "editor.paste": "Paste",

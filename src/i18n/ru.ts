@@ -199,6 +199,8 @@ export const ru: Record<DictKey, string> = {
   "editor.tags.usage": "Использований: {n}",
   "editor.tags.live": "Подсказок: {n}",
   "editor.images": "Изображения",
+  "editor.images.clipboardHint": "— добавить из буфера",
+  "editor.images.clipboardAdd": "Добавить изображение из буфера",
   "editor.images.empty": "Пока нет изображений",
   "editor.add": "Добавить изображения",
   "editor.paste": "Вставить",

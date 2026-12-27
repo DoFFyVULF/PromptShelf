@@ -2388,9 +2388,10 @@ select {
   box-shadow: var(--shadow-focus);
 }
 
-/* Clipboard prompt suggestion (New card): the copied text sits as a translucent
-   ghost inside the empty prompt field; the label row carries the Tab hint. */
-.prompt-clip-hint {
+/* Clipboard suggestions (New card): the copied text sits as a translucent
+   ghost inside the empty prompt field and the copied image rests as a
+   translucent tile in the Images grid; the label rows carry the kbd hint. */
+.clipboard-hint {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2404,14 +2405,14 @@ select {
   pointer-events: none;
   will-change: opacity, transform;
 }
-.prompt-clip-hint kbd.kbd {
+.clipboard-hint kbd.kbd {
   flex: none;
   height: 17px;
   min-width: 17px;
   padding: 0 4.5px;
   font-size: 10px;
 }
-.prompt-clip-hint > span {
+.clipboard-hint > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2443,6 +2444,89 @@ select {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-ink) 14%, transparent);
   opacity: 0;
   pointer-events: none;
+}
+
+/* Clipboard image suggestion (New card): a dashed ghost tile holds the
+   translucent preview; Tab or a click settles it into a staged image tile. */
+.clip-image-tile {
+  padding: 0;
+  border-radius: var(--radius-tile);
+  opacity: 1;
+  will-change: opacity, transform;
+  transition: border-color 0.2s var(--ease-apple);
+}
+.clip-image-tile:hover {
+  border-color: var(--color-ink);
+}
+.clip-image-ghost {
+  position: absolute;
+  inset: 0;
+  display: block;
+  transition: transform 0.28s var(--ease-apple);
+}
+.clip-image-ghost img {
+  opacity: 0.55;
+  user-select: none;
+  transition: opacity 0.2s var(--ease-apple);
+}
+.clip-image-tile:hover .clip-image-ghost {
+  transform: scale(1.03);
+}
+.clip-image-tile:active .clip-image-ghost {
+  transform: scale(0.97);
+}
+.clip-image-tile:hover .clip-image-ghost img,
+.clip-image-tile:focus-visible .clip-image-ghost img {
+  opacity: 0.82;
+}
+.clip-image-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-card) 88%, transparent);
+  backdrop-filter: blur(8px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.clip-image-tag kbd.kbd {
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 9.5px;
+  color: var(--color-ink);
+}
+
+/* Accepted clipboard image takes the ghost's grid cell and solidifies. */
+@keyframes image-tile-settle {
+  from {
+    opacity: 0.5;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.image-tile-settle {
+  animation: image-tile-settle 0.28s var(--ease-apple) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clip-image-tile,
+  .clip-image-ghost,
+  .clip-image-ghost img {
+    transition: none;
+  }
+  .image-tile-settle {
+    animation: none;
+  }
 }
 
 /* The prompt-variant draft textarea lives inside the parchment block, so its
