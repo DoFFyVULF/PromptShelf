@@ -2400,7 +2400,9 @@ select {
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  opacity: 0;
   pointer-events: none;
+  will-change: opacity, transform;
 }
 .prompt-clip-hint kbd.kbd {
   flex: none;
@@ -2425,9 +2427,10 @@ select {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  opacity: 0.5;
+  opacity: 0;
   pointer-events: none;
   user-select: none;
+  will-change: opacity, transform;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 76%, transparent 100%);
 }

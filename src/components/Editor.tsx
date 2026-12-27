@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { animate, createTimeline, utils } from "animejs";
+import { useReducedMotion } from "motion/react";
 import { ClipboardPaste, FolderOpen, ImagePlus, Loader2, X, Star, AlertCircle } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
@@ -59,11 +61,19 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const [dupHits, setDupHits] = useState<DuplicateHit[] | null>(null);
   const dupProceedRef = useRef(false);
 
+  const reduce = useReducedMotion() ?? false;
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
   const isNew = card === null;
-  const [clip, setClip] = useState<string | null>(null);
-  const showClip = isNew && prompt === "" && clip !== null;
+  // `undefined` = clipboard not read yet, `null` = no text on the clipboard.
+  const [clip, setClip] = useState<string | null | undefined>(isNew ? undefined : null);
+  const showClip = isNew && prompt === "" && clip != null;
+  const ghostRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLSpanElement>(null);
+  const flashRef = useRef<HTMLDivElement>(null);
+  const ghostAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const hintAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const flashAnimRef = useRef<ReturnType<typeof createTimeline> | null>(null);
 
   // New card: offer the copied text as a ghost prompt that Tab accepts.
   useEffect(() => {
@@ -92,6 +102,20 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     if (!showClip || !clip) return;
     setPrompt(clip);
     if (error) setError(null);
+    const flash = flashRef.current;
+    flashAnimRef.current?.cancel();
+    flashAnimRef.current = null;
+    if (flash && !reduce) {
+      utils.set(flash, { opacity: 0 });
+      // The ghost lifts away while a soft wash confirms it settled into the field.
+      const tl = createTimeline();
+      tl.add(flash, { opacity: [0, 1], duration: 120, ease: "out(2)" }).add(flash, {
+        opacity: [1, 0],
+        duration: 440,
+        ease: "out(3)"
+      });
+      flashAnimRef.current = tl;
+    }
     requestAnimationFrame(() => {
       const el = promptRef.current;
       if (!el) return;
@@ -103,7 +127,59 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         /* ignore */
       }
     });
-  }, [clip, error, showClip]);
+  }, [clip, error, reduce, showClip]);
+
+  // Reveal the clipboard ghost when it becomes available and let it lift away
+  // as soon as the field is claimed (typing or Tab). Reduced motion snaps.
+  useLayoutEffect(() => {
+    ghostAnimRef.current?.cancel();
+    ghostAnimRef.current = null;
+    hintAnimRef.current?.cancel();
+    hintAnimRef.current = null;
+    const ghost = ghostRef.current;
+    if (!clip || !ghost) return;
+    const hint = hintRef.current;
+
+    if (reduce) {
+      utils.set(ghost, { opacity: showClip ? 0.5 : 0, y: showClip ? 0 : -4 });
+      if (hint) utils.set(hint, { opacity: showClip ? 1 : 0, x: 0 });
+      return;
+    }
+
+    if (showClip) {
+      utils.set(ghost, { opacity: 0, y: 6 });
+      ghostAnimRef.current = animate(ghost, {
+        opacity: [0, 0.5],
+        y: [6, 0],
+        duration: 520,
+        ease: "out(3)"
+      });
+      if (hint) {
+        utils.set(hint, { opacity: 0, x: 5 });
+        hintAnimRef.current = animate(hint, {
+          opacity: [0, 1],
+          x: [5, 0],
+          duration: 400,
+          delay: 160,
+          ease: "out(3)"
+        });
+      }
+    } else {
+      ghostAnimRef.current = animate(ghost, { opacity: 0, y: -4, duration: 170, ease: "out(2)" });
+      if (hint) {
+        hintAnimRef.current = animate(hint, { opacity: 0, x: 3, duration: 140, ease: "out(2)" });
+      }
+    }
+  }, [clip, showClip, reduce]);
+
+  useEffect(
+    () => () => {
+      ghostAnimRef.current?.revert();
+      hintAnimRef.current?.revert();
+      flashAnimRef.current?.revert();
+    },
+    []
+  );
 
   const onPromptKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (!showClip || e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -329,6 +405,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
               </label>
               {isNew && clip && (
                 <span
+                  ref={hintRef}
                   id="editor-prompt-clipboard-hint"
                   aria-hidden={!showClip}
                   className="prompt-clip-hint"
@@ -348,19 +425,19 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                   if (error) setError(null);
                 }}
                 onKeyDown={onPromptKeyDown}
-                placeholder={showClip ? "" : t("editor.prompt.placeholder")}
+                placeholder={showClip || clip === undefined ? "" : t("editor.prompt.placeholder")}
                 spellCheck={false}
                 rows={5}
-                className="field resize-none select-text"
+                className="field block resize-none select-text"
                 style={{ minHeight: 110 }}
                 aria-describedby={showClip ? "editor-prompt-clipboard-hint" : undefined}
               />
               {isNew && clip && (
-                <div className="prompt-ghost" aria-hidden="true">
+                <div ref={ghostRef} className="prompt-ghost" aria-hidden="true">
                   {clip}
                 </div>
               )}
-              <div className="prompt-fill-flash" aria-hidden="true" />
+              <div ref={flashRef} className="prompt-fill-flash" aria-hidden="true" />
             </div>
             {error && (
               <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-destructive">
