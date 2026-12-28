@@ -88,6 +88,45 @@ function splitValues(value: string): string[] {
     .filter(Boolean);
 }
 
+const PROFILE_FILTERS_KEY = "ps-profile-filters";
+
+function readProfileFilters(): ProfileFilters {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_FILTERS_KEY);
+    if (!raw) return { ...DEFAULT_FILTERS };
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return { ...DEFAULT_FILTERS };
+    const v = saved as Record<string, unknown>;
+    return {
+      sort:
+        typeof v.sort === "string" && IMAGE_SORTS.includes(v.sort)
+          ? v.sort
+          : DEFAULT_SORT,
+      period:
+        typeof v.period === "string" && PERIODS.includes(v.period)
+          ? v.period
+          : DEFAULT_PERIOD,
+      base: typeof v.base === "string" ? v.base : DEFAULT_BASE,
+      media:
+        v.media === "image" || v.media === "video" || v.media === ""
+          ? v.media
+          : DEFAULT_MEDIA,
+      metaOnly:
+        typeof v.metaOnly === "boolean" ? v.metaOnly : DEFAULT_META_ONLY,
+    };
+  } catch {
+    return { ...DEFAULT_FILTERS };
+  }
+}
+
+function writeProfileFilters(filters: ProfileFilters): void {
+  try {
+    window.localStorage.setItem(PROFILE_FILTERS_KEY, JSON.stringify(filters));
+  } catch {
+    /* private mode / full storage — filters still work for this session */
+  }
+}
+
 const PAGE_LIMIT = 100;
 const MAX_STAGGERED_CARDS = 12;
 const SKELETON_CARDS = 8;
@@ -131,7 +170,9 @@ export function CivitaiUserProfile({
   const [profileAttempt, setProfileAttempt] = useState(0);
   const [showAllBadges, setShowAllBadges] = useState(false);
 
-  const [filters, setFilters] = useState<ProfileFilters>(DEFAULT_FILTERS);
+  // Seed from the last session's choice so reopening a profile keeps the same
+  // sort and filters instead of resetting to defaults.
+  const [filters, setFilters] = useState<ProfileFilters>(readProfileFilters);
   const { sort, period, base, media, metaOnly } = filters;
   const baseValues = useMemo(() => splitValues(base), [base]);
   const [baseOptions, setBaseOptions] = useState<string[]>(FALLBACK_BASE_MODELS);
@@ -139,6 +180,12 @@ export function CivitaiUserProfile({
   const [cache, setCache] = useState<Record<string, BrowseImage[]>>({});
   const [failedKeys, setFailedKeys] = useState<Record<string, boolean>>({});
   const [attempt, setAttempt] = useState(0);
+
+  // Persist after every change so closing the profile or quitting the app
+  // cannot drop the last adjustment.
+  useEffect(() => {
+    writeProfileFilters(filters);
+  }, [filters]);
 
   const [sortOpen, setSortOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
