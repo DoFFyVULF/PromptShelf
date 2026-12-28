@@ -1425,7 +1425,7 @@ function LoraBranch({
           </span>
         </span>
 
-        <span className="mt-1.5 line-clamp-2 break-words text-[12px] leading-[1.3] font-medium text-ink">
+        <span className="mt-1.5 line-clamp-2 w-full min-w-0 break-all text-[12px] leading-[1.3] font-medium text-ink">
           {lora.name.replace(/-/g, "\u2011")}
         </span>
 
