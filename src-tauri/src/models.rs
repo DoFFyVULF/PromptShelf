@@ -589,6 +589,20 @@ pub struct CivitaiImport {
     pub source_key: Option<String>,
 }
 
+/// Generation metadata recognized in an image file (PNG tEXt/iTXt/zTXt, EXIF
+/// UserComment, JPEG COM, WebP XMP/EXIF): what the card editor can prefill.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct ImageMetadata {
+    /// Where the data came from: "ComfyUI" or "A1111".
+    pub engine: String,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub checkpoint: String,
+    pub base_model: String,
+    pub loras: Vec<Lora>,
+    pub meta: Vec<MetaItem>,
+}
+
 /// Duplicate warning lookup input: check by origin key when provided,
 /// otherwise by the normalized prompt text.
 #[derive(Deserialize)]

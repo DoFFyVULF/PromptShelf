@@ -6,6 +6,7 @@ mod comfyui;
 mod dedup;
 mod downloads;
 mod group_style;
+mod image_meta;
 mod images;
 mod loras;
 mod models;
@@ -73,6 +74,7 @@ pub fn run() {
             cards::delete_group,
             cards::move_cards,
             images::import_dropped_file,
+            image_meta::read_image_metadata,
             civitai::civitai_import,
             civitai::backfill_card_base_models,
             civitai::civitai_source_key,

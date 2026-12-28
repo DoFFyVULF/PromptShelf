@@ -189,7 +189,7 @@ fn weight_of(part: &str) -> Option<String> {
 
 /// A1111/ComfyUI prompt lora tags: <lora:name:weight>, <lora:name:path:weight>,
 /// also the xA "lyra" spelling. Works on byte-identical ASCII-lowercase copy.
-fn parse_lora_tags(prompt: &str) -> Vec<Lora> {
+pub(crate) fn parse_lora_tags(prompt: &str) -> Vec<Lora> {
     let low = prompt.to_ascii_lowercase();
     let mut out: Vec<Lora> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();

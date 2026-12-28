@@ -25,6 +25,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 webp = "0.3"
 arboard = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Inflates compressed PNG text chunks (zTXt / iTXt) with embedded generation metadata.
+flate2 = "1"
 kamadak-exif = "0.6"
 base64 = "0.22"
 ureq = { version = "2", features = ["gzip"] }
