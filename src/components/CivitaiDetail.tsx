@@ -75,6 +75,7 @@ import {
   type BrowseWorkflow,
 } from "../lib/civitaiBrowse";
 import { CivitaiGallery } from "./CivitaiGallery";
+import { CivitaiUserProfile } from "./CivitaiUserProfile";
 import { LoraShelfMark } from "./LoraShelfMark";
 import {
   lookupModelVersionShelf,
@@ -737,12 +738,15 @@ function ImageDetail({
   item,
   domain,
   addState,
+  maxNsfw,
   reactions,
   reactionBusy,
   heartDeltas,
   onReactImage,
   onAdd,
+  onOpenImage,
   onOpenModelInApp,
+  suspended = false,
   boundaryRef,
   onClose,
   onSelectTag,
@@ -750,10 +754,10 @@ function ImageDetail({
   onNext,
   hasPrev,
   hasNext,
-}: Omit<
-  DetailBaseProps,
-  "target" | "maxNsfw" | "onOpenImage" | "suspended"
-> & { item: BrowseImage; boundaryRef?: RefObject<HTMLElement> }) {
+}: Omit<DetailBaseProps, "target"> & {
+  item: BrowseImage;
+  boundaryRef?: RefObject<HTMLElement>;
+}) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const reduce = useReducedMotion() ?? false;
@@ -765,6 +769,29 @@ function ImageDetail({
   const [detail, setDetail] = useState<BrowseImageDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [showNegative, setShowNegative] = useState(false);
+  const [userOpen, setUserOpen] = useState(false);
+  const underlayRef = useRef<HTMLDivElement | null>(null);
+  const authorButtonRef = useRef<HTMLButtonElement | null>(null);
+  const wasUserOpenRef = useRef(false);
+
+  useEffect(() => {
+    setUserOpen(false);
+  }, [item.id]);
+
+  useEffect(() => {
+    const el = underlayRef.current;
+    if (!el) return;
+    if (userOpen) el.setAttribute("inert", "");
+    else el.removeAttribute("inert");
+  }, [userOpen]);
+
+  useEffect(() => {
+    if (wasUserOpenRef.current && !userOpen) {
+      const button = authorButtonRef.current;
+      if (button?.isConnected) button.focus({ preventScroll: true });
+    }
+    wasUserOpenRef.current = userOpen;
+  }, [userOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -801,255 +828,287 @@ function ImageDetail({
   const pageUrl = detail?.page_url ?? `https://civitai.${domain}/images/${item.id}`;
 
   return (
-    <>
-      {/* photography first: a blurred copy of the render lights the stage, the
-          sharp image stays contained and untouched. The stage is a parchment
-          mat in the light theme and the near-black lightbox at night. */}
-      <div className="browse-stage relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden md:min-h-0">
-        {stageSrc && (
-          <img
-            src={stageSrc}
-            alt=""
-            aria-hidden
-            draggable={false}
-            className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
-          />
-        )}
-        {awaitingImage ? (
-          <Loader2 size={22} className="relative animate-spin text-faint" aria-hidden />
-        ) : isVideo ? (
-          <video
-            key={image.id}
-            src={image.display_url}
-            poster={image.thumbnail_url || undefined}
-            controls
-            autoPlay
-            muted
-            loop
-            playsInline
-            aria-label={prompt || `Civitai video ${image.id}`}
-            className="browse-stage-photo relative max-h-full max-w-full object-contain"
-          />
-        ) : stageSrc ? (
-          <motion.img
-            key={image.id}
-            src={image.display_url}
-            alt={prompt || `Civitai image ${image.id}`}
-            draggable={false}
-            initial={reduce ? false : { opacity: 0, scale: 0.985 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.35, ease: EASE }}
-            className="browse-stage-photo relative max-h-full max-w-full object-contain"
-          />
-        ) : (
-          <ImageOff size={22} className="relative text-faint" aria-hidden />
-        )}
-
-        <button
-          type="button"
-          onClick={onPrev}
-          disabled={!hasPrev}
-          aria-label={t("browse.detail.prev")}
-          className="browse-stage-pill absolute top-1/2 left-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
-        >
-          <ChevronLeft size={19} />
-        </button>
-        <button
-          type="button"
-          onClick={onNext}
-          disabled={!hasNext}
-          aria-label={t("browse.detail.next")}
-          className="browse-stage-pill absolute top-1/2 right-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
-        >
-          <ChevronRight size={19} />
-        </button>
-
-        <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
-          {image.width > 0 && image.height > 0 && (
-            <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium">
-              {image.width} × {image.height}
-            </span>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+      <div
+        ref={underlayRef}
+        aria-hidden={userOpen || undefined}
+        className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row"
+      >
+        {/* photography first: a blurred copy of the render lights the stage, the
+            sharp image stays contained and untouched. The stage is a parchment
+            mat in the light theme and the near-black lightbox at night. */}
+        <div className="browse-stage relative flex min-h-[34vh] min-w-0 flex-1 items-center justify-center overflow-hidden md:min-h-0">
+          {stageSrc && (
+            <img
+              src={stageSrc}
+              alt=""
+              aria-hidden
+              draggable={false}
+              className="browse-stage-glow pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-3xl"
+            />
           )}
-          {image.nsfw && image.nsfw !== "None" && (
-            <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide">
-              {image.nsfw}
-            </span>
+          {awaitingImage ? (
+            <Loader2 size={22} className="relative animate-spin text-faint" aria-hidden />
+          ) : isVideo ? (
+            <video
+              key={image.id}
+              src={image.display_url}
+              poster={image.thumbnail_url || undefined}
+              controls
+              autoPlay
+              muted
+              loop
+              playsInline
+              aria-label={prompt || `Civitai video ${image.id}`}
+              className="browse-stage-photo relative max-h-full max-w-full object-contain"
+            />
+          ) : stageSrc ? (
+            <motion.img
+              key={image.id}
+              src={image.display_url}
+              alt={prompt || `Civitai image ${image.id}`}
+              draggable={false}
+              initial={reduce ? false : { opacity: 0, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.35, ease: EASE }}
+              className="browse-stage-photo relative max-h-full max-w-full object-contain"
+            />
+          ) : (
+            <ImageOff size={22} className="relative text-faint" aria-hidden />
           )}
+
+          <button
+            type="button"
+            onClick={onPrev}
+            disabled={!hasPrev}
+            aria-label={t("browse.detail.prev")}
+            className="browse-stage-pill absolute top-1/2 left-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+          >
+            <ChevronLeft size={19} />
+          </button>
+          <button
+            type="button"
+            onClick={onNext}
+            disabled={!hasNext}
+            aria-label={t("browse.detail.next")}
+            className="browse-stage-pill absolute top-1/2 right-4 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,opacity,transform] duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
+          >
+            <ChevronRight size={19} />
+          </button>
+
+          <div className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2">
+            {image.width > 0 && image.height > 0 && (
+              <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-medium">
+                {image.width} × {image.height}
+              </span>
+            )}
+            {image.nsfw && image.nsfw !== "None" && (
+              <span className="browse-stage-tag rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide">
+                {image.nsfw}
+              </span>
+            )}
+          </div>
         </div>
+
+        <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-hairline bg-card md:w-[38%] md:min-w-[348px] md:max-w-[430px] md:border-t-0 md:border-l">
+          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-[11px] font-bold text-action">
+                {initials(image.username)}
+              </span>
+              <div className="min-w-0">
+                {image.username ? (
+                  <button
+                    ref={authorButtonRef}
+                    type="button"
+                    onClick={() => setUserOpen(true)}
+                    title={t("browse.profile.open", { name: image.username })}
+                    className="press block max-w-full cursor-pointer truncate rounded-[6px] text-left text-[13px] font-semibold text-ink underline decoration-transparent decoration-2 underline-offset-[3px] outline-none transition-colors hover:text-action hover:decoration-action/50 focus-visible:text-action focus-visible:decoration-action/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+                  >
+                    {t("browse.detail.by", { name: image.username })}
+                  </button>
+                ) : (
+                  <p className="truncate text-[13px] font-semibold text-ink">
+                    #{image.id}
+                  </p>
+                )}
+                <p className="text-[11.5px] text-faint">
+                  {image.created_at ? formatDate(image.created_at) : ""}
+                  {image.base_model ? ` · ${image.base_model}` : ""}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("browse.detail.close")}
+              className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
+            >
+              <X size={15} />
+            </button>
+          </header>
+
+          <div className="flex shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
+            <Stat
+              icon={Heart}
+              value={Math.max(0, image.stats.hearts + heartDelta)}
+              label={t("browse.stat.hearts")}
+            />
+            <Stat icon={ThumbsUp} value={image.stats.likes} label={t("browse.stat.likes")} />
+            <Stat
+              icon={MessageCircle}
+              value={image.stats.comments}
+              label={t("browse.stat.comments")}
+            />
+          </div>
+
+          <div className="shrink-0 border-b border-line-soft px-5 py-3">
+            <ReactionBar reaction={myReaction} busy={busy} onReact={onReact} />
+            <p className="mt-1.5 text-[10px] text-faint">
+              {t("account.reaction.hint")}
+            </p>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <Section
+              title={t("browse.detail.prompt")}
+              action={prompt ? <CopyButton text={prompt} /> : undefined}
+            >
+              {!detail && !failed ? (
+                <Lines n={4} />
+              ) : prompt ? (
+                <p className="max-h-[210px] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/45 p-3.5 text-[12.5px] leading-relaxed text-body">
+                  {prompt}
+                </p>
+              ) : (
+                <p className="text-[12.5px] leading-relaxed text-faint">
+                  {failed
+                    ? t("browse.detail.failed")
+                    : t("browse.detail.noPrompt")}
+                </p>
+              )}
+            </Section>
+
+            {negative && (
+              <Section title={t("browse.detail.negative")}>
+                <button
+                  type="button"
+                  onClick={() => setShowNegative((v) => !v)}
+                  aria-expanded={showNegative}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 text-[12.5px] font-medium text-muted transition-colors hover:text-ink"
+                >
+                  {t("browse.detail.showNegative")}
+                  <ChevronDown
+                    size={14}
+                    className={`transition-transform duration-300 ${
+                      showNegative ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                <AnimatePresence initial={false}>
+                  {showNegative && (
+                    <motion.p
+                      initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                      animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
+                      exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22, ease: EASE }}
+                      className="mt-2 select-text overflow-hidden text-[12.5px] leading-relaxed text-muted"
+                    >
+                      {negative}
+                    </motion.p>
+                  )}
+                </AnimatePresence>
+              </Section>
+            )}
+
+            {resources.length > 0 && (
+              <Section title={t("browse.detail.resources")}>
+                <ResourceList
+                  resources={resources}
+                  domain={domain}
+                  boundaryRef={boundaryRef}
+                  onOpenInApp={onOpenModelInApp}
+                  onOpenInBrowser={(url) =>
+                    void api
+                      .openUrl(url)
+                      .catch(() => toast(t("toast.error"), "error"))
+                  }
+                />
+              </Section>
+            )}
+
+            {workflow && <WorkflowBlock workflow={workflow} />}
+
+            {params.length > 0 && (
+              <Section title={t("browse.detail.params")}>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                  {params.map((p) => (
+                    <div key={p.k} className="min-w-0">
+                      <dt className="truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">
+                        {p.k}
+                      </dt>
+                      <dd className="truncate text-[12.5px] text-body select-text">
+                        {p.v}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </Section>
+            )}
+
+            {detail && !detail.prompt && detail.params.length === 0 && !failed && (
+              <p className="px-5 pb-4 text-[12px] text-faint">
+                {t("browse.detail.noParams")}
+              </p>
+            )}
+
+            <Section title={t("browse.detail.tags")}>
+              {!detail && !failed ? (
+                <Lines n={2} />
+              ) : tags.length === 0 ? (
+                <p className="text-[12px] text-faint">
+                  {failed ? t("browse.detail.failed") : t("browse.detail.noTags")}
+                </p>
+              ) : (
+                <TagChips tags={tags} onSelectTag={onSelectTag} />
+              )}
+            </Section>
+          </div>
+
+          <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
+            <AddButton
+              state={addState}
+              label={t("browse.add")}
+              onAdd={() => onAdd()}
+            />
+            <button
+              type="button"
+              onClick={() => void api.openUrl(pageUrl)}
+              className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
+            >
+              <ArrowUpRight size={14} />
+              {t("browse.detail.open")}
+            </button>
+          </footer>
+        </aside>
       </div>
 
-      <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-hairline bg-card md:w-[38%] md:min-w-[348px] md:max-w-[430px] md:border-t-0 md:border-l">
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line-soft px-5 py-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action/12 text-[11px] font-bold text-action">
-              {initials(image.username)}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold text-ink">
-                {image.username
-                  ? t("browse.detail.by", { name: image.username })
-                  : `#${image.id}`}
-              </p>
-              <p className="text-[11.5px] text-faint">
-                {image.created_at ? formatDate(image.created_at) : ""}
-                {image.base_model ? ` · ${image.base_model}` : ""}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("browse.detail.close")}
-            className="press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-hairline bg-card/60 text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <X size={15} />
-          </button>
-        </header>
-
-        <div className="flex shrink-0 items-center gap-4 border-b border-line-soft px-5 py-3">
-          <Stat
-            icon={Heart}
-            value={Math.max(0, image.stats.hearts + heartDelta)}
-            label={t("browse.stat.hearts")}
-          />
-          <Stat icon={ThumbsUp} value={image.stats.likes} label={t("browse.stat.likes")} />
-          <Stat
-            icon={MessageCircle}
-            value={image.stats.comments}
-            label={t("browse.stat.comments")}
-          />
-        </div>
-
-        <div className="shrink-0 border-b border-line-soft px-5 py-3">
-          <ReactionBar reaction={myReaction} busy={busy} onReact={onReact} />
-          <p className="mt-1.5 text-[10px] text-faint">
-            {t("account.reaction.hint")}
-          </p>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <Section
-            title={t("browse.detail.prompt")}
-            action={prompt ? <CopyButton text={prompt} /> : undefined}
-          >
-            {!detail && !failed ? (
-              <Lines n={4} />
-            ) : prompt ? (
-              <p className="max-h-[210px] select-text overflow-y-auto whitespace-pre-wrap break-words rounded-[12px] border border-line-soft bg-canvas/45 p-3.5 text-[12.5px] leading-relaxed text-body">
-                {prompt}
-              </p>
-            ) : (
-              <p className="text-[12.5px] leading-relaxed text-faint">
-                {failed
-                  ? t("browse.detail.failed")
-                  : t("browse.detail.noPrompt")}
-              </p>
-            )}
-          </Section>
-
-          {negative && (
-            <Section title={t("browse.detail.negative")}>
-              <button
-                type="button"
-                onClick={() => setShowNegative((v) => !v)}
-                aria-expanded={showNegative}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 text-[12.5px] font-medium text-muted transition-colors hover:text-ink"
-              >
-                {t("browse.detail.showNegative")}
-                <ChevronDown
-                  size={14}
-                  className={`transition-transform duration-300 ${
-                    showNegative ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-              <AnimatePresence initial={false}>
-                {showNegative && (
-                  <motion.p
-                    initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                    animate={reduce ? { opacity: 1 } : { opacity: 1, height: "auto" }}
-                    exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                    transition={{ duration: 0.22, ease: EASE }}
-                    className="mt-2 select-text overflow-hidden text-[12.5px] leading-relaxed text-muted"
-                  >
-                    {negative}
-                  </motion.p>
-                )}
-              </AnimatePresence>
-            </Section>
-          )}
-
-          {resources.length > 0 && (
-            <Section title={t("browse.detail.resources")}>
-              <ResourceList
-                resources={resources}
-                domain={domain}
-                boundaryRef={boundaryRef}
-                onOpenInApp={onOpenModelInApp}
-                onOpenInBrowser={(url) =>
-                  void api
-                    .openUrl(url)
-                    .catch(() => toast(t("toast.error"), "error"))
-                }
-              />
-            </Section>
-          )}
-
-          {workflow && <WorkflowBlock workflow={workflow} />}
-
-          {params.length > 0 && (
-            <Section title={t("browse.detail.params")}>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-                {params.map((p) => (
-                  <div key={p.k} className="min-w-0">
-                    <dt className="truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">
-                      {p.k}
-                    </dt>
-                    <dd className="truncate text-[12.5px] text-body select-text">
-                      {p.v}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </Section>
-          )}
-
-          {detail && !detail.prompt && detail.params.length === 0 && !failed && (
-            <p className="px-5 pb-4 text-[12px] text-faint">
-              {t("browse.detail.noParams")}
-            </p>
-          )}
-
-          <Section title={t("browse.detail.tags")}>
-            {!detail && !failed ? (
-              <Lines n={2} />
-            ) : tags.length === 0 ? (
-              <p className="text-[12px] text-faint">
-                {failed ? t("browse.detail.failed") : t("browse.detail.noTags")}
-              </p>
-            ) : (
-              <TagChips tags={tags} onSelectTag={onSelectTag} />
-            )}
-          </Section>
-        </div>
-
-        <footer className="shrink-0 space-y-2 border-t border-line-soft p-4">
-          <AddButton
-            state={addState}
-            label={t("browse.add")}
-            onAdd={() => onAdd()}
-          />
-          <button
-            type="button"
-            onClick={() => void api.openUrl(pageUrl)}
-            className="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-hairline bg-transparent text-[12.5px] font-medium text-muted transition-colors hover:border-line-hover hover:text-ink"
-          >
-            <ArrowUpRight size={14} />
-            {t("browse.detail.open")}
-          </button>
-        </footer>
-      </aside>
-    </>
+      {userOpen && image.username && (
+        <CivitaiUserProfile
+          username={image.username}
+          domain={domain}
+          maxNsfw={maxNsfw}
+          reactions={reactions}
+          reactionBusy={reactionBusy}
+          heartDeltas={heartDeltas}
+          onReactImage={onReactImage}
+          onOpenImage={onOpenImage}
+          onClose={() => setUserOpen(false)}
+          onCloseDetail={onClose}
+          suspended={suspended}
+        />
+      )}
+    </div>
   );
 }
 
@@ -1506,6 +1565,7 @@ function ModelDetail({
   } | null>(null);
   const [fileId, setFileId] = useState<number | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [userOpen, setUserOpen] = useState(false);
   const [startingDownload, setStartingDownload] = useState(false);
   const versionPickerId = useId();
   const fileLineRef = useRef<HTMLSpanElement | null>(null);
@@ -1519,8 +1579,10 @@ function ModelDetail({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const prevFileIdRef = useRef<number | null>(null);
   const wasGalleryOpenRef = useRef(false);
+  const wasUserOpenRef = useRef(false);
   const underlayRef = useRef<HTMLDivElement | null>(null);
   const galleryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const authorButtonRef = useRef<HTMLButtonElement | null>(null);
   // The community feed is only an enrichment source now: the carousel shows
   // the version's own previews (as on Civitai's model page), and matching feed
   // rows lend them real ids and reaction stats.
@@ -1542,6 +1604,7 @@ function ModelDetail({
     setFileId(null);
     prevFileIdRef.current = null;
     setGalleryOpen(false);
+    setUserOpen(false);
     setFeedImages([]);
     setFeedLoading(false);
     setFeedFailed(false);
@@ -1726,7 +1789,7 @@ function ModelDetail({
   // The picker is a non-modal popover: clicking anywhere outside it (trigger
   // excluded, it toggles itself) dismisses it and leaves the rest interactive.
   useEffect(() => {
-    if (!versionOpen || suspended || galleryOpen) return;
+    if (!versionOpen || suspended || galleryOpen || userOpen) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -1736,7 +1799,7 @@ function ModelDetail({
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [versionOpen, suspended, galleryOpen]);
+  }, [versionOpen, suspended, galleryOpen, userOpen]);
 
   // Keep the covered details out of the tab order and accessibility tree
   // while the popover sits over them.
@@ -1887,7 +1950,7 @@ function ModelDetail({
   );
 
   useEffect(() => {
-    if (suspended || galleryOpen) return;
+    if (suspended || galleryOpen || userOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const target = e.target as HTMLElement | null;
@@ -1905,12 +1968,12 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, suspended, galleryOpen]);
+  }, [go, suspended, galleryOpen, userOpen]);
 
   // Esc closes the open version picker before the modal's own Esc handler can
   // dismiss the whole card; inside the search field it clears the query first.
   useEffect(() => {
-    if (!versionOpen || suspended || galleryOpen) return;
+    if (!versionOpen || suspended || galleryOpen || userOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -1924,16 +1987,16 @@ function ModelDetail({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [versionOpen, versionQuery, suspended, galleryOpen]);
+  }, [versionOpen, versionQuery, suspended, galleryOpen, userOpen]);
 
-  // The gallery covers the stage and aside; keep the covered card out of the
-  // tab order and accessibility tree while it is open.
+  // The gallery or profile covers the stage and aside; keep the covered card
+  // out of the tab order and accessibility tree while it is open.
   useEffect(() => {
     const el = underlayRef.current;
     if (!el) return;
-    if (galleryOpen) el.setAttribute("inert", "");
+    if (galleryOpen || userOpen) el.setAttribute("inert", "");
     else el.removeAttribute("inert");
-  }, [galleryOpen]);
+  }, [galleryOpen, userOpen]);
 
   useEffect(() => {
     if (wasGalleryOpenRef.current && !galleryOpen) {
@@ -1942,6 +2005,14 @@ function ModelDetail({
     }
     wasGalleryOpenRef.current = galleryOpen;
   }, [galleryOpen]);
+
+  useEffect(() => {
+    if (wasUserOpenRef.current && !userOpen) {
+      const button = authorButtonRef.current;
+      if (button?.isConnected) button.focus({ preventScroll: true });
+    }
+    wasUserOpenRef.current = userOpen;
+  }, [userOpen]);
 
   const pickVersion = (id: number) => {
     if (id !== versionId) {
@@ -2071,7 +2142,7 @@ function ModelDetail({
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <div
         ref={underlayRef}
-        aria-hidden={galleryOpen || undefined}
+        aria-hidden={galleryOpen || userOpen || undefined}
         className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row"
       >
         <div className="browse-stage relative flex min-h-[42vh] min-w-0 flex-1 flex-col overflow-hidden md:min-h-0">
@@ -2222,10 +2293,24 @@ function ModelDetail({
                 />
               ) : (
                 <p className="mt-0.5 truncate text-[11.5px] text-faint">
-                  {model.username
-                    ? t("browse.detail.by", { name: model.username })
+                  {model.username ? (
+                    <button
+                      ref={authorButtonRef}
+                      type="button"
+                      onClick={() => {
+                        setVersionOpen(false);
+                        setGalleryOpen(false);
+                        setUserOpen(true);
+                      }}
+                      title={t("browse.profile.open", { name: model.username })}
+                      className="press inline cursor-pointer rounded-[4px] font-medium text-muted underline decoration-transparent decoration-2 underline-offset-2 outline-none transition-colors hover:text-action hover:decoration-action/50 focus-visible:text-action focus-visible:decoration-action/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+                    >
+                      {t("browse.detail.by", { name: model.username })}
+                    </button>
+                  ) : null}
+                  {model.created_at
+                    ? `${model.username ? " · " : ""}${formatDate(model.created_at)}`
                     : ""}
-                  {model.created_at ? ` · ${formatDate(model.created_at)}` : ""}
                 </p>
               )}
             </div>
@@ -2884,6 +2969,22 @@ function ModelDetail({
           suspended={suspended}
         />
       )}
+
+      {userOpen && model.username && (
+        <CivitaiUserProfile
+          username={model.username}
+          domain={domain}
+          maxNsfw={maxNsfw}
+          reactions={reactions}
+          reactionBusy={reactionBusy}
+          heartDeltas={heartDeltas}
+          onReactImage={onReactImage}
+          onOpenImage={onOpenImage}
+          onClose={() => setUserOpen(false)}
+          onCloseDetail={onClose}
+          suspended={suspended}
+        />
+      )}
     </div>
   );
 }
@@ -2902,12 +3003,15 @@ export function CivitaiDetail(props: CivitaiDetailProps) {
           item={target.item}
           domain={props.domain}
           addState={props.addState}
+          maxNsfw={props.maxNsfw}
           reactions={props.reactions}
           reactionBusy={props.reactionBusy}
           heartDeltas={props.heartDeltas}
           onReactImage={props.onReactImage}
           onAdd={props.onAdd}
+          onOpenImage={props.onOpenImage}
           onOpenModelInApp={props.onOpenModelInApp}
+          suspended={props.suspended}
           boundaryRef={panelRef}
           onClose={props.onClose}
           onSelectTag={props.onSelectTag}

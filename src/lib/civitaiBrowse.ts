@@ -120,6 +120,33 @@ export interface BrowseModelPage {
   next_cursor: string | null;
 }
 
+export interface BrowseUserStats {
+  followers: number;
+  likes: number;
+  downloads: number;
+  reactions: number;
+  uploads: number;
+}
+
+export interface BrowseUserBadge {
+  name: string;
+  description: string;
+  image_url: string;
+  /** The badge currently shown beside the username. */
+  equipped: boolean;
+}
+
+export interface BrowseUserProfile {
+  id: number;
+  username: string;
+  avatar_url: string;
+  created_at: string;
+  bio: string;
+  stats: BrowseUserStats;
+  badges: BrowseUserBadge[];
+  page_url: string;
+}
+
 /** Creator-charged download access for a version, priced in Buzz. Present
  *  only when the creator sells the model; `list_price` is the struck-through
  *  pre-sale price while a discount runs. */
@@ -282,6 +309,8 @@ export const browseApi = {
     invoke<BrowseModelPage>("civitai_browse_models", { query }),
   model: (id: number, domain: BrowseDomain) =>
     invoke<BrowseModelDetail>("civitai_browse_model", { id, domain }),
+  user: (username: string, domain: BrowseDomain) =>
+    invoke<BrowseUserProfile>("civitai_browse_user", { username, domain }),
   enums: (domain: BrowseDomain) =>
     invoke<BrowseEnums>("civitai_browse_enums", { domain }),
   tags: (query: string, domain: BrowseDomain) =>
