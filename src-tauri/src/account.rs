@@ -629,6 +629,11 @@ fn fetch_profile(dir: &Path, domain: Option<&str>) -> Result<CivitaiProfile, Str
             }
         }
     }
+    // Some accounts report `null` in `/api/v1/users`, while the site profile
+    // still has a `profilePicture`; fall back to that before giving up.
+    if profile.avatar_url.is_empty() && !profile.username.trim().is_empty() {
+        profile.avatar_url = crate::browse::user_avatar_for(domain, &profile.username);
+    }
     Ok(profile)
 }
 
@@ -1161,6 +1166,8 @@ mod tests {
             .unwrap()
             .contains("/two/width=96,optimized=true/avatar.jpeg"));
         assert_eq!(user_avatar(&value, 3), None);
+        let missing = json!({ "items": [{ "id": 4, "avatarUrl": null }] });
+        assert_eq!(user_avatar(&missing, 4).unwrap(), "");
     }
 
     #[test]

@@ -2689,6 +2689,16 @@ fn user_profile(domain: Option<&str>, username: &str) -> Result<BrowseUserProfil
     Ok(user_profile_from_value(username, &payload, domain))
 }
 
+/// Avatar URL for a username through the site's profile endpoint. The public
+/// `/api/v1/users` lookup reports `avatarUrl: null` for accounts whose picture
+/// only lives in `userProfile.get` (`profilePicture`), so this is the reliable
+/// fallback for the signed-in account snapshot.
+pub(crate) fn user_avatar_for(domain: Option<&str>, username: &str) -> String {
+    user_profile(domain, username)
+        .map(|profile| profile.avatar_url)
+        .unwrap_or_default()
+}
+
 // ---------------------------------------------------------------- tauri
 
 #[tauri::command]
