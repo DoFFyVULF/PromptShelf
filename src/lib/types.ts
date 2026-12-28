@@ -258,6 +258,18 @@ export interface PasteImageResult {
   height: number;
 }
 
+/** Generation metadata found inside an image file (ComfyUI / A1111). */
+export interface ImageMetadata {
+  /** "ComfyUI" or "A1111". */
+  engine: string;
+  prompt: string;
+  negative_prompt: string;
+  checkpoint: string;
+  base_model: string;
+  loras: LoraItem[];
+  meta: MetaItem[];
+}
+
 export interface CivitaiImport {
   /** Staged photo; null when the page has no prompt and the import is
    * waiting for the "save anyway" choice. */

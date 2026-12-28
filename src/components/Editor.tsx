@@ -7,12 +7,13 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 import { api, assetUrl } from "../lib/api";
-import type { AppSettings, CardDetail, DuplicateHit, LoraItem, PasteImageResult, StagedImage, TagCount } from "../lib/types";
+import type { AppSettings, CardDetail, DuplicateHit, ImageMetadata, LoraItem, MetaItem, PasteImageResult, StagedImage, TagCount } from "../lib/types";
 import { Stars } from "./Stars";
 import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
 import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { DuplicateDialog } from "./DuplicateDialog";
+import { RecognizedMeta } from "./RecognizedMeta";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
@@ -26,6 +27,18 @@ function clipboardPrompt(raw: string | null): string | null {
 /** Drop an unaccepted temp preview without surfacing cleanup failures. */
 function discardTemp(path: string) {
   void api.discardTemp(path).catch(() => undefined);
+}
+
+/** True when the file carried at least one generation field worth prefilling. */
+function hasImageMeta(m: ImageMetadata): boolean {
+  return (
+    m.prompt.trim() !== "" ||
+    m.negative_prompt.trim() !== "" ||
+    m.checkpoint.trim() !== "" ||
+    m.base_model.trim() !== "" ||
+    m.loras.length > 0 ||
+    m.meta.length > 0
+  );
 }
 
 interface EditorProps {
@@ -56,7 +69,10 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const [baseModel, setBaseModel] = useState(card?.base_model ?? "");
   const [checkpoint, setCheckpoint] = useState(card?.checkpoint ?? "");
   // "Other metadata" from an import travels with the card; edited nowhere.
-  const [meta] = useState(card?.meta ?? []);
+  const [meta, setMeta] = useState<MetaItem[]>(card?.meta ?? []);
+  // Generation metadata recognized in a dropped/picked image (new card only).
+  const [recognized, setRecognized] = useState<ImageMetadata | null>(null);
+  const metaSeenRef = useRef<Set<string>>(new Set());
   const [loraDraft, setLoraDraft] = useState<LoraDraft | null>(null);
   const [removed, setRemoved] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -72,6 +88,69 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
   const isNew = card === null;
+
+  // Latest generation fields, readable from async metadata callbacks without
+  // refetching the whole effect chain.
+  const fieldsRef = useRef({ prompt, negativePrompt, loras, checkpoint, baseModel, meta });
+  fieldsRef.current = { prompt, negativePrompt, loras, checkpoint, baseModel, meta };
+
+  const applyRecognized = useCallback((m: ImageMetadata) => {
+    const keepPrompt = m.prompt.trim() === "";
+    if (!keepPrompt) setPrompt(m.prompt);
+    setNegativePrompt(m.negative_prompt);
+    setLoras(m.loras);
+    setCheckpoint(m.checkpoint);
+    setBaseModel(m.base_model);
+    setMeta(m.meta);
+    setError(null);
+    fieldsRef.current = {
+      prompt: keepPrompt ? fieldsRef.current.prompt : m.prompt,
+      negativePrompt: m.negative_prompt,
+      loras: m.loras,
+      checkpoint: m.checkpoint,
+      baseModel: m.base_model,
+      meta: m.meta
+    };
+  }, []);
+
+  // New card: read generation metadata (ComfyUI / A1111) from each newly
+  // staged image. When the form is still empty, prefill it right away; the
+  // “recognized” preview keeps an explicit Apply button for later edits.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNew) return;
+    const pending = staged.filter((s) => !metaSeenRef.current.has(s.path));
+    if (pending.length === 0) return;
+    for (const img of pending) metaSeenRef.current.add(img.path);
+    void (async () => {
+      for (const img of pending) {
+        let found: ImageMetadata | null = null;
+        try {
+          found = await api.readImageMetadata(img.path);
+        } catch {
+          found = null;
+        }
+        if (!mountedRef.current || !found || !hasImageMeta(found)) continue;
+        setRecognized(found);
+        const cur = fieldsRef.current;
+        const untouched =
+          cur.prompt.trim() === "" &&
+          cur.negativePrompt.trim() === "" &&
+          cur.loras.length === 0 &&
+          cur.checkpoint.trim() === "" &&
+          cur.baseModel.trim() === "" &&
+          cur.meta.length === 0;
+        if (untouched) applyRecognized(found);
+      }
+    })();
+  }, [applyRecognized, isNew, staged]);
 
   // keep latest staged in a ref for stable callbacks
   const stagedRef = useRef(staged);
@@ -557,6 +636,10 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         </div>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-8 pt-3 pb-2">
+          {isNew && recognized && (
+            <RecognizedMeta meta={recognized} onApply={() => applyRecognized(recognized)} />
+          )}
+
           <section>
             <div className="flex items-center justify-between gap-3">
               <label className="t-section block" htmlFor="editor-prompt">

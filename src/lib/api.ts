@@ -8,6 +8,7 @@ import type {
   DuplicateHit,
   GroupInfo,
   ImageInfo,
+  ImageMetadata,
   LibraryInspection,
   LibraryPaths,
   ListFilter,
@@ -118,6 +119,8 @@ export const api = {
   civitaiLoraImport: (url: string) => invoke<CivitaiLoraImport>("civitai_lora_import", { url }),
   civitaiLoraSourceKey: (url: string) => invoke<string | null>("civitai_lora_source_key", { url }),
   previewImage: (path: string) => invoke<string>("preview_image", { path }),
+  /** Generation metadata embedded in an image file, or null when none. */
+  readImageMetadata: (path: string) => invoke<ImageMetadata | null>("read_image_metadata", { path }),
   discardTemp: (path: string) => invoke<void>("discard_temp", { path }),
 
   exportLibrary: (path: string) => invoke<void>("export_library", { path }),
