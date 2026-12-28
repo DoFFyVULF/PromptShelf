@@ -158,6 +158,36 @@ pub struct BrowseModelPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Serialize, Clone, Default)]
+pub struct BrowseUserStats {
+    pub followers: i64,
+    pub likes: i64,
+    pub downloads: i64,
+    pub reactions: i64,
+    pub uploads: i64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseUserBadge {
+    pub name: String,
+    pub description: String,
+    pub image_url: String,
+    /// The badge currently shown beside the username.
+    pub equipped: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct BrowseUserProfile {
+    pub id: i64,
+    pub username: String,
+    pub avatar_url: String,
+    pub created_at: String,
+    pub bio: String,
+    pub stats: BrowseUserStats,
+    pub badges: Vec<BrowseUserBadge>,
+    pub page_url: String,
+}
+
 #[derive(Serialize, Clone)]
 pub struct BrowsePaidAccess {
     /// Current price for download access, in Buzz.
@@ -2537,7 +2567,143 @@ fn image_tags(
         .collect())
 }
 
+// ---------------------------------------------------------------- user profile
+
+const CIVITAI_CDN: &str = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
+
+/// Profile avatars arrive as the CDN object key; the site renders them through
+/// the resizing endpoint. Full URLs are passed through untouched.
+fn profile_avatar_url(picture: &Value) -> String {
+    let raw = text(picture, "url");
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw;
+    }
+    let name = text(picture, "name");
+    let stem = name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&name)
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(&name);
+    let file = if stem.is_empty() { "avatar" } else { stem };
+    format!("{CIVITAI_CDN}/{raw}/width=450,original=false,optimized=true/{file}.jpeg")
+}
+
+fn badge_image_url(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    format!("{CIVITAI_CDN}/{raw}/width=96,optimized=true/{raw}.jpeg")
+}
+
+fn user_profile_from_value(
+    username: &str,
+    v: &Value,
+    domain: Option<&str>,
+) -> BrowseUserProfile {
+    let canonical = text(v, "username");
+    let username = if canonical.is_empty() {
+        username.trim().to_string()
+    } else {
+        canonical
+    };
+    let avatar_url = v
+        .get("profilePicture")
+        .map(profile_avatar_url)
+        .unwrap_or_default();
+    let bio = v
+        .pointer("/profile/bio")
+        .and_then(Value::as_str)
+        .or_else(|| v.pointer("/profile/sfwBio").and_then(Value::as_str))
+        .map(strip_html)
+        .unwrap_or_default();
+    let stats = v.get("stats").cloned().unwrap_or(Value::Null);
+    let mut badges: Vec<BrowseUserBadge> = v
+        .get("cosmetics")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let cosmetic = row.get("cosmetic")?;
+                    if cosmetic.get("type").and_then(Value::as_str) != Some("Badge") {
+                        return None;
+                    }
+                    let image_url = cosmetic
+                        .pointer("/data/url")
+                        .and_then(Value::as_str)
+                        .map(badge_image_url)
+                        .unwrap_or_default();
+                    Some(BrowseUserBadge {
+                        name: text(cosmetic, "name"),
+                        description: text(cosmetic, "description"),
+                        image_url,
+                        equipped: row.get("equippedAt").is_some_and(|t| !t.is_null()),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // Keep the badge shown beside the username first, then the rest in the
+    // order the profile lists them.
+    badges.sort_by_key(|badge| !badge.equipped);
+    let page_url = format!("{}/user/{}", host(domain), enc(&username));
+    BrowseUserProfile {
+        id: int(v, "id"),
+        username,
+        avatar_url,
+        created_at: text(v, "createdAt"),
+        bio,
+        stats: BrowseUserStats {
+            followers: int(&stats, "followerCountAllTime"),
+            likes: int(&stats, "thumbsUpCountAllTime"),
+            downloads: int(&stats, "downloadCountAllTime"),
+            reactions: int(&stats, "reactionCountAllTime"),
+            uploads: int(&stats, "uploadCountAllTime"),
+        },
+        badges,
+        page_url,
+    }
+}
+
+fn user_profile(domain: Option<&str>, username: &str) -> Result<BrowseUserProfile, String> {
+    let username = username.trim();
+    if username.is_empty() {
+        return Err("CIVITAI_NOT_FOUND".to_string());
+    }
+    let input = json!({ "json": { "username": username } });
+    let path = format!(
+        "/api/trpc/userProfile.get?input={}",
+        enc(&input.to_string())
+    );
+    let agent = semantic_agent();
+    let envelope = get_trpc_json_with_retry(&agent, domain, &path, "")?;
+    let payload = trpc_result_payload(&envelope)?;
+    Ok(user_profile_from_value(username, &payload, domain))
+}
+
 // ---------------------------------------------------------------- tauri
+
+#[tauri::command]
+pub async fn civitai_browse_user(
+    username: String,
+    domain: Option<String>,
+) -> Result<BrowseUserProfile, String> {
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        user_profile(domain.as_deref(), &username)
+    });
+    match handle.await {
+        Ok(res) => res,
+        Err(e) => Err(format!("CIVITAI_NETWORK: {e}")),
+    }
+}
 
 #[tauri::command]
 pub async fn civitai_browse_images(
@@ -3552,6 +3718,85 @@ mod tests {
             Err(e) => e,
         };
         assert_eq!(refused, "CIVITAI_SEARCH_REFUSED");
+    }
+
+    #[test]
+    fn user_profile_parses_stats_bio_and_badges() {
+        let payload = json!({
+            "id": 4298812,
+            "username": "prompt_bit_sorcerer",
+            "profilePicture": {
+                "name": "2024-10-31-160242.png",
+                "url": "a9a5400f-4bab-40b6-9458-3b22b2ddd3ef"
+            },
+            "createdAt": "2024-05-07T20:23:42.243Z",
+            "profile": { "bio": "<p>Making <b>things</b></p>" },
+            "stats": {
+                "followerCountAllTime": 11151,
+                "thumbsUpCountAllTime": 1986,
+                "downloadCountAllTime": 39419,
+                "reactionCountAllTime": 290805,
+                "uploadCountAllTime": 10
+            },
+            "cosmetics": [
+                {
+                    "equippedAt": null,
+                    "cosmetic": {
+                        "type": "Badge",
+                        "name": "Halloween Contest Participant 2024",
+                        "description": "Awarded for participating",
+                        "data": { "url": "3e637dbd-18ee-4bea-9bb5-79a96171ab77" }
+                    }
+                },
+                {
+                    "equippedAt": "2025-07-28T20:51:28.317Z",
+                    "cosmetic": {
+                        "type": "Badge",
+                        "name": "Mystery Badge 2024",
+                        "description": "Support Copax",
+                        "data": { "url": "98efe4ad-3c31-430f-97d1-4bb31d3837e4" }
+                    }
+                },
+                {
+                    "equippedAt": "2025-03-06T03:54:29.037Z",
+                    "cosmetic": {
+                        "type": "ProfileBackground",
+                        "name": "Spine Background",
+                        "data": { "url": "aaf30e52-8df2-4e49-8bea-96d9d27dcdcd" }
+                    }
+                }
+            ]
+        });
+        let profile = user_profile_from_value("prompt_bit_sorcerer", &payload, Some("com"));
+        assert_eq!(profile.id, 4298812);
+        assert_eq!(profile.username, "prompt_bit_sorcerer");
+        assert_eq!(
+            profile.avatar_url,
+            "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/a9a5400f-4bab-40b6-9458-3b22b2ddd3ef/width=450,original=false,optimized=true/2024-10-31-160242.jpeg"
+        );
+        assert_eq!(profile.created_at, "2024-05-07T20:23:42.243Z");
+        assert_eq!(profile.bio, "Making things");
+        assert_eq!(profile.stats.followers, 11151);
+        assert_eq!(profile.stats.likes, 1986);
+        assert_eq!(profile.stats.downloads, 39419);
+        assert_eq!(profile.stats.reactions, 290805);
+        assert_eq!(profile.stats.uploads, 10);
+        assert_eq!(profile.page_url, "https://civitai.com/user/prompt_bit_sorcerer");
+        assert_eq!(profile.badges.len(), 2);
+        assert!(profile.badges[0].equipped);
+        assert_eq!(profile.badges[0].name, "Mystery Badge 2024");
+        assert_eq!(
+            profile.badges[0].image_url,
+            "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/98efe4ad-3c31-430f-97d1-4bb31d3837e4/width=96,optimized=true/98efe4ad-3c31-430f-97d1-4bb31d3837e4.jpeg"
+        );
+        assert!(!profile.badges[1].equipped);
+
+        let empty = user_profile_from_value("ghost", &json!({}), Some("red"));
+        assert_eq!(empty.username, "ghost");
+        assert_eq!(empty.page_url, "https://civitai.red/user/ghost");
+        assert!(empty.avatar_url.is_empty());
+        assert_eq!(empty.stats.followers, 0);
+        assert!(empty.badges.is_empty());
     }
 
     /// Live check: the detail call must bring back the image's own tags (the

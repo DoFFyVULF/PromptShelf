@@ -111,6 +111,7 @@ pub fn run() {
             browse::civitai_browse_enums,
             browse::civitai_browse_tags,
             browse::civitai_browse_image_tags,
+            browse::civitai_browse_user,
             downloads::civitai_download_start,
             downloads::civitai_downloads_list,
             downloads::civitai_download_pause,
