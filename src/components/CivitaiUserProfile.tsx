@@ -24,6 +24,7 @@ import {
   Images,
   Loader2,
   RefreshCw,
+  Search,
   Video,
   X,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import {
 
 const DEFAULT_SORT = "Newest";
 const DEFAULT_PERIOD = "AllTime";
+const DEFAULT_BASE = "";
 const DEFAULT_MEDIA = "";
 const DEFAULT_META_ONLY = false;
 const MEDIA_OPTIONS = [
@@ -51,19 +53,40 @@ const MEDIA_OPTIONS = [
   { value: "image", key: "browse.media.images" },
   { value: "video", key: "browse.media.videos" },
 ] as const;
+// Shown until the live enum list arrives (or if it fails to load) so the base
+// model filter is never empty.
+const FALLBACK_BASE_MODELS = [
+  "SDXL 1.0",
+  "SD 1.5",
+  "Flux.1 D",
+  "Flux.1 S",
+  "Pony",
+  "Illustrious",
+  "NoobAI",
+  "SD 2.1",
+];
 
 interface ProfileFilters {
   sort: string;
   period: string;
+  base: string;
   media: string;
   metaOnly: boolean;
 }
 const DEFAULT_FILTERS: ProfileFilters = {
   sort: DEFAULT_SORT,
   period: DEFAULT_PERIOD,
+  base: DEFAULT_BASE,
   media: DEFAULT_MEDIA,
   metaOnly: DEFAULT_META_ONLY,
 };
+
+function splitValues(value: string): string[] {
+  return value
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
 
 const PAGE_LIMIT = 100;
 const MAX_STAGGERED_CARDS = 12;
@@ -109,7 +132,10 @@ export function CivitaiUserProfile({
   const [showAllBadges, setShowAllBadges] = useState(false);
 
   const [filters, setFilters] = useState<ProfileFilters>(DEFAULT_FILTERS);
-  const { sort, period, media, metaOnly } = filters;
+  const { sort, period, base, media, metaOnly } = filters;
+  const baseValues = useMemo(() => splitValues(base), [base]);
+  const [baseOptions, setBaseOptions] = useState<string[]>(FALLBACK_BASE_MODELS);
+  const [baseQuery, setBaseQuery] = useState("");
   const [cache, setCache] = useState<Record<string, BrowseImage[]>>({});
   const [failedKeys, setFailedKeys] = useState<Record<string, boolean>>({});
   const [attempt, setAttempt] = useState(0);
@@ -146,9 +172,22 @@ export function CivitaiUserProfile({
     };
   }, [username, domain, profileAttempt]);
 
-  const key = `${username}|${domain}|${sort}|${period}|${media || "all"}|${metaOnly ? "meta" : "any"}`;
+  const key = `${username}|${domain}|${sort}|${period}|${base || "any"}|${media || "all"}|${metaOnly ? "meta" : "any"}`;
   const loading = cache[key] === undefined && !failedKeys[key];
   const requestFailed = Boolean(failedKeys[key]);
+
+  useEffect(() => {
+    let alive = true;
+    browseApi
+      .enums(domain)
+      .then((next) => {
+        if (alive && next.base_models.length > 0) setBaseOptions(next.base_models);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [domain]);
 
   useEffect(() => {
     if (cache[key] !== undefined) return;
@@ -160,6 +199,7 @@ export function CivitaiUserProfile({
         limit: PAGE_LIMIT,
         sort,
         period,
+        base_model: base || null,
         media_type: media || null,
         meta_only: metaOnly || null,
         nsfw: "X",
@@ -175,7 +215,7 @@ export function CivitaiUserProfile({
     };
     // `cache` is read as a guard only; adding it would re-run after every write.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, username, domain, sort, period, media, metaOnly, attempt]);
+  }, [key, username, domain, sort, period, base, media, metaOnly, attempt]);
 
   const items = useMemo(() => {
     const rows = cache[key] ?? EMPTY_IMAGES;
@@ -440,6 +480,20 @@ export function CivitaiUserProfile({
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
+  const toggleBase = (value: string) => {
+    const next = new Set(baseValues);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    setFilters((prev) => ({ ...prev, base: [...next].join(",") }));
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  const clearBase = () => {
+    if (base === DEFAULT_BASE) return;
+    setFilters((prev) => ({ ...prev, base: DEFAULT_BASE }));
+    scrollRef.current?.scrollTo({ top: 0 });
+  };
+
   const selectMedia = (next: string) => {
     if (next === media) return;
     setFilters((prev) => ({ ...prev, media: next }));
@@ -453,16 +507,23 @@ export function CivitaiUserProfile({
 
   const resetFilters = () => {
     setFilters({ ...DEFAULT_FILTERS });
+    setBaseQuery("");
     scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const displayName = profile?.username || username;
   const sortLabel = t(IMAGE_SORT_KEYS[sort] ?? "browse.sort.newest");
   const activeFilterCount =
+    baseValues.length +
     (period !== DEFAULT_PERIOD ? 1 : 0) +
     (media !== DEFAULT_MEDIA ? 1 : 0) +
     (metaOnly !== DEFAULT_META_ONLY ? 1 : 0);
   const filtersDirty = activeFilterCount > 0;
+  const baseNeedle = baseQuery.trim().toLowerCase();
+  const baseList = [
+    ...baseValues.filter((value) => !baseOptions.includes(value)),
+    ...baseOptions.filter((value) => value.toLowerCase().includes(baseNeedle)),
+  ];
   const badges = profile?.badges ?? [];
   const visibleBadges = showAllBadges
     ? badges
@@ -614,45 +675,90 @@ export function CivitaiUserProfile({
                 aria-label={t("browse.filters")}
                 className="browse-pop absolute top-full left-0 z-30 mt-1.5 w-[min(320px,calc(100vw-72px))] rounded-[16px] border border-hairline bg-card p-3.5 shadow-[0_18px_44px_-18px_rgb(0_0_0/0.35)] sm:w-[320px]"
               >
-                <FilterGroup title={t("browse.filter.period")}>
-                  {PERIODS.map((option) => (
+                <div className="-mr-1 max-h-[min(440px,calc(100vh-230px))] overflow-y-auto overscroll-contain pr-1">
+                  <FilterGroup title={t("browse.filter.period")}>
+                    {PERIODS.map((option) => (
+                      <FilterChip
+                        key={option}
+                        active={option === period}
+                        onClick={() => selectPeriod(option)}
+                      >
+                        {t(PERIOD_KEYS[option])}
+                      </FilterChip>
+                    ))}
+                  </FilterGroup>
+                  <FilterGroup title={t("browse.filter.baseModel")} count={baseValues.length}>
+                    <div className="w-full">
+                      <div className="relative mb-1.5">
+                        <Search
+                          size={12.5}
+                          strokeWidth={2.2}
+                          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+                          aria-hidden
+                        />
+                        <input
+                          value={baseQuery}
+                          onChange={(e) => setBaseQuery(e.target.value)}
+                          placeholder={t("browse.filter.searchBase")}
+                          spellCheck={false}
+                          className="h-8 w-full rounded-[10px] border border-hairline bg-canvas/55 pr-7 pl-[30px] text-[12px] text-ink transition-colors placeholder:text-faint hover:border-line-hover focus:border-line-active focus:shadow-focus focus:outline-none"
+                        />
+                        {baseQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setBaseQuery("")}
+                            aria-label={t("browse.search.clear")}
+                            className="press absolute top-1/2 right-1.5 flex h-[22px] w-[22px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-faint transition-colors hover:bg-parchment hover:text-ink"
+                          >
+                            <X size={11.5} strokeWidth={2.4} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex max-h-[112px] flex-wrap gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
+                        <FilterChip active={baseValues.length === 0} onClick={clearBase}>
+                          {t("browse.filter.any")}
+                        </FilterChip>
+                        {baseList.map((option) => (
+                          <FilterChip
+                            key={option}
+                            active={baseValues.includes(option)}
+                            onClick={() => toggleBase(option)}
+                          >
+                            {option}
+                          </FilterChip>
+                        ))}
+                      </div>
+                    </div>
+                  </FilterGroup>
+                  <FilterGroup title={t("browse.filter.media")}>
+                    {MEDIA_OPTIONS.map((option) => (
+                      <FilterChip
+                        key={option.value || "all"}
+                        active={option.value === media}
+                        onClick={() => selectMedia(option.value)}
+                        icon={
+                          option.value === "image" ? (
+                            <Images size={12} aria-hidden />
+                          ) : option.value === "video" ? (
+                            <Video size={12} aria-hidden />
+                          ) : undefined
+                        }
+                      >
+                        {t(option.key)}
+                      </FilterChip>
+                    ))}
+                  </FilterGroup>
+                  <FilterGroup title={t("browse.filter.modifiers")}>
                     <FilterChip
-                      key={option}
-                      active={option === period}
-                      onClick={() => selectPeriod(option)}
+                      active={metaOnly}
+                      onClick={toggleMetaOnly}
+                      icon={<FileJson size={12} aria-hidden />}
+                      title={t("browse.mod.metaOnly.hint")}
                     >
-                      {t(PERIOD_KEYS[option])}
+                      {t("browse.mod.metaOnly")}
                     </FilterChip>
-                  ))}
-                </FilterGroup>
-                <FilterGroup title={t("browse.filter.media")}>
-                  {MEDIA_OPTIONS.map((option) => (
-                    <FilterChip
-                      key={option.value || "all"}
-                      active={option.value === media}
-                      onClick={() => selectMedia(option.value)}
-                      icon={
-                        option.value === "image" ? (
-                          <Images size={12} aria-hidden />
-                        ) : option.value === "video" ? (
-                          <Video size={12} aria-hidden />
-                        ) : undefined
-                      }
-                    >
-                      {t(option.key)}
-                    </FilterChip>
-                  ))}
-                </FilterGroup>
-                <FilterGroup title={t("browse.filter.modifiers")}>
-                  <FilterChip
-                    active={metaOnly}
-                    onClick={toggleMetaOnly}
-                    icon={<FileJson size={12} aria-hidden />}
-                    title={t("browse.mod.metaOnly.hint")}
-                  >
-                    {t("browse.mod.metaOnly")}
-                  </FilterChip>
-                </FilterGroup>
+                  </FilterGroup>
+                </div>
                 <div className="mt-3 flex items-center justify-between gap-2 border-t border-line-soft pt-2.5">
                   <button
                     type="button"
@@ -944,16 +1050,25 @@ function ProfileHeroSkeleton() {
 
 function FilterGroup({
   title,
+  count,
   children,
 }: {
   title: string;
+  count?: number;
   children: ReactNode;
 }) {
   return (
     <section className="mb-3 last:mb-0">
-      <h3 className="mb-1.5 text-[10.5px] leading-none font-semibold tracking-[0.14em] text-faint uppercase">
-        {title}
-      </h3>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <h3 className="text-[10.5px] leading-none font-semibold tracking-[0.14em] text-faint uppercase">
+          {title}
+        </h3>
+        {count !== undefined && count > 0 && (
+          <span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-action/12 px-1.5 text-[10px] font-semibold tabular-nums text-action">
+            {count}
+          </span>
+        )}
+      </div>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </section>
   );
