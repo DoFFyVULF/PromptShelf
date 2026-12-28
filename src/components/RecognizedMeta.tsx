@@ -1,15 +1,14 @@
-import { Sparkles, Wand2 } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { ImageMetadata } from "../lib/types";
 
 interface RecognizedMetaProps {
   meta: ImageMetadata;
-  onApply: () => void;
 }
 
 /** Generation metadata found inside a dropped/picked image: the new-card
- * editor shows what was recognized and lets the user apply it again. */
-export function RecognizedMeta({ meta, onApply }: RecognizedMetaProps) {
+ * editor shows what was recognized and prefilled. */
+export function RecognizedMeta({ meta }: RecognizedMetaProps) {
   const { t } = useI18n();
   const hasLoras = meta.loras.length > 0;
   const hasDetails =
@@ -24,24 +23,14 @@ export function RecognizedMeta({ meta, onApply }: RecognizedMetaProps) {
       aria-label={t("editor.recognized")}
       className="rounded-xl border border-violet-edge/70 bg-violet-soft/45 px-4 py-3"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Sparkles size={14} className="shrink-0 text-violet" />
-          <span className="t-section">{t("editor.recognized")}</span>
-          {meta.engine && (
-            <span className="rounded-full border border-violet-edge bg-card px-2 py-0.5 text-[10.5px] font-medium text-violet">
-              {meta.engine}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          className="btn-ghost press -my-1 shrink-0 cursor-pointer"
-          onClick={onApply}
-        >
-          <Wand2 size={13.5} />
-          {t("editor.recognized.apply")}
-        </button>
+      <div className="flex min-w-0 items-center gap-2">
+        <Sparkles size={14} className="shrink-0 text-violet" />
+        <span className="t-section">{t("editor.recognized")}</span>
+        {meta.engine && (
+          <span className="rounded-full border border-violet-edge bg-card px-2 py-0.5 text-[10.5px] font-medium text-violet">
+            {meta.engine}
+          </span>
+        )}
       </div>
 
       {meta.prompt.trim() !== "" && (

@@ -228,7 +228,6 @@ export const en = {
   "editor.baseModel": "Base model",
   "editor.baseModel.placeholder": "e.g. SDXL, Krea 2…",
   "editor.recognized": "Recognized",
-  "editor.recognized.apply": "Apply",
   "editor.meta": "Other metadata",
   "editor.meta.hint": "Imported generation data, saved with the card",
 

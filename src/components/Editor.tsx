@@ -636,9 +636,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         </div>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-8 pt-3 pb-2">
-          {isNew && recognized && (
-            <RecognizedMeta meta={recognized} onApply={() => applyRecognized(recognized)} />
-          )}
+          {isNew && recognized && <RecognizedMeta meta={recognized} />}
 
           <section>
             <div className="flex items-center justify-between gap-3">
