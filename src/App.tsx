@@ -58,7 +58,9 @@ import { importErrorToKey, type ImportJob } from "./components/ImportJobs";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { LoraScanDialog } from "./components/LoraScanDialog";
 import { LoraScanStatusChip } from "./components/LoraScanStatusChip";
+import { LoraUpdateMenu } from "./components/LoraUpdateMenu";
 import { useLoraScan } from "./lib/useLoraScan";
+import { forgetLoraUpdate, useLoraUpdatesSync } from "./lib/loraUpdates";
 import { lorasSubdir } from "./lib/loraScan";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { GroupsPanel } from "./components/GroupsPanel";
@@ -674,6 +676,9 @@ function Shell() {
     }
   }, [debouncedQ, loraGroupId, selectedTags, matchAllTags, loraSort, loraModels]);
 
+  // Keep update results in step with the backend manager for the whole session.
+  useLoraUpdatesSync();
+
   // Folder scan runs in the background: the hook owns live progress for the
   // toolbar chip and refreshes the shelf whenever an import adds models.
   const scanOpenRef = useRef(false);
@@ -961,9 +966,10 @@ function Shell() {
   );
 
   const handleDeleteLora = useCallback(async () => {
+    if (loraDetailId) forgetLoraUpdate(loraDetailId);
     setLoraDetailId(null);
     await loadLoras();
-  }, [loadLoras]);
+  }, [loadLoras, loraDetailId]);
 
   const onLoraDetailChanged = useCallback(
     (fresh: LoraDetailData) => {
@@ -1123,6 +1129,12 @@ function Shell() {
     );
     const failed = ids.filter((_, i) => results[i].status === "rejected");
     const deleted = ids.length - failed.length;
+
+    if (mode === "lora") {
+      ids.forEach((id, i) => {
+        if (results[i].status === "fulfilled") forgetLoraUpdate(id);
+      });
+    }
 
     if (deleted > 0) {
       setSelection(failed);
@@ -1359,6 +1371,7 @@ function Shell() {
       setSelection((prev) => prev.filter((x) => x !== id));
       try {
         await api.deleteLora(id);
+        forgetLoraUpdate(id);
       } catch {
         toast(t("toast.error"), "error");
       }
@@ -2422,6 +2435,11 @@ function Shell() {
               onOpen={() => setScanOpen(true)}
               onDismiss={loraScan.dismissToolbar}
             />
+          ) : null
+        }
+        updatesSlot={
+          mode === "lora" ? (
+            <LoraUpdateMenu groups={loraGroups} onOpenLora={openLoraDetail} />
           ) : null
         }
       />

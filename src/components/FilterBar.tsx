@@ -21,6 +21,8 @@ interface FilterBarProps {
   lora?: boolean;
   /** Centered overlay slot (LoRA folder scan status chip). */
   scanChip?: ReactNode;
+  /** Right-aligned controls before select mode (LoRA update checker). */
+  updatesSlot?: ReactNode;
 }
 
 export function FilterBar({
@@ -36,7 +38,8 @@ export function FilterBar({
   selectMode,
   onToggleSelectMode,
   lora,
-  scanChip
+  scanChip,
+  updatesSlot
 }: FilterBarProps) {
   const { t, count } = useI18n();
   const hasTagsFilter = selected.length > 0;
@@ -97,6 +100,8 @@ export function FilterBar({
       </button>
 
       <div className="flex-1" />
+
+      {updatesSlot}
 
       {selectMode && (
         <button
