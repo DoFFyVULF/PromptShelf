@@ -499,6 +499,67 @@ export interface CivitaiLoraImport {
   source_key?: string | null;
 }
 
+// ---------------------------------------------------------------- lora updates
+
+export type LoraUpdatesStatus = "idle" | "checking" | "done" | "cancelled" | "error";
+export type LoraUpdateScope = "" | "all" | "group" | "lora";
+export type LoraUpdateResultStatus =
+  | "ok"
+  | "up_to_date"
+  | "no_source"
+  | "not_found"
+  | "error";
+
+/** A newer CivitAI version of a shelf lora (same base model). */
+export interface LoraUpdateVersion {
+  id: number;
+  name: string;
+  baseModel: string;
+  publishedAt: string;
+  url: string;
+}
+
+/** Latest update-check verdict for one shelf lora. */
+export interface LoraUpdateResult {
+  loraId: string;
+  loraName: string;
+  /** CivitAI model id; 0 when the lora has no usable origin key. */
+  modelId: number;
+  currentVersionId: number | null;
+  currentVersionName: string;
+  baseModel: string;
+  groupId: string;
+  /** Newer versions for the same base model, newest first. */
+  versions: LoraUpdateVersion[];
+  status: LoraUpdateResultStatus;
+  error: string | null;
+  checkedAt: string;
+}
+
+/** Snapshot streamed by the backend update manager on `lora-updates-state`. */
+export interface LoraUpdateState {
+  status: LoraUpdatesStatus;
+  scope: LoraUpdateScope;
+  groupId: string | null;
+  loraId: string | null;
+  current: number;
+  total: number;
+  updatesFound: number;
+  upToDate: number;
+  noSource: number;
+  notFound: number;
+  failed: number;
+  currentLora: string;
+  error: string | null;
+  checkedAt: string | null;
+  results: LoraUpdateResult[];
+}
+
+export interface LoraUpdatesCheckInput {
+  groupId?: string | null;
+  loraId?: string | null;
+}
+
 /** Existing card that matched a duplicate check for the dialog UI. */
 export interface DuplicateHit {
   id: string;

@@ -19,6 +19,8 @@ import type {
   LoraScanState,
   LoraShelfIndexEntry,
   LoraSummary,
+  LoraUpdatesCheckInput,
+  LoraUpdateState,
   NewCardInput,
   NewLoraInput,
   PasteImageResult,
@@ -47,6 +49,8 @@ export const assetUrl = (path: string): string => {
 /** Tauri events emitted by the folder scan backend. */
 export const LORA_SCAN_PROGRESS_EVENT = "lora-scan-progress";
 export const LORA_SCAN_IMPORT_PROGRESS_EVENT = "lora-scan-import-progress";
+/** Snapshot events emitted by the LoRA update-check manager. */
+export const LORA_UPDATES_STATE_EVENT = "lora-updates-state";
 
 export const api = {
   listCards: (filter: ListFilter) => invoke<CardSummary[]>("list_cards", { filter }),
@@ -135,6 +139,13 @@ export const api = {
     invoke<LoraScanImportState>("lora_scan_import", { dir, items, options }),
   loraScanImportCancel: () => invoke<LoraScanImportState>("lora_scan_import_cancel"),
   loraScanImportState: () => invoke<LoraScanImportState>("lora_scan_import_state"),
+
+  // LoraShelf update checks against CivitAI.
+  loraUpdatesCheck: (input: LoraUpdatesCheckInput = {}) =>
+    invoke<LoraUpdateState>("lora_updates_check", { input }),
+  loraUpdatesState: () => invoke<LoraUpdateState>("lora_updates_state"),
+  loraUpdatesCancel: () => invoke<LoraUpdateState>("lora_updates_cancel"),
+
   previewImage: (path: string) => invoke<string>("preview_image", { path }),
   /** Generation metadata embedded in an image file, or null when none. */
   readImageMetadata: (path: string) => invoke<ImageMetadata | null>("read_image_metadata", { path }),
