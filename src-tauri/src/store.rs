@@ -264,6 +264,19 @@ fn ensure_columns(conn: &Connection) -> Result<(), String> {
             .map_err(es)?;
     }
 
+    // Folder-scan cache gained a preview URL after its first schema.
+    let mut stmt = conn.prepare("PRAGMA table_info(lora_file_scans)").map_err(es)?;
+    let scan_names = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .map_err(es)?
+        .filter_map(|n| n.ok())
+        .collect::<Vec<String>>();
+    drop(stmt);
+    if !scan_names.is_empty() && !scan_names.iter().any(|n| n == "preview_url") {
+        conn.execute("ALTER TABLE lora_file_scans ADD COLUMN preview_url TEXT", [])
+            .map_err(es)?;
+    }
+
     // Group appearance was added after v1 to both shelves. DEFAULT '' keeps
     // the seeded default group and all existing groups looking unchanged.
     ensure_group_columns(conn, "groups")?;
@@ -629,6 +642,56 @@ mod tests {
 
         put_setting(&conn, "card_size", "not-a-number").unwrap();
         assert_eq!(read_settings(&conn).unwrap().card_size, CARD_SIZE_DEFAULT);
+        drop(conn);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn migrates_scan_cache_without_preview_url() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-scan-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = Connection::open(dir.join("library.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE lora_file_scans (
+                    path TEXT PRIMARY KEY,
+                    size INTEGER NOT NULL,
+                    mtime INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    model_id INTEGER,
+                    version_id INTEGER,
+                    model_name TEXT,
+                    version_name TEXT,
+                    model_type TEXT,
+                    base_model TEXT,
+                    trained_words TEXT NOT NULL DEFAULT '[]',
+                    image_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    error TEXT,
+                    looked_up_at TEXT NOT NULL
+                );",
+            )
+            .unwrap();
+        }
+        let conn = open(&dir).unwrap();
+        let has_preview: bool = conn
+            .prepare("PRAGMA table_info(lora_file_scans)")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .filter_map(|n| n.ok())
+            .any(|n| n == "preview_url");
+        assert!(has_preview);
+        // Existing rows survive the migration with a NULL preview URL.
+        conn.execute(
+            "INSERT INTO lora_file_scans (path, size, mtime, sha256, status, looked_up_at)
+             VALUES ('/x/a.safetensors', 1, 2, 'abc', 'matched', 'now')",
+            [],
+        )
+        .unwrap();
         drop(conn);
         std::fs::remove_dir_all(dir).ok();
     }
