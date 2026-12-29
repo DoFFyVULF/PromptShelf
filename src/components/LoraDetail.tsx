@@ -181,8 +181,25 @@ function LoraUpdateCard({
   const currentName = result?.currentVersionName.trim() ?? "";
   const currentVersion =
     currentName || (result?.currentVersionId != null ? `#${result.currentVersionId}` : "");
-  const stateError = state.status === "error" && inScope && !result;
-  const hasBody = Boolean(result) || checkingThis || cancelledThis || stateError;
+
+  const upToDateKey =
+    result?.status === "up_to_date"
+      ? `${loraId}:${result.checkedAt}:${result.currentVersionId ?? ""}`
+      : "";
+  const reduceMotion = useReducedMotion();
+  const [hiddenUpToDateKey, setHiddenUpToDateKey] = useState("");
+  useEffect(() => {
+    if (!upToDateKey) return;
+    const timer = window.setTimeout(() => setHiddenUpToDateKey(upToDateKey), 3000);
+    return () => window.clearTimeout(timer);
+  }, [upToDateKey]);
+
+  const hideUpToDate =
+    result?.status === "up_to_date" &&
+    (checkingThis || hiddenUpToDateKey === upToDateKey);
+  const visibleResult = result && !hideUpToDate ? result : null;
+  const stateError = state.status === "error" && inScope && !visibleResult;
+  const hasBody = Boolean(visibleResult) || checkingThis || cancelledThis || stateError;
 
   return (
     <section
@@ -231,14 +248,27 @@ function LoraUpdateCard({
         </button>
       </div>
 
-      {hasBody && (
+      <AnimatePresence initial={false}>
+        {hasBody && (
+          <motion.div
+            key="updates-body"
+            initial={false}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : { duration: 0.3, ease: [0.22, 1, 0.36, 1] }
+            }
+            className="overflow-hidden"
+          >
         <div className="border-t border-hairline/70 px-2.5 py-2">
-          {result ? (
-            result.status === "ok" ? (
+          {visibleResult ? (
+            visibleResult.status === "ok" ? (
               <div>
                 <div className="flex min-w-0 items-baseline justify-between gap-2">
                   <p className="shrink-0 text-[11.5px] font-medium text-ink">
-                    {t("updates.detail.available", { n: result.versions.length })}
+                    {t("updates.detail.available", { n: visibleResult.versions.length })}
                   </p>
                   {currentVersion && (
                     <p className="min-w-0 truncate text-[10.5px] text-muted" title={currentVersion}>
@@ -247,7 +277,7 @@ function LoraUpdateCard({
                   )}
                 </div>
                 <ul className="mt-1.5 divide-y divide-hairline/70 overflow-hidden rounded-[10px] border border-hairline bg-card">
-                  {result.versions.map((version) => {
+                  {visibleResult.versions.map((version) => {
                     const versionName = version.name.trim() || t("updates.versionFallback");
                     const versionBase = version.baseModel.trim() || baseModel.trim();
                     const versionDate = formatDate(version.publishedAt);
@@ -298,20 +328,20 @@ function LoraUpdateCard({
                   })}
                 </ul>
               </div>
-            ) : result.status === "up_to_date" ? (
+            ) : visibleResult.status === "up_to_date" ? (
               <UpdateStatusRow
                 icon={<CheckCircle2 size={12} />}
                 tone="success"
                 title={t("updates.detail.upToDate")}
                 hint={currentVersion ? t("updates.detail.current", { version: currentVersion }) : undefined}
               />
-            ) : result.status === "not_found" ? (
+            ) : visibleResult.status === "not_found" ? (
               <UpdateStatusRow
                 icon={<AlertCircle size={12} />}
                 title={t("updates.detail.notFound")}
                 hint={t("updates.detail.notFoundHint")}
               />
-            ) : result.status === "no_source" ? (
+            ) : visibleResult.status === "no_source" ? (
               <UpdateStatusRow
                 icon={<Info size={12} />}
                 title={t("updates.detail.noSource")}
@@ -322,7 +352,7 @@ function LoraUpdateCard({
                 icon={<AlertCircle size={12} />}
                 tone="warning"
                 title={t("updates.detail.error")}
-                hint={result.error || undefined}
+                hint={visibleResult.error || undefined}
               />
             )
           ) : checkingThis ? (
@@ -338,7 +368,9 @@ function LoraUpdateCard({
             />
           )}
         </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
