@@ -2405,6 +2405,7 @@ function Shell() {
               importState={loraScan.importState}
               dismissed={loraScan.toolbarDismissed}
               onOpen={() => setScanOpen(true)}
+              onDismiss={loraScan.dismissToolbar}
             />
           ) : null
         }

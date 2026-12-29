@@ -198,12 +198,30 @@ export function useLoraScan(
       }
 
       setImportState(result);
-      const refreshed = await refreshState(true);
+      const settled = new Set(
+        result.items
+          .filter((it) => it.status === "imported" || it.status === "skipped")
+          .map((it) => it.sha256),
+      );
+      await refreshState(true);
+      // Keep the results in step with what was just imported even if the
+      // backend snapshot lags behind the write.
+      if (settled.size > 0) {
+        setScan((prev) =>
+          prev
+            ? {
+                ...prev,
+                results: prev.results.map((r) =>
+                  settled.has(r.sha256) ? { ...r, status: "already" as const } : r,
+                ),
+              }
+            : prev,
+        );
+      }
       if (result.done > 0) onImportedRef.current?.(result);
-      // Dismiss the toolbar reminder only when the import finished cleanly and
-      // nothing matched is left waiting to be added.
-      const readyLeft = (refreshed?.results ?? []).some((r) => r.status === "matched");
-      if (result.status === "done" && result.failed === 0 && result.done > 0 && !readyLeft) {
+      // A clean, finished import retires the toolbar reminder until the next
+      // scan — no leftover "Scanning complete" chip to chase away.
+      if (result.status === "done" && result.failed === 0 && result.done > 0) {
         setToolbarDismissed(true);
       }
       return result;

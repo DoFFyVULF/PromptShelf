@@ -992,20 +992,35 @@ export function LoraScanDialog({
                     </div>
                     {scanTotal > 0 && (
                       <span className="shrink-0 pt-1 text-[12.5px] font-semibold text-body tabular-nums">
-                        {scanCurrent} / {scanTotal}
+                        {phase === "lookup"
+                          ? `${scanCurrent} / ${scanTotal}`
+                          : `${Math.round(scanPercent ?? 0)}%`}
                       </span>
                     )}
                   </div>
                   <div className="mt-4">
                     <ProgressBar value={scanPercent} label={phaseLabel} />
                   </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-faint">
-                    <span>
-                      {t("loraScan.progress.counts", {
-                        found: progress?.found ?? 0,
-                        notFound: progress?.notFound ?? 0,
-                      })}
-                    </span>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">
+                    {phase === "lookup" ? (
+                      <>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-edge bg-accent-soft px-2.5 py-1 text-[11.5px] font-medium text-accent-ink tabular-nums">
+                          <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
+                          {t("loraScan.progress.found", { n: progress?.found ?? 0 })}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-parchment px-2.5 py-1 text-[11.5px] font-medium text-muted tabular-nums">
+                          <span className="h-1.5 w-1.5 rounded-full bg-line-active" aria-hidden />
+                          {t("loraScan.progress.notFound", { n: progress?.notFound ?? 0 })}
+                        </span>
+                      </>
+                    ) : phase === "hashing" ? (
+                      <span className="text-[12px] text-faint tabular-nums">
+                        {t("loraScan.progress.hashingFiles", {
+                          current: scanCurrent,
+                          total: scanTotal,
+                        })}
+                      </span>
+                    ) : null}
                   </div>
                   {progress?.currentFile && (
                     <p

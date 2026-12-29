@@ -1,4 +1,4 @@
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { LoraScanImportState, LoraScanState } from "../lib/types";
 
@@ -7,25 +7,28 @@ interface LoraScanStatusChipProps {
   importState: LoraScanImportState | null;
   dismissed: boolean;
   onOpen: () => void;
+  onDismiss: () => void;
 }
 
 /** Centered toolbar pill: live progress while scanning/importing, then a
- * quiet "Scanning complete" reminder that reopens the results dialog. */
+ * quiet "Scanning complete" reminder that reopens the results dialog and can
+ * be dismissed until the next scan. */
 export function LoraScanStatusChip({
   scan,
   importState,
   dismissed,
   onOpen,
+  onDismiss,
 }: LoraScanStatusChipProps) {
   const { t } = useI18n();
 
   const importing = importState?.status === "running";
   const scanning = scan?.status === "scanning";
-  const done = scan?.status === "done" && !dismissed;
+  const ready = scan?.results.filter((r) => r.status === "matched").length ?? 0;
+  // Nothing left to review? Don't nag with a finished reminder.
+  const done = scan?.status === "done" && !dismissed && ready > 0;
 
   if (!importing && !scanning && !done) return null;
-
-  const ready = scan?.results.filter((r) => r.status === "matched").length ?? 0;
 
   if (importing && importState) {
     const total = importState.total;
@@ -96,27 +99,33 @@ export function LoraScanStatusChip({
     );
   }
 
-  // Completed scan reminder.
+  // Completed scan reminder with a dismiss control.
   const label = t("loraScan.toolbar.complete");
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      title={t("loraScan.toolbar.openHint")}
-      aria-label={`${label}${ready > 0 ? `. ${t("loraScan.toolbar.ready", { n: ready })}` : ""}. ${t("loraScan.toolbar.openHint")}`}
-      className={`anim-fade press pointer-events-auto flex h-7 max-w-[46vw] cursor-pointer items-center gap-2 rounded-full border px-3 text-[12.5px] font-medium shadow-chip transition-colors ${
-        ready > 0
-          ? "border-accent-edge bg-accent-soft text-accent-ink hover:bg-accent-target"
-          : "border-hairline bg-card text-body hover:bg-parchment"
-      }`}
-    >
-      <CheckCircle2 size={14} className="shrink-0" />
-      <span className="truncate">{label}</span>
-      {ready > 0 && (
+    <div className="anim-fade pointer-events-auto flex h-7 max-w-[46vw] items-center rounded-full border border-accent-edge bg-accent-soft text-[12.5px] font-medium text-accent-ink shadow-chip">
+      <button
+        type="button"
+        onClick={onOpen}
+        title={t("loraScan.toolbar.openHint")}
+        aria-label={`${label}. ${t("loraScan.toolbar.ready", { n: ready })}. ${t("loraScan.toolbar.openHint")}`}
+        className="press flex h-full min-w-0 cursor-pointer items-center gap-2 rounded-l-full pr-2 pl-3 transition-colors hover:bg-accent-target"
+      >
+        <CheckCircle2 size={14} className="shrink-0" />
+        <span className="truncate">{label}</span>
         <span className="shrink-0 rounded-full bg-card/80 px-2 py-0.5 text-[10.5px] font-semibold text-accent-ink tabular-nums">
           {t("loraScan.toolbar.ready", { n: ready })}
         </span>
-      )}
-    </button>
+      </button>
+      <span className="h-4 w-px shrink-0 bg-accent-edge/70" aria-hidden />
+      <button
+        type="button"
+        onClick={onDismiss}
+        title={t("loraScan.toolbar.dismiss")}
+        aria-label={t("loraScan.toolbar.dismiss")}
+        className="press flex h-full shrink-0 cursor-pointer items-center rounded-r-full px-2 transition-colors hover:bg-accent-target hover:text-ink"
+      >
+        <X size={12.5} strokeWidth={2.2} />
+      </button>
+    </div>
   );
 }
