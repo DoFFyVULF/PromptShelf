@@ -1,10 +1,11 @@
 import { memo, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Layers, Pin, Star } from "lucide-react";
+import { ArrowUp, Check, Layers, Pin, Star } from "lucide-react";
 import { useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
 import { groupColorStyle } from "../lib/groupStyle";
+import { useLoraUpdate } from "../lib/loraUpdates";
 import { useTintFlash } from "../lib/tintFlash";
 import { GRID_GAP, useEntranceWindow, useVirtualGrid, VirtualRow } from "../lib/virtualGrid";
 import { attachCardGhost } from "../lib/dragGhost";
@@ -72,6 +73,19 @@ function LoraTileBase({
   const tintStyle = tint ? groupColorStyle(tint) : undefined;
   const tinted = Boolean(tintStyle);
   const tintFlash = useTintFlash(tint);
+  const update = useLoraUpdate(lora.id);
+  const updateVersions = update?.versions ?? [];
+  const hasUpdate = updateVersions.length > 0;
+  const updateLatest =
+    updateVersions[0]?.name?.trim() || t("updates.versionFallback");
+  const updateHint = hasUpdate
+    ? updateVersions.length > 1
+      ? t("updates.card.hintMany", {
+          n: updateVersions.length,
+          version: updateLatest,
+        })
+      : t("updates.card.hint", { version: updateLatest })
+    : "";
   const [dragging, setDragging] = useState(false);
   // seeded once: a reorder must not replay the entrance animation
   const [stagger] = useState(() => Math.min(delay, 320));
@@ -181,6 +195,19 @@ function LoraTileBase({
               className="absolute bottom-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-leaf-soft text-leaf-strong shadow-chip ring-1 ring-leaf-edge"
             >
               <Check size={11} strokeWidth={2.8} />
+            </span>
+          )}
+          {hasUpdate && !selectMode && !dragging && (
+            <span
+              role="img"
+              aria-label={updateHint}
+              title={updateHint}
+              className={`pointer-events-none absolute bottom-1.5 z-[1] flex h-5 items-center gap-1 rounded-full bg-action px-2 text-[10px] font-semibold leading-none text-white shadow-chip transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] -translate-y-1 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 motion-reduce:translate-y-0 motion-reduce:transition-none ${
+                lora.downloaded ? "left-8" : "left-1.5"
+              }`}
+            >
+              <ArrowUp size={10} strokeWidth={2.8} aria-hidden />
+              {t("updates.card.badge")}
             </span>
           )}
           {lora.base_model && (

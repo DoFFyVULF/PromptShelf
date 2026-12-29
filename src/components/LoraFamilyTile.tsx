@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Layers2, Pin } from "lucide-react";
+import { ArrowUp, Layers2, Pin } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { useLoraUpdatesSummary } from "../lib/loraUpdates";
 import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
 import { CARD_DRAG_TYPE } from "./Grid";
@@ -49,6 +50,7 @@ export function LoraFamilyTile({
   // is, and toggling it pins the whole group at once.
   const pinned = family.members.every((lora) => lora.pinned);
   const memberIds = family.members.map((lora) => lora.id);
+  const updateSummary = useLoraUpdatesSummary(memberIds);
 
   const shown = family.members.slice(0, 3);
   const angles = shown.length === 2 ? [-8, 8] : [-13, 0, 13];
@@ -217,6 +219,25 @@ export function LoraFamilyTile({
                 </motion.span>
               </motion.button>
             </div>
+          )}
+
+          {updateSummary.members > 0 && !selectMode && !dragging && (
+            <span
+              role="img"
+              aria-label={t("updates.card.hintFamily", {
+                n: updateSummary.members,
+              })}
+              title={t("updates.card.hintFamily", {
+                n: updateSummary.members,
+              })}
+              className="pointer-events-none absolute bottom-1.5 left-1.5 z-10 flex h-5 items-center gap-1 rounded-full bg-action px-2 text-[10px] font-semibold leading-none text-white shadow-chip transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] -translate-y-1 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 motion-reduce:translate-y-0 motion-reduce:transition-none"
+            >
+              <ArrowUp size={10} strokeWidth={2.8} aria-hidden />
+              {t("updates.card.family")}
+              <span className="flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-white/25 px-0.5 text-[9.5px] font-bold tabular-nums">
+                {updateSummary.members}
+              </span>
+            </span>
           )}
 
           {n > 3 && (

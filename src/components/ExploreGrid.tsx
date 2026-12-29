@@ -3,10 +3,11 @@ import type { RefObject } from "react";
 import { animate, createTimeline, svg, utils } from "animejs";
 import type { JSAnimation } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
+import { ArrowUp, ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
 import { groupColorStyle } from "../lib/groupStyle";
+import { useLoraUpdate, useLoraUpdatesSummary } from "../lib/loraUpdates";
 import { useTintFlash } from "../lib/tintFlash";
 import { coverRatio, useMasonryWall, WALL_GAP } from "../lib/masonryWall";
 import type { WallEntry } from "../lib/masonryWall";
@@ -505,6 +506,19 @@ function ExploreLoraCardBase({
   const [entrance] = useState(enter);
   const lines = compact ? 2 : 3;
   const seal = useDownloadedSeal(lora.downloaded && !selectMode, reduced);
+  const update = useLoraUpdate(lora.id);
+  const updateVersions = update?.versions ?? [];
+  const hasUpdate = updateVersions.length > 0;
+  const updateLatest =
+    updateVersions[0]?.name?.trim() || t("updates.versionFallback");
+  const updateHint = hasUpdate
+    ? updateVersions.length > 1
+      ? t("updates.card.hintMany", {
+          n: updateVersions.length,
+          version: updateLatest,
+        })
+      : t("updates.card.hint", { version: updateLatest })
+    : "";
 
   const activate = () => {
     if (selectMode) onToggleSelect(lora.id);
@@ -642,6 +656,23 @@ function ExploreLoraCardBase({
       )}
 
       <div className={`${REVEAL_CLASS} xpl-bottom`}>
+        {hasUpdate && (
+          <span
+            role="img"
+            aria-label={updateHint}
+            title={updateHint}
+            className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-action px-2 py-[3px] text-[10px] font-semibold text-white shadow-chip"
+          >
+            <ArrowUp size={10} strokeWidth={2.8} className="shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">{updateLatest}</span>
+            {updateVersions.length > 1 && (
+              <span className="shrink-0 rounded-full bg-white/20 px-1 text-[9px] font-bold leading-[1.35] tabular-nums">
+                +{updateVersions.length - 1}
+              </span>
+            )}
+          </span>
+        )}
+
         <p className="xpl-prompt is-strong" style={{ WebkitLineClamp: lines }}>
           {lora.name}
         </p>
@@ -745,6 +776,7 @@ function ExploreFamilyCardBase({
   const [entrance] = useState(enter);
   const pinned = family.members.every((lora) => lora.pinned);
   const memberIds = family.members.map((lora) => lora.id);
+  const updateSummary = useLoraUpdatesSummary(memberIds);
   const cover = family.members[0].cover;
   const lines = compact ? 2 : 3;
 
@@ -864,6 +896,25 @@ function ExploreFamilyCardBase({
       )}
 
       <div className={`${REVEAL_CLASS} xpl-bottom`}>
+        {updateSummary.members > 0 && (
+          <span
+            role="img"
+            aria-label={t("updates.card.hintFamily", {
+              n: updateSummary.members,
+            })}
+            title={t("updates.card.hintFamily", {
+              n: updateSummary.members,
+            })}
+            className="inline-flex w-fit items-center gap-1 rounded-full bg-action px-2 py-[3px] text-[10px] font-semibold text-white shadow-chip"
+          >
+            <ArrowUp size={10} strokeWidth={2.8} aria-hidden />
+            {t("updates.card.family")}
+            <span className="rounded-full bg-white/20 px-1 text-[9px] font-bold leading-[1.35] tabular-nums">
+              {updateSummary.members}
+            </span>
+          </span>
+        )}
+
         <p className="xpl-prompt is-strong" style={{ WebkitLineClamp: lines }}>
           {family.name}
         </p>
