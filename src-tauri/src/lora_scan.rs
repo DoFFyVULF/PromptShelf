@@ -1161,6 +1161,7 @@ fn run_import(
                 let input = NewLoraInput {
                     name: data.name.clone(),
                     base_model: data.base_model.clone(),
+                    version_name: data.version_name.clone(),
                     published_at: data.published_at.clone(),
                     usage_tips: data.usage_tips.clone(),
                     trigger_words: data.trigger_words.clone(),
@@ -1426,6 +1427,7 @@ mod tests {
             NewLoraInput {
                 name: "Already".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],

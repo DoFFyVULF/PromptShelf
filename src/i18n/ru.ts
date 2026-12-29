@@ -280,6 +280,7 @@ export const ru: Record<DictKey, string> = {
 
   "lora.published": "Опубликовано",
   "lora.baseModel": "База",
+  "lora.version": "Версия",
   "lora.civitaiPage": "Страница CivitAI",
   "lora.usageTips": "Рекомендации",
   "lora.copyUsageTips": "Копировать рекомендации",

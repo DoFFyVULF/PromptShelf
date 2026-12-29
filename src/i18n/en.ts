@@ -278,6 +278,7 @@ export const en = {
 
   "lora.published": "Published",
   "lora.baseModel": "Base model",
+  "lora.version": "Version",
   "lora.civitaiPage": "CivitAI page",
   "lora.usageTips": "Usage tips",
   "lora.copyUsageTips": "Copy usage tips",

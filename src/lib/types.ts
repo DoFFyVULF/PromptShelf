@@ -333,6 +333,8 @@ export interface LoraDetail {
   id: string;
   name: string;
   base_model: string;
+  /** CivitAI version name of the imported file ("" when unknown). */
+  version_name: string;
   published_at: string;
   usage_tips: LoraUsageTip[];
   trigger_words: string[];
@@ -359,6 +361,7 @@ export interface LoraDetail {
 export interface NewLoraInput {
   name: string;
   base_model?: string;
+  version_name?: string;
   published_at?: string;
   usage_tips?: string[];
   trigger_words?: string[];
@@ -490,6 +493,7 @@ export interface CivitaiLoraImport {
   images: PasteImageResult[];
   name: string;
   base_model: string;
+  version_name: string;
   published_at: string;
   usage_tips: string[];
   trigger_words: string[];

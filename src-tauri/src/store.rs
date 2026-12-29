@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS loras (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL DEFAULT '',
     base_model TEXT NOT NULL DEFAULT '',
+    version_name TEXT NOT NULL DEFAULT '',
     published_at TEXT NOT NULL DEFAULT '',
     usage_tips TEXT NOT NULL DEFAULT '[]',
     trigger_words TEXT NOT NULL DEFAULT '[]',
@@ -261,6 +262,10 @@ fn ensure_columns(conn: &Connection) -> Result<(), String> {
     }
     if !lora_names.iter().any(|n| n == "file_path") {
         conn.execute("ALTER TABLE loras ADD COLUMN file_path TEXT", [])
+            .map_err(es)?;
+    }
+    if !lora_names.iter().any(|n| n == "version_name") {
+        conn.execute("ALTER TABLE loras ADD COLUMN version_name TEXT NOT NULL DEFAULT ''", [])
             .map_err(es)?;
     }
 

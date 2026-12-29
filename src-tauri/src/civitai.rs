@@ -1389,6 +1389,7 @@ pub(crate) fn run_model(data_dir: &std::path::Path, url: &str) -> Result<Civitai
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "CIVITAI_NOT_FOUND".to_string())?;
     let base_model = version.get("baseModel").and_then(scalar).unwrap_or_default();
+    let version_name = version.get("name").and_then(scalar).unwrap_or_default();
     let published_at = version.get("publishedAt").and_then(scalar).unwrap_or_default();
     // The public REST model response omits version settings and trainedWords;
     // the site's own tRPC payload (the one rendered into the model page's
@@ -1468,6 +1469,7 @@ pub(crate) fn run_model(data_dir: &std::path::Path, url: &str) -> Result<Civitai
         images,
         name,
         base_model,
+        version_name,
         published_at,
         usage_tips,
         trigger_words: trigger_words.into_iter().take(MAX_TRIGGER_WORDS).collect(),

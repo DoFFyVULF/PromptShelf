@@ -1600,6 +1600,7 @@ function Shell() {
         const created = await api.createLora({
           name: res.name,
           base_model: res.base_model,
+          version_name: res.version_name,
           published_at: res.published_at,
           usage_tips: res.usage_tips,
           trigger_words: res.trigger_words,

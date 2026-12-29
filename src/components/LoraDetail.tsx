@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FolderOpen,
   Gauge,
+  GitBranch,
   ImageOff,
   Info,
   Layers,
@@ -361,6 +362,9 @@ export function LoraDetail({
 }: LoraDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
+  const updateResult = useLoraUpdate(lora.id);
+  const installedVersion =
+    (lora.version_name || "").trim() || updateResult?.currentVersionName.trim() || "";
   const [mainIdx, setMainIdx] = useState(0);
   const [copiedTriggers, setCopiedTriggers] = useState(false);
   const [copiedTips, setCopiedTips] = useState(false);
@@ -1016,7 +1020,7 @@ export function LoraDetail({
                 )}
 
                 {/* facts row */}
-                {(lora.published_at || lora.base_model) && (
+                {(lora.published_at || lora.base_model || installedVersion) && (
                   <section className="flex flex-wrap gap-x-5 gap-y-1.5">
                     {lora.published_at && (
                       <span className="flex cursor-default items-center gap-1.5 text-[12.5px] text-muted" title={t("lora.published")}>
@@ -1028,6 +1032,14 @@ export function LoraDetail({
                       <span className="flex cursor-default items-center gap-1.5 text-[12.5px] text-muted" title={t("lora.baseModel")}>
                         <Cpu size={12.5} className="shrink-0 text-faint" />
                         <span className="max-w-[240px] truncate">{lora.base_model}</span>
+                      </span>
+                    )}
+                    {installedVersion && (
+                      <span className="flex min-w-0 cursor-default items-center gap-1.5 text-[12.5px] text-muted" title={t("lora.version")}>
+                        <GitBranch size={12.5} className="shrink-0 text-faint" />
+                        <span className="max-w-[220px] truncate">
+                          {t("lora.version")}: {installedVersion}
+                        </span>
                       </span>
                     )}
                     {lora.source_url && (

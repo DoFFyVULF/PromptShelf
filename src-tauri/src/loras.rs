@@ -367,7 +367,8 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
     let mut lora = conn
         .query_row(
             "SELECT id, name, base_model, published_at, usage_tips, trigger_words, description,
-                    primary_tag, note, rating, created_at, updated_at, group_id, source_key, file_path
+                    primary_tag, note, rating, created_at, updated_at, group_id, source_key, file_path,
+                    version_name
              FROM loras WHERE id = ?1",
             params![id],
             |r| {
@@ -379,6 +380,7 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     id: r.get(0)?,
                     name: r.get(1)?,
                     base_model: r.get(2)?,
+                    version_name: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
                     published_at: r.get(3)?,
                     usage_tips: parse_strings(&usage_raw),
                     trigger_words: parse_strings(&trigger_raw),
@@ -471,6 +473,7 @@ pub fn create_lora_inner(dir: &Path, input: NewLoraInput) -> Result<LoraDetail, 
     let rating = input.rating.clamp(0, 5);
     let tags = clean_tags(&input.tags);
     let base_model = input.base_model.trim().to_string();
+    let version_name = input.version_name.trim().to_string();
     let published_at = input.published_at.trim().to_string();
     let usage_tips = strings_json(&input.usage_tips);
     let trigger_words = strings_json(&input.trigger_words);
@@ -507,11 +510,11 @@ pub fn create_lora_inner(dir: &Path, input: NewLoraInput) -> Result<LoraDetail, 
     conn.execute(
         "INSERT INTO loras(id, name, base_model, published_at, usage_tips, trigger_words, description,
                            primary_tag, note, rating, created_at, updated_at, group_id, source_key, text_hash,
-                           file_path)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14,?15)",
+                           version_name, file_path)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14,?15,?16)",
         params![
             id, name, base_model, published_at, usage_tips, trigger_words, description,
-            primary_tag, note, rating, ts, group_id, source_key, text_hash, file_path
+            primary_tag, note, rating, ts, group_id, source_key, text_hash, version_name, file_path
         ],
     )
     .map_err(es)?;
@@ -1211,6 +1214,7 @@ mod tests {
             NewLoraInput {
                 name: "Manual lora".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],
@@ -1287,6 +1291,7 @@ mod tests {
             NewLoraInput {
                 name: "Manual lora".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],
@@ -1326,6 +1331,7 @@ mod tests {
             NewLoraInput {
                 name: "Shelf only".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],
@@ -1349,6 +1355,7 @@ mod tests {
             NewLoraInput {
                 name: "Installed".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],
@@ -1403,6 +1410,7 @@ mod repro {
         let input = NewLoraInput {
             name: "Aunt Cass".into(),
             base_model: "Krea 2".into(),
+            version_name: String::new(),
             published_at: String::new(),
             usage_tips: vec![],
             trigger_words: vec!["c4ss".into()],
@@ -1449,6 +1457,7 @@ mod repro {
             NewLoraInput {
                 name: "Installed lora".into(),
                 base_model: "Krea 2".into(),
+                version_name: "v1.0".into(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec!["trig".into()],
@@ -1465,6 +1474,8 @@ mod repro {
         )
         .unwrap();
         assert_eq!(created.file_path, model_path);
+        assert_eq!(created.version_name, "v1.0");
+        assert_eq!(get_lora_inner(&dir, &created.id).unwrap().version_name, "v1.0");
         assert!(created.downloaded);
         assert_eq!(created.downloaded_path.as_deref(), Some(model_path.as_str()));
 
@@ -1482,6 +1493,7 @@ mod repro {
             NewLoraInput {
                 name: "Plain lora".into(),
                 base_model: String::new(),
+                version_name: String::new(),
                 published_at: String::new(),
                 usage_tips: vec![],
                 trigger_words: vec![],

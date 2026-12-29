@@ -260,6 +260,8 @@ pub struct LoraDetail {
     pub id: String,
     pub name: String,
     pub base_model: String,
+    /// CivitAI version name of the imported file ("" when unknown).
+    pub version_name: String,
     /// ISO date from the CivitAI "Published" field ("").
     pub published_at: String,
     /// Ordered usage tips, e.g. ["Strength: 0.9"].
@@ -296,6 +298,8 @@ pub struct NewLoraInput {
     pub name: String,
     #[serde(default)]
     pub base_model: String,
+    #[serde(default)]
+    pub version_name: String,
     #[serde(default)]
     pub published_at: String,
     #[serde(default)]
@@ -358,6 +362,7 @@ pub struct CivitaiLoraImport {
     pub images: Vec<PasteImageResult>,
     pub name: String,
     pub base_model: String,
+    pub version_name: String,
     pub published_at: String,
     pub usage_tips: Vec<String>,
     pub trigger_words: Vec<String>,

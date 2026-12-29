@@ -674,6 +674,34 @@ fn check_target(
     ))
 }
 
+/// Persists version names learned from checks so loras imported before the
+/// column existed show their version without another network request.
+fn backfill_version_names(data_dir: &Path) {
+    let names: Vec<(String, String)> = {
+        let m = manager();
+        m.results
+            .values()
+            .filter_map(|r| {
+                let name = r.current_version_name.trim();
+                (!name.is_empty()).then(|| (r.lora_id.clone(), name.to_string()))
+            })
+            .collect()
+    };
+    if names.is_empty() {
+        return;
+    }
+    let Ok(conn) = store::open(data_dir) else {
+        return;
+    };
+    for (lora_id, version_name) in names {
+        let _ = conn.execute(
+            "UPDATE loras SET version_name = ?1
+             WHERE id = ?2 AND TRIM(COALESCE(version_name, '')) = ''",
+            rusqlite::params![version_name, lora_id],
+        );
+    }
+}
+
 fn run_check(
     app: tauri::AppHandle,
     data_dir: std::path::PathBuf,
@@ -738,6 +766,7 @@ fn run_check(
             });
         }
     });
+    backfill_version_names(&data_dir);
     if cancel.load(Ordering::Relaxed) {
         finalize_check(&app, run_id, "cancelled", None);
     } else {
