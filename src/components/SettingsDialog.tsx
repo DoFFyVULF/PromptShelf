@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Download, Upload, FolderOpen, Loader2, Pencil, Trash2, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
+import { Download, Upload, FolderOpen, FolderSearch, Loader2, Pencil, Trash2, FolderUp, RefreshCw, Sun, Moon, Monitor } from "lucide-react";
 import { save as saveFileDialog, open as openFileDialog, message } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useI18n } from "../i18n";
@@ -44,6 +44,9 @@ interface SettingsDialogProps {
   /** Section to reveal on open (translation setup bubble, Civitai API key,
    *  ComfyUI downloads folder). */
   focusSection?: "translation" | "civitai" | "downloads" | null;
+  /** Close settings and open the LoRA folder scan dialog, prefilled with the
+   *  current (possibly unsaved) ComfyUI models folder. */
+  onScanLoraFolder?: (comfyModelsDir: string) => void;
 }
 
 /** A soft checkbox: the box fills with ink and the checkmark draws itself,
@@ -90,7 +93,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection, onScanLoraFolder }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const reducedMotion = useReducedMotion();
@@ -883,6 +886,25 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
               hint={t("settings.downloads.autoAddLora.hint")}
             />
           </div>
+          {onScanLoraFolder && (
+            <button
+              type="button"
+              onClick={() => onScanLoraFolder(draft.comfyui_models_dir ?? "")}
+              className="press mt-3 flex w-full cursor-pointer items-center gap-3 rounded-xl border border-hairline bg-card px-3.5 py-3 text-left transition-colors hover:bg-parchment"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-hairline bg-parchment text-ink">
+                <FolderSearch size={15} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13.5px] font-medium text-ink">
+                  {t("loraScan.cta.settings")}
+                </span>
+                <span className="mt-0.5 block text-[11.5px] leading-snug text-faint">
+                  {t("loraScan.cta.settingsHint")}
+                </span>
+              </span>
+            </button>
+          )}
         </section>
 
         <section>

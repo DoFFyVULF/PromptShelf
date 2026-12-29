@@ -56,6 +56,10 @@ import {
 } from "./components/ImportReceipts";
 import { importErrorToKey, type ImportJob } from "./components/ImportJobs";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { LoraScanDialog } from "./components/LoraScanDialog";
+import { LoraScanStatusChip } from "./components/LoraScanStatusChip";
+import { useLoraScan } from "./lib/useLoraScan";
+import { lorasSubdir } from "./lib/loraScan";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { GroupsPanel } from "./components/GroupsPanel";
 import { ConfirmDeleteButton } from "./components/ConfirmDeleteButton";
@@ -324,6 +328,8 @@ function Shell() {
   const [receipts, setReceipts] = useState<ImportReceipt[]>([]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanPreferredDir, setScanPreferredDir] = useState<string | null>(null);
   // Which settings section to reveal when the dialog opens (the card's
   // "translation isn't set up" bubble lands on the translation row).
   const [settingsFocus, setSettingsFocus] = useState<"translation" | "civitai" | "downloads" | null>(null);
@@ -667,6 +673,24 @@ function Shell() {
       setLoading(false);
     }
   }, [debouncedQ, loraGroupId, selectedTags, matchAllTags, loraSort, loraModels]);
+
+  // Folder scan runs in the background: the hook owns live progress for the
+  // toolbar chip and refreshes the shelf whenever an import adds models.
+  const scanOpenRef = useRef(false);
+  scanOpenRef.current = scanOpen;
+  const loraScan = useLoraScan((state) => {
+    void loadLoras();
+    void loadLoraGroups();
+    void loadMeta();
+    if (!scanOpenRef.current) {
+      toast(t("loraScan.finishedToast", { n: state.done }));
+    }
+  });
+
+  const openScan = useCallback((preferred?: string | null) => {
+    setScanPreferredDir(preferred?.trim() ? preferred : null);
+    setScanOpen(true);
+  }, []);
 
   /** Pinning never touches the shelf data: the tile flips its gild state, the
    * grid slides it into the new slot with a layout spring, and the write goes
@@ -2210,6 +2234,7 @@ function Shell() {
     loraEditorOpen ||
     importOpen ||
     settingsOpen ||
+    scanOpen ||
     groupsOpen ||
     tagsOpen ||
     updateOpen ||
@@ -2254,6 +2279,11 @@ function Shell() {
       onUpdateOpen={() => setUpdateOpen(true)}
       onUpdateDismissed={update.dismiss}
       onUpdateFound={update.adoptFound}
+      onScanLoraFolder={(comfyDir) => {
+        setSettingsOpen(false);
+        setSettingsFocus(null);
+        openScan(comfyDir.trim() ? lorasSubdir(comfyDir) : null);
+      }}
     />
   );
 
@@ -2368,6 +2398,16 @@ function Shell() {
         selectMode={selectMode}
         onToggleSelectMode={toggleSelectMode}
         lora={mode === "lora"}
+        scanChip={
+          mode === "lora" ? (
+            <LoraScanStatusChip
+              scan={loraScan.scan}
+              importState={loraScan.importState}
+              dismissed={loraScan.toolbarDismissed}
+              onOpen={() => setScanOpen(true)}
+            />
+          ) : null
+        }
       />
 
       <div className="relative min-h-0 flex-1">
@@ -2402,6 +2442,7 @@ function Shell() {
             onNew={mode === "prompt" ? openEditorNew : openLoraEditorNew}
             onPaste={() => void pasteGlobally()}
             onClear={() => undefined}
+            onScanFolder={() => openScan()}
           />
         ) : activeCards.length === 0 && anyFilter && activeJobs.length === 0 ? (
           <EmptyState
@@ -2676,6 +2717,22 @@ function Shell() {
       )}
 
       {settingsDialog}
+
+      {settings && (
+        <LoraScanDialog
+          open={scanOpen}
+          onClose={() => setScanOpen(false)}
+          controller={loraScan}
+          settings={settings}
+          preferredDir={scanPreferredDir}
+          onOpenShelf={() => {
+            setView("shelf");
+            setMode("lora");
+            window.localStorage.setItem("ps-mode", "lora");
+            if (scrollRef.current) jumpScroll(scrollRef.current, 0);
+          }}
+        />
+      )}
 
       {updateDialog}
 

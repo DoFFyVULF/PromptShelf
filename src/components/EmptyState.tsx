@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useInView, usePageInView } from "motion/react";
-import { ChevronsLeftRight, ClipboardPaste, ImagePlus, Import, Plus, SearchX } from "lucide-react";
+import { ChevronsLeftRight, ClipboardPaste, FolderSearch, ImagePlus, Import, Plus, SearchX } from "lucide-react";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 
@@ -151,11 +151,13 @@ interface EmptyStateProps {
   /** Lora shelf: the shelf CTA becomes "add lora", the second button imports. */
   lora?: boolean;
   onImport?: () => void;
+  /** Lora shelf: open the folder scan dialog. */
+  onScanFolder?: () => void;
   /** True while a dialog/panel covers the shelf — pauses the glyph motion. */
   paused?: boolean;
 }
 
-export function EmptyState({ hasFilters, onNew, onPaste, onClear, lora, onImport, paused }: EmptyStateProps) {
+export function EmptyState({ hasFilters, onNew, onPaste, onClear, lora, onImport, onScanFolder, paused }: EmptyStateProps) {
   const { t } = useI18n();
 
   if (hasFilters) {
@@ -190,6 +192,12 @@ export function EmptyState({ hasFilters, onNew, onPaste, onClear, lora, onImport
             <Plus size={15.5} />
             {t("empty.lora.add")}
           </button>
+          {onScanFolder && (
+            <button type="button" className="btn-ghost press cursor-pointer" onClick={onScanFolder}>
+              <FolderSearch size={15.5} />
+              {t("loraScan.cta.empty")}
+            </button>
+          )}
         </div>
         <p className="text-[12.5px] text-faint">{t("empty.lora.dropHint")}</p>
       </div>

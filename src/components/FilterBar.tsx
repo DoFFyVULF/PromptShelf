@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ChevronDown, Folder, ListChecks, Tag, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { groupColorStyle } from "../lib/groupStyle";
@@ -18,6 +19,8 @@ interface FilterBarProps {
   onToggleSelectMode: () => void;
   /** Lora shelf: pluralised count words differ. */
   lora?: boolean;
+  /** Centered overlay slot (LoRA folder scan status chip). */
+  scanChip?: ReactNode;
 }
 
 export function FilterBar({
@@ -32,14 +35,16 @@ export function FilterBar({
   onOpenTags,
   selectMode,
   onToggleSelectMode,
-  lora
+  lora,
+  scanChip
 }: FilterBarProps) {
   const { t, count } = useI18n();
   const hasTagsFilter = selected.length > 0;
   const tint = groupColorStyle(group?.color ?? "");
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 overflow-x-auto border-b border-line-soft px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="relative shrink-0 border-b border-line-soft">
+    <div className="flex h-11 items-center gap-2 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <button
         type="button"
         data-groups-trigger
@@ -116,6 +121,12 @@ export function FilterBar({
       </button>
 
       <span className="shrink-0 pl-1 text-[12px] text-faint">{count(shown, lora ? "lora" : "prompt")}</span>
+    </div>
+    {scanChip && (
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-16">
+        {scanChip}
+      </div>
+    )}
     </div>
   );
 }
