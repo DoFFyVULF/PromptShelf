@@ -65,35 +65,42 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.6**
+            **What's new in v0.3.7**
 
-            **LoRAs know when they're already on the shelf**
+            **LoRAs know when they're out of date**
 
-            - A compact LoraShelf lookup index is built and stored, so the app can tell at a glance whether a LoRA is already in your library.
-            - Prompt cards in the detail panel mark LoRAs that are already in LoraShelf, and the LoRA menu shows the same status before you add a duplicate.
-            - Civitai model cards in Explore wear the LoraShelf status too, so a model you already own is obvious while browsing.
+            - LoraShelf now checks your installed LoRAs against CivitAI. Newer versions surface in a dedicated update menu with a droplet animation, as update badges on hover across LoRA cards, and in a compact update card in the detail panel.
+            - The installed version name is stored and shown, so you always know what's on the shelf.
+            - Versions already sitting in your library are never offered again, and legacy slash-form CivitAI model keys are understood too.
+            - The "up to date" notice appears just once — and only when no version is recorded — then fades away after three seconds.
 
-            **Explore card size, your call**
+            **Scan a folder, fill the shelf**
 
-            - Card size is now a setting that persists between launches, and the Explore wall applies it.
-            - The card size steps through real column layouts instead of scaling a single grid, and card bodies stay memoized while the wall resizes — so resizing is smooth, not a rebuild.
-            - Import placeholders line up with the chosen card size.
+            - Point PromptShelf at a folder of LoRAs: each file is fingerprinted with SHA-256, looked up on CivitAI and imported in bulk, with results cached and previews fetched.
+            - A scan dialog and a toolbar status chip keep you posted — progress is phase-aware while the scan runs, and the finished-scan reminder can be dismissed.
+            - Scanning is reachable from the toolbar, settings and the empty state, and cached previews carry over to libraries you already have.
 
-            **Save models where you want**
+            **Authors, one click away**
 
-            - Downloads now support custom subfolders inside the ComfyUI model directories, and you can pick a custom ComfyUI save folder right from the model card.
+            - Author names in the detail panel now open a Civitai user profile overlay — avatar, stats, badges and the author's models.
+            - The profile's model list can be filtered by base model, and your sort and filters are remembered between visits.
+            - When the API returns no avatar, it's resolved from the site profile instead.
 
-            **LoRAs, drawn as a tree**
+            **New cards read your clipboard**
 
-            - LoRAs in the detail panel grow on a central strength tree with a compact list toggle, and the tree twigs curve into soft gravity arches.
-            - LoRA tiles are sculpted asymmetrically with a strength sparkline, and column previews are balanced with hyphens kept whole.
-            - Ragged LoRA chips are replaced by an aligned, collapsible list.
+            - Open New card with copied text and it appears as a translucent ghost prompt inside the empty field — press **Tab** to accept it.
+            - The ghost fades and lifts in together with its Tab hint, confirms the accepted text with a soft wash, and snaps instantly under reduced motion.
+            - A copied image gets a preview right in the new card as well.
 
-            **Base models, split and filterable**
+            **Prompts, straight from the image**
 
-            - Prompt cards now store the base model separately from the checkpoint, and the base model is extracted automatically on CivitAI import.
-            - Shelves can be filtered by canonical base model.
-            - The sort menu gains a **by models** picker; the models menu grows symmetrically around its trigger, and scrollbars stay hidden while the sort menu morphs.
+            - ComfyUI and A1111 generation data is parsed directly from images.
+            - New cards prefill from recognized metadata automatically — the Apply button is gone.
+
+            **Small touches**
+
+            - Grouped LoRA families can be moved to another group as a whole.
+            - Long LoRA names wrap neatly in the tree view.
 
             ---
 
