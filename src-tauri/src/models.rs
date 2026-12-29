@@ -320,6 +320,9 @@ pub struct NewLoraInput {
     /// Origin fingerprint from an import (e.g. `civitai:model:2945627`).
     #[serde(default)]
     pub source_key: Option<String>,
+    /// Absolute path of an already-downloaded model file on disk.
+    #[serde(default)]
+    pub file_path: String,
 }
 
 #[derive(Deserialize, Clone)]

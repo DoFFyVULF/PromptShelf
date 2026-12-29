@@ -138,6 +138,25 @@ CREATE TABLE IF NOT EXISTS model_downloads (
 );
 CREATE INDEX IF NOT EXISTS idx_model_downloads_model ON model_downloads(model_id, version_id);
 CREATE INDEX IF NOT EXISTS idx_model_downloads_completed ON model_downloads(completed_at);
+-- Cache for scanning already-downloaded model folders (path -> hash + CivitAI lookup).
+CREATE TABLE IF NOT EXISTS lora_file_scans (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    mtime INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    model_id INTEGER,
+    version_id INTEGER,
+    model_name TEXT,
+    version_name TEXT,
+    model_type TEXT,
+    base_model TEXT,
+    trained_words TEXT NOT NULL DEFAULT '[]',
+    image_count INTEGER NOT NULL DEFAULT 0,
+    preview_url TEXT,
+    status TEXT NOT NULL,
+    error TEXT,
+    looked_up_at TEXT NOT NULL
+);
 "#;
 
 pub fn open(dir: &Path) -> Result<Connection, String> {

@@ -489,6 +489,8 @@ pub fn create_lora_inner(dir: &Path, input: NewLoraInput) -> Result<LoraDetail, 
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
     let text_hash = dedup::text_fingerprint(&name);
+    let file_path = input.file_path.trim().to_string();
+    let file_path = if file_path.is_empty() { None } else { Some(file_path) };
 
     let group_id = match input.group_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(g) => {
@@ -504,11 +506,12 @@ pub fn create_lora_inner(dir: &Path, input: NewLoraInput) -> Result<LoraDetail, 
 
     conn.execute(
         "INSERT INTO loras(id, name, base_model, published_at, usage_tips, trigger_words, description,
-                           primary_tag, note, rating, created_at, updated_at, group_id, source_key, text_hash)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14)",
+                           primary_tag, note, rating, created_at, updated_at, group_id, source_key, text_hash,
+                           file_path)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12,?13,?14,?15)",
         params![
             id, name, base_model, published_at, usage_tips, trigger_words, description,
-            primary_tag, note, rating, ts, group_id, source_key, text_hash
+            primary_tag, note, rating, ts, group_id, source_key, text_hash, file_path
         ],
     )
     .map_err(es)?;
@@ -1219,6 +1222,7 @@ mod tests {
                 images: vec![],
                 group_id: None,
                 source_key: None,
+                file_path: String::new(),
             },
         )
         .unwrap();
@@ -1294,6 +1298,7 @@ mod tests {
                 images: vec![],
                 group_id: None,
                 source_key: None,
+                file_path: String::new(),
             },
         )
         .unwrap();
@@ -1332,6 +1337,7 @@ mod tests {
                 images: vec![],
                 group_id: None,
                 source_key: Some("civitai:model:10:20".into()),
+                file_path: String::new(),
             },
         )
         .unwrap();
@@ -1354,6 +1360,7 @@ mod tests {
                 images: vec![],
                 group_id: None,
                 source_key: Some("civitai:model:30:40".into()),
+                file_path: String::new(),
             },
         )
         .unwrap();
@@ -1407,6 +1414,7 @@ mod repro {
             images: vec![],
             group_id: None,
             source_key: Some("civitai:model/2846111".into()),
+            file_path: String::new(),
         };
         let created = create_lora_inner(&dir, input).unwrap();
 
@@ -1421,6 +1429,76 @@ mod repro {
 
         let hits = find_lora_duplicates(&dir, &check).unwrap();
         assert!(hits.is_empty(), "after delete there must be no duplicates");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn created_lora_with_file_path_is_downloaded_in_index_and_detail() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-lora-create-file-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model_file = dir.join("installed.safetensors");
+        std::fs::write(&model_file, b"weights").unwrap();
+        let model_path = model_file.to_string_lossy().into_owned();
+
+        let created = create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Installed lora".into(),
+                base_model: "Krea 2".into(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec!["trig".into()],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: Some("civitai:model:10:20".into()),
+                file_path: model_path.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(created.file_path, model_path);
+        assert!(created.downloaded);
+        assert_eq!(created.downloaded_path.as_deref(), Some(model_path.as_str()));
+
+        let index = lora_shelf_index_inner(&dir).unwrap();
+        let entry = index
+            .iter()
+            .find(|e| e.source_key == "civitai:model:10:20")
+            .unwrap();
+        assert!(entry.downloaded);
+        assert_eq!(entry.name, "Installed lora");
+
+        // Blank file_path stays empty rather than storing whitespace.
+        let plain = create_lora_inner(
+            &dir,
+            NewLoraInput {
+                name: "Plain lora".into(),
+                base_model: String::new(),
+                published_at: String::new(),
+                usage_tips: vec![],
+                trigger_words: vec![],
+                description: String::new(),
+                primary_tag: None,
+                note: String::new(),
+                rating: 0,
+                tags: vec![],
+                images: vec![],
+                group_id: None,
+                source_key: Some("civitai:model:30:40".into()),
+                file_path: "  ".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(plain.file_path, "");
+        assert!(!plain.downloaded);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

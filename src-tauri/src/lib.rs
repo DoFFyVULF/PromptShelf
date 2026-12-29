@@ -8,6 +8,7 @@ mod downloads;
 mod group_style;
 mod image_meta;
 mod images;
+mod lora_scan;
 mod loras;
 mod models;
 mod store;
@@ -120,6 +121,12 @@ pub fn run() {
             downloads::civitai_download_clear,
             downloads::civitai_downloads_clear_history,
             downloads::civitai_list_model_subdirs,
+            lora_scan::lora_scan_start,
+            lora_scan::lora_scan_state,
+            lora_scan::lora_scan_cancel,
+            lora_scan::lora_scan_import,
+            lora_scan::lora_scan_import_cancel,
+            lora_scan::lora_scan_import_state,
             account::civitai_account,
             account::civitai_set_local_avatar,
             account::civitai_clear_local_avatar,

@@ -57,7 +57,7 @@ fn parse_link(raw: &str) -> Result<(LinkKind, String), String> {
 
 // ---------------------------------------------------------------- http
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
         .timeout_read(Duration::from_secs(60))
@@ -1168,7 +1168,134 @@ fn primary_tag_of(model: &Value, tags: &[String]) -> Option<String> {
     model.get("type").and_then(scalar).map(|t| t.to_lowercase())
 }
 
-fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport, String> {
+// ---------------------------------------------------------------- hash lookup (installed files)
+
+/// One hit from CivitAI's public by-hash endpoint. The endpoint returns the
+/// model version only (no description/usage tips); those are fetched with
+/// [`run_model`] at import time.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HashLookupFound {
+    pub model_id: i64,
+    pub version_id: i64,
+    pub model_name: String,
+    pub version_name: String,
+    pub model_type: String,
+    pub base_model: String,
+    pub trained_words: Vec<String>,
+    pub image_count: usize,
+    pub preview_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum HashLookup {
+    Found(HashLookupFound),
+    NotFound,
+}
+
+/// Parse a `/api/v1/model-versions/by-hash/<sha256>` response body.
+pub(crate) fn parse_hash_lookup(v: &Value) -> Result<HashLookup, String> {
+    let model = v.get("model");
+    let model_id = v
+        .get("modelId")
+        .and_then(Value::as_i64)
+        .or_else(|| model.and_then(|m| m.get("id")).and_then(Value::as_i64));
+    let version_id = v.get("id").and_then(Value::as_i64);
+    let (Some(model_id), Some(version_id)) = (model_id, version_id) else {
+        return Err("CIVITAI_NETWORK: unexpected by-hash response".to_string());
+    };
+    let version_name = v.get("name").and_then(scalar).unwrap_or_default();
+    let model_name = model
+        .and_then(|m| m.get("name"))
+        .and_then(scalar)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| version_name.clone());
+    let model_type = model
+        .and_then(|m| m.get("type"))
+        .and_then(scalar)
+        .unwrap_or_default();
+    let base_model = v.get("baseModel").and_then(scalar).unwrap_or_default();
+    let trained_words = trained_words_of(v);
+    let images = v.get("images").and_then(|i| i.as_array());
+    let image_count = images.map(|a| a.len()).unwrap_or(0);
+    let preview_url = images.and_then(|a| {
+        a.iter()
+            .filter(|im| im.get("type").and_then(scalar).as_deref() != Some("video"))
+            .find_map(|im| im.get("url").and_then(scalar))
+    });
+    Ok(HashLookup::Found(HashLookupFound {
+        model_id,
+        version_id,
+        model_name,
+        version_name,
+        model_type,
+        base_model,
+        trained_words,
+        image_count,
+        preview_url,
+    }))
+}
+
+/// Public by-hash lookup (works without an API key). `404` means the file is
+/// not on CivitAI; `429`/`5xx` are retried up to three times with backoff.
+#[allow(dead_code)]
+pub(crate) fn lookup_model_version_by_hash(
+    data_dir: &std::path::Path,
+    sha256: &str,
+) -> Result<HashLookup, String> {
+    let api_key = crate::store::open(data_dir)
+        .and_then(|conn| crate::store::read_civitai_key(&conn))
+        .unwrap_or_default();
+    let agent = agent();
+    lookup_model_version_by_hash_with(&agent, &api_key, sha256)
+}
+
+pub(crate) fn lookup_model_version_by_hash_with(
+    agent: &ureq::Agent,
+    api_key: &str,
+    sha256: &str,
+) -> Result<HashLookup, String> {
+    let hash = sha256.trim().to_ascii_lowercase();
+    if hash.is_empty() || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("CIVITAI_HASH_INVALID".to_string());
+    }
+    let url = format!("https://civitai.com/api/v1/model-versions/by-hash/{hash}");
+    let key = api_key.trim();
+    const RETRIES: usize = 3;
+    let mut attempt = 0usize;
+    loop {
+        let mut req = agent.get(&url).set("Origin", "https://civitai.com");
+        if !key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {key}"));
+        }
+        match req.call() {
+            Ok(resp) => {
+                let mut body = String::new();
+                resp.into_reader()
+                    .take(8 * 1024 * 1024)
+                    .read_to_string(&mut body)
+                    .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+                let v: Value = serde_json::from_str(&body)
+                    .map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))?;
+                return parse_hash_lookup(&v);
+            }
+            Err(ureq::Error::Status(404, _)) => return Ok(HashLookup::NotFound),
+            Err(ureq::Error::Status(code, _)) if code == 401 || code == 403 => {
+                return Ok(HashLookup::NotFound)
+            }
+            Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => {
+                if attempt < RETRIES {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(350 * (1u64 << (attempt - 1))));
+                    continue;
+                }
+                return Err(format!("CIVITAI_NETWORK: HTTP {code}"));
+            }
+            Err(e) => return Err(format!("CIVITAI_NETWORK: {e}")),
+        }
+    }
+}
+
+pub(crate) fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport, String> {
     let (model_id, version_id) = parse_model_link(url)?;
     let agent = agent();
     let (api_key, lora_previews): (String, u32) = crate::store::open(data_dir)
@@ -2225,6 +2352,76 @@ mod tests {
         assert!(options.iter().all(|m| !m.name.contains("Krea2_") && !m.name.contains("KREA2")));
         // A completed pass is retired; later calls are cheap no-ops.
         assert_eq!(backfill_card_base_models_inner(&dir).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_by_hash_responses_for_loras_and_checkpoints() {
+        let lora = serde_json::json!({
+            "id": 3067659,
+            "name": "v1.0",
+            "modelId": 2533032,
+            "baseModel": "Krea 2",
+            "trainedWords": ["krea style", "painterly"],
+            "model": { "id": 2533032, "name": "Age Krea2", "type": "LORA" },
+            "images": [
+                { "url": "https://img/a.mp4", "type": "video" },
+                { "url": "https://img/a.jpeg", "type": "image" }
+            ]
+        });
+        assert_eq!(
+            parse_hash_lookup(&lora).unwrap(),
+            HashLookup::Found(HashLookupFound {
+                model_id: 2533032,
+                version_id: 3067659,
+                model_name: "Age Krea2".into(),
+                version_name: "v1.0".into(),
+                model_type: "LORA".into(),
+                base_model: "Krea 2".into(),
+                trained_words: vec!["krea style".into(), "painterly".into()],
+                image_count: 2,
+                preview_url: Some("https://img/a.jpeg".into()),
+            })
+        );
+
+        let checkpoint = serde_json::json!({
+            "id": 42,
+            "name": "Checkpoint v2",
+            "model": { "id": 7, "name": "Big Model", "type": "Checkpoint" },
+            "baseModel": "SDXL 1.0",
+            "trainedWords": []
+        });
+        match parse_hash_lookup(&checkpoint).unwrap() {
+            HashLookup::Found(f) => {
+                assert_eq!(f.model_id, 7);
+                assert_eq!(f.version_id, 42);
+                assert_eq!(f.model_type, "Checkpoint");
+                assert!(f.trained_words.is_empty());
+                assert_eq!(f.image_count, 0);
+                assert_eq!(f.preview_url, None);
+            }
+            other => panic!("expected found, got {other:?}"),
+        }
+        assert!(parse_hash_lookup(&serde_json::json!({ "error": "Model not found" })).is_err());
+    }
+
+    #[test]
+    #[ignore = "live CivitAI lookup"]
+    fn looks_up_real_file_by_hash() {
+        let dir = std::env::temp_dir().join(format!("promptshelf-hash-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let found = lookup_model_version_by_hash(
+            &dir,
+            "43fb1a7dc734f99df01add68c15a1bddb9bfdbca0a8773afa9b4968c03f60a9c",
+        )
+        .unwrap();
+        match found {
+            HashLookup::Found(f) => {
+                assert_eq!(f.model_id, 2533032);
+                assert_eq!(f.version_id, 3067659);
+            }
+            other => panic!("expected found, got {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
