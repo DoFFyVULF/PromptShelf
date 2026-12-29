@@ -130,17 +130,17 @@ function UpdateStatusRow({
           ? "border-action/25 bg-action/[0.06] text-action"
           : "border-hairline bg-card text-muted";
   return (
-    <div className="flex items-start gap-2.5">
+    <div className="flex items-start gap-2">
       <span
         aria-hidden
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] border ${toneClass}`}
+        className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border ${toneClass}`}
       >
         {icon}
       </span>
-      <div className="min-w-0 flex-1 pt-0.5">
-        <p className="text-[12px] leading-snug font-medium break-words text-ink">{title}</p>
+      <div className="min-w-0 flex-1">
+        <p className="text-[11.5px] leading-snug font-medium break-words text-ink">{title}</p>
         {hint && (
-          <p className="mt-1 text-[11.5px] leading-relaxed break-words text-muted select-text">{hint}</p>
+          <p className="mt-0.5 text-[10.5px] leading-relaxed break-words text-muted select-text">{hint}</p>
         )}
       </div>
     </div>
@@ -180,43 +180,45 @@ function LoraUpdateCard({
   const currentName = result?.currentVersionName.trim() ?? "";
   const currentVersion =
     currentName || (result?.currentVersionId != null ? `#${result.currentVersionId}` : "");
+  const stateError = state.status === "error" && inScope && !result;
+  const hasBody = Boolean(result) || checkingThis || cancelledThis || stateError;
 
   return (
     <section
       aria-label={t("updates.detail.title")}
       className="overflow-hidden rounded-card border border-hairline bg-parchment"
     >
-      <div className="flex items-center gap-2.5 px-3.5 py-3">
+      <div className="flex items-center gap-2 px-2.5 py-1.5">
         <span
           aria-hidden
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-action/10 text-action"
+          className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-[7px] bg-action/10 text-action"
         >
           {checkingThis ? (
-            <RefreshCw size={13.5} strokeWidth={2.1} className="spin" />
+            <RefreshCw size={11.5} strokeWidth={2.1} className="spin" />
           ) : (
-            <ArrowUpCircle size={15} strokeWidth={2} />
+            <ArrowUpCircle size={12.5} strokeWidth={2} />
           )}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[12.5px] font-semibold tracking-[-0.008em] text-ink">
+        <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <p className="shrink-0 text-[11.5px] font-semibold tracking-[-0.008em] text-ink">
             {t("updates.detail.title")}
           </p>
-          <p className="mt-0.5 truncate text-[11px] text-faint">{t("updates.subtitle")}</p>
+          <p className="min-w-0 truncate text-[10.5px] text-faint">{t("updates.subtitle")}</p>
         </div>
         <button
           type="button"
           onClick={checkThis}
           disabled={running}
-          className={`press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors disabled:cursor-default disabled:opacity-55 ${
+          className={`press flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium transition-colors disabled:cursor-default disabled:opacity-55 ${
             checkingThis
               ? "border-action/30 bg-action/[0.07] text-action"
               : "border-hairline bg-card text-body hover:border-action/40 hover:bg-action/[0.06] hover:text-action disabled:hover:border-hairline disabled:hover:bg-card disabled:hover:text-body"
           }`}
         >
           {checkingThis ? (
-            <Loader2 size={12.5} className="spin" aria-hidden />
+            <Loader2 size={11} className="spin" aria-hidden />
           ) : (
-            <RefreshCw size={12.5} strokeWidth={2.1} aria-hidden />
+            <RefreshCw size={11} strokeWidth={2.1} aria-hidden />
           )}
           <span>
             {checkingThis
@@ -228,112 +230,114 @@ function LoraUpdateCard({
         </button>
       </div>
 
-      <div className="border-t border-hairline/70 px-3.5 py-3">
-        {result ? (
-          result.status === "ok" ? (
-            <div>
-              <p className="text-[12px] font-medium text-ink">
-                {t("updates.detail.available", { n: result.versions.length })}
-              </p>
-              {currentVersion && (
-                <p className="mt-0.5 truncate text-[11.5px] text-muted" title={currentVersion}>
-                  {t("updates.detail.current", { version: currentVersion })}
-                </p>
-              )}
-              <ul className="mt-2.5 divide-y divide-hairline/70 overflow-hidden rounded-[12px] border border-hairline bg-card">
-                {result.versions.map((version) => {
-                  const versionName = version.name.trim() || t("updates.versionFallback");
-                  const versionBase = version.baseModel.trim() || baseModel.trim();
-                  const versionDate = formatDate(version.publishedAt);
-                  return (
-                    <li key={version.id} className="flex items-stretch">
-                      <button
-                        type="button"
-                        onClick={() => onOpenModelInApp(version.url)}
-                        title={`${versionName} · ${t("updates.detail.openInApp")}`}
-                        className="press flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left outline-none transition-colors hover:bg-parchment focus-visible:bg-parchment"
-                      >
-                        <span
-                          aria-hidden
-                          className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-[8px] bg-action/10 text-action"
+      {hasBody && (
+        <div className="border-t border-hairline/70 px-2.5 py-2">
+          {result ? (
+            result.status === "ok" ? (
+              <div>
+                <div className="flex min-w-0 items-baseline justify-between gap-2">
+                  <p className="shrink-0 text-[11.5px] font-medium text-ink">
+                    {t("updates.detail.available", { n: result.versions.length })}
+                  </p>
+                  {currentVersion && (
+                    <p className="min-w-0 truncate text-[10.5px] text-muted" title={currentVersion}>
+                      {t("updates.detail.current", { version: currentVersion })}
+                    </p>
+                  )}
+                </div>
+                <ul className="mt-1.5 divide-y divide-hairline/70 overflow-hidden rounded-[10px] border border-hairline bg-card">
+                  {result.versions.map((version) => {
+                    const versionName = version.name.trim() || t("updates.versionFallback");
+                    const versionBase = version.baseModel.trim() || baseModel.trim();
+                    const versionDate = formatDate(version.publishedAt);
+                    return (
+                      <li key={version.id} className="flex items-stretch">
+                        <button
+                          type="button"
+                          onClick={() => onOpenModelInApp(version.url)}
+                          title={`${versionName} · ${t("updates.detail.openInApp")}`}
+                          className="press flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-left outline-none transition-colors hover:bg-parchment focus-visible:bg-parchment"
                         >
-                          <ArrowUp size={13} strokeWidth={2.4} />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[12.5px] font-medium text-ink">
-                            {versionName}
+                          <span
+                            aria-hidden
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-action/10 text-action"
+                          >
+                            <ArrowUp size={11} strokeWidth={2.4} />
                           </span>
-                          {(versionBase || versionDate) && (
-                            <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-faint">
-                              {versionBase && <span className="min-w-0 truncate">{versionBase}</span>}
-                              {versionBase && versionDate && (
-                                <span className="shrink-0" aria-hidden>
-                                  ·
-                                </span>
-                              )}
-                              {versionDate && <span className="shrink-0">{versionDate}</span>}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[11.5px] font-medium text-ink">
+                              {versionName}
                             </span>
-                          )}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void api.openUrl(version.url).catch(() => toast(t("toast.error"), "error"));
-                        }}
-                        aria-label={t("updates.detail.openVersion")}
-                        title={t("updates.detail.openVersion")}
-                        className="press flex w-9 shrink-0 cursor-pointer items-center justify-center border-l border-hairline/70 text-faint outline-none transition-colors hover:bg-parchment hover:text-action focus-visible:bg-parchment focus-visible:text-action"
-                      >
-                        <ExternalLink size={13} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ) : result.status === "up_to_date" ? (
-            <UpdateStatusRow
-              icon={<CheckCircle2 size={14} />}
-              tone="success"
-              title={t("updates.detail.upToDate")}
-              hint={currentVersion ? t("updates.detail.current", { version: currentVersion }) : undefined}
-            />
-          ) : result.status === "not_found" ? (
-            <UpdateStatusRow
-              icon={<AlertCircle size={14} />}
-              title={t("updates.detail.notFound")}
-              hint={t("updates.detail.notFoundHint")}
-            />
-          ) : result.status === "no_source" ? (
-            <UpdateStatusRow
-              icon={<Info size={14} />}
-              title={t("updates.detail.noSource")}
-              hint={t("updates.detail.noSourceHint")}
-            />
+                            {(versionBase || versionDate) && (
+                              <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] text-faint">
+                                {versionBase && <span className="min-w-0 truncate">{versionBase}</span>}
+                                {versionBase && versionDate && (
+                                  <span className="shrink-0" aria-hidden>
+                                    ·
+                                  </span>
+                                )}
+                                {versionDate && <span className="shrink-0">{versionDate}</span>}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void api.openUrl(version.url).catch(() => toast(t("toast.error"), "error"));
+                          }}
+                          aria-label={t("updates.detail.openVersion")}
+                          title={t("updates.detail.openVersion")}
+                          className="press flex w-8 shrink-0 cursor-pointer items-center justify-center border-l border-hairline/70 text-faint outline-none transition-colors hover:bg-parchment hover:text-action focus-visible:bg-parchment focus-visible:text-action"
+                        >
+                          <ExternalLink size={12} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : result.status === "up_to_date" ? (
+              <UpdateStatusRow
+                icon={<CheckCircle2 size={12} />}
+                tone="success"
+                title={t("updates.detail.upToDate")}
+                hint={currentVersion ? t("updates.detail.current", { version: currentVersion }) : undefined}
+              />
+            ) : result.status === "not_found" ? (
+              <UpdateStatusRow
+                icon={<AlertCircle size={12} />}
+                title={t("updates.detail.notFound")}
+                hint={t("updates.detail.notFoundHint")}
+              />
+            ) : result.status === "no_source" ? (
+              <UpdateStatusRow
+                icon={<Info size={12} />}
+                title={t("updates.detail.noSource")}
+                hint={t("updates.detail.noSourceHint")}
+              />
+            ) : (
+              <UpdateStatusRow
+                icon={<AlertCircle size={12} />}
+                tone="warning"
+                title={t("updates.detail.error")}
+                hint={result.error || undefined}
+              />
+            )
+          ) : checkingThis ? (
+            <UpdateStatusRow icon={<Loader2 size={12} className="spin" />} tone="action" title={t("updates.detail.checking")} />
+          ) : cancelledThis ? (
+            <UpdateStatusRow icon={<Info size={12} />} title={t("updates.detail.cancelled")} />
           ) : (
             <UpdateStatusRow
-              icon={<AlertCircle size={14} />}
+              icon={<AlertCircle size={12} />}
               tone="warning"
-              title={t("updates.detail.error")}
-              hint={result.error || undefined}
+              title={t("updates.failed")}
+              hint={state.error || undefined}
             />
-          )
-        ) : checkingThis ? (
-          <UpdateStatusRow icon={<Loader2 size={14} className="spin" />} tone="action" title={t("updates.detail.checking")} />
-        ) : cancelledThis ? (
-          <UpdateStatusRow icon={<Info size={14} />} title={t("updates.detail.cancelled")} />
-        ) : state.status === "error" && inScope ? (
-          <UpdateStatusRow
-            icon={<AlertCircle size={14} />}
-            tone="warning"
-            title={t("updates.failed")}
-            hint={state.error || undefined}
-          />
-        ) : (
-          <p className="text-[11.5px] leading-relaxed text-muted">{t("updates.none.hint")}</p>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
