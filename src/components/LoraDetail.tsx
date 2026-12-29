@@ -148,17 +148,60 @@ function UpdateStatusRow({
   );
 }
 
+const UP_TO_DATE_SEEN_KEY = "ps-lora-up-to-date-seen";
+let upToDateSeenIds: Set<string> | null = null;
+
+/** Loras that already used their one-time up-to-date notice, remembered
+ *  across sessions so reopening a versionless lora stays quiet. */
+function upToDateSeen(): Set<string> {
+  if (upToDateSeenIds) return upToDateSeenIds;
+  const ids = new Set<string>();
+  try {
+    const raw = window.localStorage.getItem(UP_TO_DATE_SEEN_KEY);
+    if (raw) {
+      const list: unknown = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        for (const id of list) {
+          if (typeof id === "string") ids.add(id);
+        }
+      }
+    }
+  } catch {
+    /* restricted storage — still remember it for this session */
+  }
+  upToDateSeenIds = ids;
+  return ids;
+}
+
+function hasShownUpToDateNotice(loraId: string): boolean {
+  return upToDateSeen().has(loraId);
+}
+
+function markUpToDateNoticeShown(loraId: string): void {
+  const seen = upToDateSeen();
+  if (seen.has(loraId)) return;
+  seen.add(loraId);
+  try {
+    window.localStorage.setItem(UP_TO_DATE_SEEN_KEY, JSON.stringify(Array.from(seen)));
+  } catch {
+    /* storage unavailable — the in-memory set still covers this session */
+  }
+}
+
 /** CivitAI update card for one lora: checks just this lora and lists newer
  *  versions built for the same base model. */
 function LoraUpdateCard({
   loraId,
   groupId,
   baseModel,
+  versionSpecified,
   onOpenModelInApp
 }: {
   loraId: string;
   groupId: string;
   baseModel: string;
+  /** The lora already carries a version name, so no up-to-date hint is needed. */
+  versionSpecified: boolean;
   onOpenModelInApp: (url: string) => void;
 }) {
   const { t, formatDate } = useI18n();
@@ -187,16 +230,34 @@ function LoraUpdateCard({
       ? `${loraId}:${result.checkedAt}:${result.currentVersionId ?? ""}`
       : "";
   const reduceMotion = useReducedMotion();
+  const [shownUpToDateKey, setShownUpToDateKey] = useState("");
   const [hiddenUpToDateKey, setHiddenUpToDateKey] = useState("");
+
+  // The up-to-date row exists to surface a still-unset version once; after it
+  // fades out it never comes back, even on recheck or the next app launch.
+  const canShowUpToDate =
+    Boolean(upToDateKey) &&
+    !checkingThis &&
+    !versionSpecified &&
+    !hasShownUpToDateNotice(loraId);
+
   useEffect(() => {
-    if (!upToDateKey) return;
-    const timer = window.setTimeout(() => setHiddenUpToDateKey(upToDateKey), 3000);
+    if (!canShowUpToDate) return;
+    markUpToDateNoticeShown(loraId);
+    setShownUpToDateKey(upToDateKey);
+  }, [canShowUpToDate, loraId, upToDateKey]);
+
+  useEffect(() => {
+    if (!shownUpToDateKey) return;
+    const timer = window.setTimeout(() => setHiddenUpToDateKey(shownUpToDateKey), 3000);
     return () => window.clearTimeout(timer);
-  }, [upToDateKey]);
+  }, [shownUpToDateKey]);
 
   const hideUpToDate =
     result?.status === "up_to_date" &&
-    (checkingThis || hiddenUpToDateKey === upToDateKey);
+    (checkingThis ||
+      shownUpToDateKey !== upToDateKey ||
+      hiddenUpToDateKey === upToDateKey);
   const visibleResult = result && !hideUpToDate ? result : null;
   const stateError = state.status === "error" && inScope && !visibleResult;
   const hasBody = Boolean(visibleResult) || checkingThis || cancelledThis || stateError;
@@ -1091,6 +1152,7 @@ export function LoraDetail({
                     loraId={lora.id}
                     groupId={lora.group_id}
                     baseModel={lora.base_model}
+                    versionSpecified={Boolean((lora.version_name || "").trim())}
                     onOpenModelInApp={onOpenModelInApp}
                   />
                 )}
