@@ -31,6 +31,8 @@ interface LoraGridProps {
   onOpenFamily: (id: string) => void;
   /** Pins every variant in the group, so the deck floats to the top. */
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  /** Selects or deselects every variant in a family deck together. */
+  onToggleFamilySelect: (memberIds: string[]) => void;
   /** Group Appearance colours, resolved per tile so a colour edit re-tints the shelf. */
   groups: GroupInfo[];
   /** The shelf's scroll container, used to window the rows. */
@@ -318,6 +320,7 @@ interface LoraRowProps {
   onTogglePin: (id: string, pinned: boolean) => void;
   onOpenFamily: (id: string) => void;
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  onToggleFamilySelect: (memberIds: string[]) => void;
   groupsById: Map<string, GroupInfo>;
 }
 
@@ -338,6 +341,7 @@ const LoraRow = memo(function LoraRow({
   onTogglePin,
   onOpenFamily,
   onToggleFamilyPin,
+  onToggleFamilySelect,
   groupsById
 }: LoraRowProps) {
   return (
@@ -347,12 +351,18 @@ const LoraRow = memo(function LoraRow({
         if (entry.kind === "family") {
           // the deck reads as pinned only when every variant is
           const pinned = entry.family.members.every((member) => member.pinned);
+          const selected = entry.family.members.every((member) =>
+            selection.includes(member.id),
+          );
           return (
             <TileShell key={entry.key} pinned={pinned}>
               <LoraFamilyTile
                 family={entry.family}
                 onOpen={onOpenFamily}
                 onTogglePin={onToggleFamilyPin}
+                selectMode={selectMode}
+                selected={selected}
+                onToggleSelect={onToggleFamilySelect}
                 delay={enter ? index * 28 : 0}
                 enter={enter}
               />
@@ -381,7 +391,7 @@ const LoraRow = memo(function LoraRow({
   );
 });
 
-export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, groups, scrollRef }: LoraGridProps) {
+export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, onToggleFamilySelect, groups, scrollRef }: LoraGridProps) {
   const entering = useEntranceWindow();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   // Members disappear from the grid and are represented by one deck tile at
@@ -451,6 +461,7 @@ export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, select
                   onTogglePin={onTogglePin}
                   onOpenFamily={onOpenFamily}
                   onToggleFamilyPin={onToggleFamilyPin}
+                  onToggleFamilySelect={onToggleFamilySelect}
                   groupsById={groupsById}
                 />
               </VirtualRow>

@@ -3,7 +3,9 @@ import { motion, useReducedMotion } from "motion/react";
 import { Layers2, Pin } from "lucide-react";
 import { useI18n, type DictKey } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
+import { CARD_DRAG_TYPE } from "./Grid";
 import type { LoraFamily } from "../lib/loraFamilies";
 
 interface LoraFamilyTileProps {
@@ -11,6 +13,9 @@ interface LoraFamilyTileProps {
   onOpen: (id: string) => void;
   /** Pins or unpins every variant the group is made of. */
   onTogglePin: (memberIds: string[], pinned: boolean) => void;
+  selectMode: boolean;
+  selected: boolean;
+  onToggleSelect: (memberIds: string[]) => void;
   delay: number;
   /** First-screen tiles keep the staggered entrance; scrolled-in ones do not. */
   enter: boolean;
@@ -26,11 +31,15 @@ export function LoraFamilyTile({
   family,
   onOpen,
   onTogglePin,
+  selectMode,
+  selected,
+  onToggleSelect,
   delay,
   enter,
 }: LoraFamilyTileProps) {
   const { t, lang, formatDate } = useI18n();
   const reduce = useReducedMotion() ?? false;
+  const [dragging, setDragging] = useState(false);
   // seeded once: a reorder must not replay the entrance animation
   const [stagger] = useState(() => Math.min(delay, 320));
   // A deck mounted by the virtual window after the first beat stays quiet.
@@ -57,17 +66,47 @@ export function LoraFamilyTile({
         ? "family.variants.one"
         : "family.variants.other";
 
-  const activate = () => onOpen(family.id);
+  const activate = () => {
+    if (selectMode) onToggleSelect(memberIds);
+    else onOpen(family.id);
+  };
+
+  /** The deck drags every variant together, so dropping it on a group moves
+   * the whole set instead of leaving members behind. */
+  const onDragStart = (e: React.DragEvent) => {
+    try {
+      e.dataTransfer.setData(CARD_DRAG_TYPE, JSON.stringify(memberIds));
+      e.dataTransfer.setData("text/plain", `promptshelf:${memberIds.length}`);
+    } catch {
+      /* some engines restrict custom types */
+    }
+    e.dataTransfer.effectAllowed = "move";
+    attachCardGhost(e, {
+      title: family.name,
+      strong: true,
+      count: memberIds.length,
+      badge: t(family.reason === "version" ? "family.badge.version" : "family.badge.model"),
+      meta: t(variantKey, { n }),
+    });
+    window.setTimeout(() => setDragging(true), 0);
+  };
 
   return (
     <article
       className={`${entrance ? "anim-tile " : ""}group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-card border bg-card transition-[border-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:border-line-hover hover:shadow-tile-hover ${
-        pinned ? "tile-pinned" : "border-hairline"
+        dragging
+          ? "scale-[0.9] border-leaf-edge/80 shadow-none tile-dragging"
+          : pinned
+            ? "tile-pinned"
+            : "border-hairline"
       }`}
       style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
       onClick={activate}
       role="button"
       tabIndex={0}
+      draggable={!selectMode}
+      onDragStart={onDragStart}
+      onDragEnd={() => setDragging(false)}
       aria-label={`${family.name} — ${t(variantKey, { n })}`}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -76,8 +115,21 @@ export function LoraFamilyTile({
         }
       }}
     >
-      <div className="p-2.5 pb-0">
-        <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-tile bg-parchment">
+      {selectMode && (
+        <span
+          aria-hidden
+          className={`absolute top-2.5 left-2.5 z-10 flex h-6 w-6 items-center justify-center rounded-full border backdrop-blur transition-all ${
+            selected ? "border-emerald-600 bg-emerald-500 text-white" : "border-zinc-300 bg-white/85 text-transparent"
+          } ${dragging ? "opacity-35" : ""}`}
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </span>
+      )}
+
+      <div className={`p-2.5 pb-0 transition-opacity duration-200 ease-out ${dragging ? "opacity-35" : ""}`}>
+        <div data-ghost-box className="relative flex aspect-[4/3] items-center justify-center overflow-hidden rounded-tile bg-parchment">
           <motion.div
             className="relative h-full w-full"
             initial="rest"
@@ -126,44 +178,46 @@ export function LoraFamilyTile({
             {t(family.reason === "version" ? "family.badge.version" : "family.badge.model")}
           </span>
 
-          <div className="absolute top-1.5 right-1.5 flex items-center gap-1.5">
-            {/* Pin control mirrors a single lora tile: a quiet glass chip on
-                hover, a struck gold seal once the whole group is pinned. */}
-            <motion.button
-              type="button"
-              draggable={false}
-              className={`pin-chip ${pinned ? "is-on" : ""} ${
-                pinned
-                  ? ""
-                  : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
-              }`}
-              aria-label={pinned ? t("family.unpin") : t("family.pin")}
-              aria-pressed={pinned}
-              title={pinned ? t("family.unpin") : t("family.pin")}
-              onClick={(e) => {
-                e.stopPropagation();
-                // drop the focus before the deck moves, or WebKit scrolls the
-                // button back into view
-                if (e.detail > 0) e.currentTarget.blur();
-                onTogglePin(memberIds, !pinned);
-              }}
-              onKeyDown={(e) => e.stopPropagation()}
-              whileHover={reduce ? undefined : { scale: 1.08 }}
-              whileTap={reduce ? undefined : { scale: 0.88 }}
-              transition={{ type: "spring", stiffness: 520, damping: 26 }}
-            >
-              <motion.span
-                key={pinned ? "on" : "off"}
-                initial={{ scale: 0.55, rotate: -35, opacity: 0 }}
-                animate={{ scale: 1, rotate: 0, opacity: 1 }}
-                transition={
-                  reduce ? { duration: 0 } : { type: "spring", stiffness: 560, damping: 20 }
-                }
+          {!selectMode && !dragging && (
+            <div className="absolute top-1.5 right-1.5 flex items-center gap-1.5">
+              {/* Pin control mirrors a single lora tile: a quiet glass chip on
+                  hover, a struck gold seal once the whole group is pinned. */}
+              <motion.button
+                type="button"
+                draggable={false}
+                className={`pin-chip ${pinned ? "is-on" : ""} ${
+                  pinned
+                    ? ""
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                }`}
+                aria-label={pinned ? t("family.unpin") : t("family.pin")}
+                aria-pressed={pinned}
+                title={pinned ? t("family.unpin") : t("family.pin")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // drop the focus before the deck moves, or WebKit scrolls the
+                  // button back into view
+                  if (e.detail > 0) e.currentTarget.blur();
+                  onTogglePin(memberIds, !pinned);
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+                whileHover={reduce ? undefined : { scale: 1.08 }}
+                whileTap={reduce ? undefined : { scale: 0.88 }}
+                transition={{ type: "spring", stiffness: 520, damping: 26 }}
               >
-                <Pin size={14} strokeWidth={2.2} className={pinned ? "fill-current" : undefined} />
-              </motion.span>
-            </motion.button>
-          </div>
+                <motion.span
+                  key={pinned ? "on" : "off"}
+                  initial={{ scale: 0.55, rotate: -35, opacity: 0 }}
+                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                  transition={
+                    reduce ? { duration: 0 } : { type: "spring", stiffness: 560, damping: 20 }
+                  }
+                >
+                  <Pin size={14} strokeWidth={2.2} className={pinned ? "fill-current" : undefined} />
+                </motion.span>
+              </motion.button>
+            </div>
+          )}
 
           {n > 3 && (
             <span className="absolute right-1.5 bottom-1.5 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm">
@@ -173,7 +227,7 @@ export function LoraFamilyTile({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col px-3.5 pt-2.5 pb-3">
+      <div className={`flex min-h-0 flex-1 flex-col px-3.5 pt-2.5 pb-3 transition-opacity duration-200 ease-out ${dragging ? "opacity-35" : ""}`}>
         <p className="line-clamp-2 min-h-[2.2em] text-[13.5px] font-semibold leading-[1.38] tracking-[-0.01em] text-ink">
           {family.name}
         </p>

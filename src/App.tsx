@@ -1086,6 +1086,21 @@ function Shell() {
     );
   }, []);
 
+  /** A family deck is one shelf entry, so selecting it toggles every variant
+   * together — that is what lets the whole deck be moved as a unit. */
+  const toggleSelectMany = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setSelection((prev) => {
+      if (ids.every((id) => prev.includes(id))) {
+        const drop = new Set(ids);
+        return prev.filter((id) => !drop.has(id));
+      }
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return [...next];
+    });
+  }, []);
+
   // any change to the selection (or a shelf switch) disarms a pending delete
   useEffect(() => {
     setConfirmBulkDelete(false);
@@ -2512,6 +2527,7 @@ function Shell() {
                     families={groupedFamilies}
                     onOpenFamily={setFamilyOpenId}
                     onToggleFamilyPin={toggleFamilyPin}
+                    onToggleFamilySelect={toggleSelectMany}
                     scrollRef={scrollRef}
                   />
                 ) : (
@@ -2529,6 +2545,7 @@ function Shell() {
                     families={groupedFamilies}
                     onOpenFamily={setFamilyOpenId}
                     onToggleFamilyPin={toggleFamilyPin}
+                    onToggleFamilySelect={toggleSelectMany}
                     scrollRef={scrollRef}
                   />
                 )}

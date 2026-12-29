@@ -720,8 +720,11 @@ interface ExploreFamilyCardProps {
   compact: boolean;
   delay: number;
   enter: boolean;
+  selectMode: boolean;
+  selected: boolean;
   onOpen: (id: string) => void;
   onTogglePin: (memberIds: string[], pinned: boolean) => void;
+  onToggleSelect: (memberIds: string[]) => void;
 }
 
 function ExploreFamilyCardBase({
@@ -729,11 +732,15 @@ function ExploreFamilyCardBase({
   compact,
   delay,
   enter,
+  selectMode,
+  selected,
   onOpen,
   onTogglePin,
+  onToggleSelect,
 }: ExploreFamilyCardProps) {
   const { t, lang, formatDate } = useI18n();
   const reduced = useReducedMotion();
+  const [dragging, setDragging] = useState(false);
   const [stagger] = useState(() => Math.min(delay, 320));
   const [entrance] = useState(enter);
   const pinned = family.members.every((lora) => lora.pinned);
@@ -754,36 +761,75 @@ function ExploreFamilyCardBase({
         : "other";
   const variantLabel = t(`family.variants.${variantKey}`, { n });
 
+  const activate = () => {
+    if (selectMode) onToggleSelect(memberIds);
+    else onOpen(family.id);
+  };
+
+  const onDragStart = (e: React.DragEvent) => {
+    try {
+      e.dataTransfer.setData(CARD_DRAG_TYPE, JSON.stringify(memberIds));
+      e.dataTransfer.setData("text/plain", `promptshelf:${memberIds.length}`);
+    } catch {
+      /* some engines restrict custom types */
+    }
+    e.dataTransfer.effectAllowed = "move";
+    attachCardGhost(e, {
+      title: family.name,
+      strong: true,
+      count: memberIds.length,
+      badge: t(family.reason === "version" ? "family.badge.version" : "family.badge.model"),
+      meta: variantLabel,
+      scale: EXPLORE_GHOST_SCALE,
+    });
+    window.setTimeout(() => setDragging(true), 0);
+  };
+
   return (
     <motion.article
-      className={`xpl-card group ${entrance ? "anim-tile " : ""}${pinned ? "is-pinned " : ""}`}
+      className={`xpl-card group ${entrance ? "anim-tile " : ""}${
+        pinned ? "is-pinned " : ""
+      }${dragging ? "is-dragging " : ""}`}
       style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
-      onClick={() => onOpen(family.id)}
+      onClick={activate}
       role="button"
       tabIndex={0}
+      draggable={!selectMode}
+      onDragStartCapture={onDragStart}
+      onDragEndCapture={() => setDragging(false)}
       aria-label={`${family.name} — ${variantLabel}`}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpen(family.id);
+          activate();
         }
       }}
     >
-      {cover ? (
-        <GridImage
-          src={assetUrl(cover.thumb)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          decoding="async"
-          className="xpl-media no-drag"
-        />
-      ) : (
-        <div className="xpl-empty">
-          <Layers2 size={26} strokeWidth={1.3} />
-          <span className="line-clamp-2 px-3 text-center text-[11.5px]">{family.name}</span>
-        </div>
+      {selectMode && (
+        <span aria-hidden className={`xpl-check ${selected ? "is-on" : ""}`}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </span>
       )}
+
+      <div data-ghost-box className="absolute inset-0">
+        {cover ? (
+          <GridImage
+            src={assetUrl(cover.thumb)}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            decoding="async"
+            className="xpl-media no-drag"
+          />
+        ) : (
+          <div className="xpl-empty">
+            <Layers2 size={26} strokeWidth={1.3} />
+            <span className="line-clamp-2 px-3 text-center text-[11.5px]">{family.name}</span>
+          </div>
+        )}
+      </div>
 
       <span aria-hidden className="xpl-scrim" />
 
@@ -799,21 +845,23 @@ function ExploreFamilyCardBase({
         </span>
       </div>
 
-      <div
-        className={`xpl-pin-wrap ${
-          pinned
-            ? "is-on"
-            : "pointer-events-none -translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
-        }`}
-      >
-        <WallPin
-          pinned={pinned}
-          onToggle={() => onTogglePin(memberIds, !pinned)}
-          labelOn={t("family.unpin")}
-          labelOff={t("family.pin")}
-          reduced={reduced}
-        />
-      </div>
+      {!selectMode && !dragging && (
+        <div
+          className={`xpl-pin-wrap ${
+            pinned
+              ? "is-on"
+              : "pointer-events-none -translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100"
+          }`}
+        >
+          <WallPin
+            pinned={pinned}
+            onToggle={() => onTogglePin(memberIds, !pinned)}
+            labelOn={t("family.unpin")}
+            labelOff={t("family.pin")}
+            reduced={reduced}
+          />
+        </div>
+      )}
 
       <div className={`${REVEAL_CLASS} xpl-bottom`}>
         <p className="xpl-prompt is-strong" style={{ WebkitLineClamp: lines }}>
@@ -1090,6 +1138,7 @@ interface ExploreLoraGridProps {
   families: LoraFamily[];
   onOpenFamily: (id: string) => void;
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
+  onToggleFamilySelect: (memberIds: string[]) => void;
   groups: GroupInfo[];
   scrollRef: RefObject<HTMLElement | null>;
 }
@@ -1107,6 +1156,7 @@ export function ExploreLoraGrid({
   families,
   onOpenFamily,
   onToggleFamilyPin,
+  onToggleFamilySelect,
   groups,
   scrollRef,
 }: ExploreLoraGridProps) {
@@ -1174,6 +1224,9 @@ export function ExploreLoraGrid({
             const enter = entering && tile.index < 14;
             if (entry.kind === "family") {
               const pinned = entry.family.members.every((member) => member.pinned);
+              const selected = entry.family.members.every((member) =>
+                selection.includes(member.id),
+              );
               return (
                 <WallCell
                   key={entry.key}
@@ -1188,8 +1241,11 @@ export function ExploreLoraGrid({
                       compact={tile.height < 196}
                       delay={enter ? tile.index * 26 : 0}
                       enter={enter}
+                      selectMode={selectMode}
+                      selected={selected}
                       onOpen={onOpenFamily}
                       onTogglePin={onToggleFamilyPin}
+                      onToggleSelect={onToggleFamilySelect}
                     />
                   </TileShell>
                 </WallCell>
