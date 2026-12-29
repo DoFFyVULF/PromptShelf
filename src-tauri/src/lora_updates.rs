@@ -220,25 +220,38 @@ pub(crate) struct ParsedModelKey {
 }
 
 /// `civitai:model:<modelId>:<versionId>` (pinned), the legacy versionless
-/// `civitai:model:<modelId>`, and the slash variant `<modelId>/<versionId>`.
+/// `civitai:model:<modelId>`, and the legacy slash origin `civitai:model/<modelId>`
+/// (mirrors the shelf index parser: `civitai:model[:/]<modelId>[:<versionId>]`).
 pub(crate) fn parse_civitai_model_key(raw: &str) -> Option<ParsedModelKey> {
-    let rest = raw.trim().strip_prefix("civitai:model:")?;
-    let (model_raw, version_raw) = if let Some((m, v)) = rest.split_once(':') {
-        (m, Some(v))
-    } else if let Some((m, v)) = rest.split_once('/') {
-        (m, Some(v))
-    } else {
-        (rest, None)
+    const PREFIX: &str = "civitai:model";
+    let raw = raw.trim();
+    if raw.len() <= PREFIX.len() {
+        return None;
+    }
+    let head = raw.get(..PREFIX.len())?;
+    if !head.eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    let rest = &raw[PREFIX.len()..];
+    let sep = rest.chars().next()?;
+    if sep != ':' && sep != '/' {
+        return None;
+    }
+    let rest = &rest[1..];
+    let (model_raw, version_raw) = match rest.split_once(':') {
+        Some((m, v)) => (m, Some(v)),
+        None => (rest, None),
     };
-    let model_id: i64 = model_raw.trim().parse().ok().filter(|id| *id > 0)?;
+    if model_raw.is_empty() || !model_raw.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let model_id: i64 = model_raw.parse().ok().filter(|id| *id > 0)?;
     let version_id = match version_raw {
         Some(v) => {
-            let v = v.trim();
-            if v.is_empty() {
-                None
-            } else {
-                Some(v.parse::<i64>().ok().filter(|id| *id > 0)?)
+            if v.is_empty() || !v.chars().all(|c| c.is_ascii_digit()) {
+                return None;
             }
+            Some(v.parse::<i64>().ok().filter(|id| *id > 0)?)
         }
         None => None,
     };
@@ -864,14 +877,17 @@ mod tests {
             parse_civitai_model_key("civitai:model:2151066"),
             Some(ParsedModelKey { model_id: 2151066, version_id: None })
         );
+        // legacy slash origin: `civitai:model/<modelId>` (optionally pinned)
         assert_eq!(
-            parse_civitai_model_key("civitai:model:2151066/3129534"),
-            Some(ParsedModelKey { model_id: 2151066, version_id: Some(3129534) })
+            parse_civitai_model_key("civitai:model/2846111"),
+            Some(ParsedModelKey { model_id: 2846111, version_id: None })
         );
         assert_eq!(
-            parse_civitai_model_key("civitai:model:2151066:"),
-            Some(ParsedModelKey { model_id: 2151066, version_id: None })
+            parse_civitai_model_key("civitai:model/2846111:3129534"),
+            Some(ParsedModelKey { model_id: 2846111, version_id: Some(3129534) })
         );
+        assert_eq!(parse_civitai_model_key("civitai:model:2151066:"), None);
+        assert_eq!(parse_civitai_model_key("civitai:model:2151066/3129534"), None);
         assert_eq!(parse_civitai_model_key("civitai:images:5"), None);
         assert_eq!(parse_civitai_model_key("civitai:model:abc"), None);
         assert_eq!(parse_civitai_model_key("civitai:model:12:abc"), None);
