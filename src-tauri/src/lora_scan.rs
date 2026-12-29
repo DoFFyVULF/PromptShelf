@@ -1176,7 +1176,10 @@ fn run_import(
                     file_path: item.paths.first().cloned().unwrap_or_default(),
                 };
                 match crate::loras::create_lora_inner(&data_dir, input) {
-                    Ok(_) => Ok(()),
+                    Ok(_) => {
+                        crate::lora_updates::reconcile_shelf(&app, &data_dir);
+                        Ok(())
+                    }
                     Err(e) => {
                         for img in &data.images {
                             let _ = std::fs::remove_file(&img.temp_path);

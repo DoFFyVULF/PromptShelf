@@ -99,6 +99,10 @@ struct UpdateManager {
     error: Option<String>,
     checked_at: Option<String>,
     results: HashMap<String, LoraUpdateResult>,
+    /// Result ids written by the latest (or currently running) check. The
+    /// summary counters describe only that run; reconciliation adjusts them
+    /// only for members of this set.
+    latest_ids: HashSet<String>,
     /// Monotonic run token: late workers from a cancelled run must not touch
     /// the state of a newer run.
     run_id: u64,
@@ -125,6 +129,7 @@ fn manager() -> MutexGuard<'static, UpdateManager> {
             error: None,
             checked_at: None,
             results: HashMap::new(),
+            latest_ids: HashSet::new(),
             run_id: 0,
             cancel: None,
             last_emit: Instant::now(),
@@ -261,6 +266,67 @@ pub(crate) fn parse_civitai_model_key(raw: &str) -> Option<ParsedModelKey> {
     })
 }
 
+// ---------------------------------------------------------------- shelf versions
+
+/// Versions already present in the LoraShelf for each CivitAI model. Newer
+/// imports store a pinned version id; legacy versionless keys fall back to
+/// their `published_at` matching a model version's timestamp.
+#[derive(Clone, Debug, Default)]
+struct ShelfInstalled {
+    pinned: HashMap<i64, HashSet<i64>>,
+    legacy_ts: HashMap<i64, HashSet<i64>>,
+}
+
+fn load_shelf_installed(conn: &rusqlite::Connection) -> Result<ShelfInstalled, String> {
+    let mut out = ShelfInstalled::default();
+    let mut stmt = conn
+        .prepare("SELECT source_key, published_at FROM loras")
+        .map_err(crate::models::es)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+            ))
+        })
+        .map_err(crate::models::es)?;
+    for row in rows {
+        let (key, published_at) = row.map_err(crate::models::es)?;
+        let Some(parsed) = key.as_deref().and_then(parse_civitai_model_key) else {
+            continue;
+        };
+        match parsed.version_id {
+            Some(vid) => {
+                out.pinned.entry(parsed.model_id).or_default().insert(vid);
+            }
+            None => {
+                if let Some(ts) = parse_published_ts(published_at.as_deref().unwrap_or_default()) {
+                    out.legacy_ts.entry(parsed.model_id).or_default().insert(ts);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn installed_versions_for_model(
+    shelf: &ShelfInstalled,
+    model_id: i64,
+    versions: &[VersionCandidate],
+) -> HashSet<i64> {
+    let mut set = shelf.pinned.get(&model_id).cloned().unwrap_or_default();
+    if let Some(ts_set) = shelf.legacy_ts.get(&model_id) {
+        for v in versions {
+            if let Some(ts) = v.published_ts {
+                if ts_set.contains(&ts) {
+                    set.insert(v.id);
+                }
+            }
+        }
+    }
+    set
+}
+
 // ---------------------------------------------------------------- matching
 
 #[derive(Clone, Debug, PartialEq)]
@@ -360,6 +426,7 @@ pub(crate) fn evaluate_update(
     installed_version_id: Option<i64>,
     row_base_model: &str,
     row_published_at: &str,
+    installed_in_shelf: &HashSet<i64>,
 ) -> UpdateEvaluation {
     let row_base = row_base_model.trim().to_string();
     let row_ts = parse_published_ts(row_published_at);
@@ -412,6 +479,9 @@ pub(crate) fn evaluate_update(
     let mut newer: Vec<&VersionCandidate> = versions
         .iter()
         .filter(|c| normalize_base_model(&c.base_model) == base_norm)
+        // Versions already added to LoraShelf (e.g. the newer one the user
+        // just installed) are no longer offered as an update.
+        .filter(|c| Some(c.id) != current_version_id && !installed_in_shelf.contains(&c.id))
         .filter(|c| {
             match (c.published_ts, baseline_ts) {
                 (Some(ct), Some(it)) => ct > it,
@@ -602,6 +672,7 @@ fn check_target(
     agent: &ureq::Agent,
     api_key: &str,
     target: &UpdateTarget,
+    shelf: &ShelfInstalled,
     cancel: &AtomicBool,
 ) -> Option<LoraUpdateResult> {
     let checked_at = now_iso();
@@ -654,12 +725,14 @@ fn check_target(
         return None;
     }
     let versions = model_versions(&payload);
+    let installed_in_shelf = installed_versions_for_model(shelf, parsed.model_id, &versions);
     let eval = evaluate_update(
         parsed.model_id,
         &versions,
         parsed.version_id,
         &target.base_model,
         &target.published_at,
+        &installed_in_shelf,
     );
     Some(build_result(
         target,
@@ -702,6 +775,85 @@ fn backfill_version_names(data_dir: &Path) {
     }
 }
 
+fn reconcile_shelf_inner(dir: &Path) -> bool {
+    let Ok(conn) = store::open(dir) else {
+        return false;
+    };
+    let Ok(shelf) = load_shelf_installed(&conn) else {
+        return false;
+    };
+    let existing: HashSet<String> = {
+        let query = (|| -> Result<HashSet<String>, String> {
+            let mut stmt = conn.prepare("SELECT id FROM loras").map_err(crate::models::es)?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(crate::models::es)?;
+            let mut ids = HashSet::new();
+            for row in rows {
+                ids.insert(row.map_err(crate::models::es)?);
+            }
+            Ok(ids)
+        })();
+        match query {
+            Ok(ids) => ids,
+            Err(_) => return false,
+        }
+    };
+
+    let mut installed = shelf.pinned;
+    let mut m = manager();
+    // A versionless legacy lora resolves its installed id during the check;
+    // reuse that verdict so its version also counts as present in the shelf.
+    for result in m.results.values() {
+        if result.model_id <= 0 || !existing.contains(&result.lora_id) {
+            continue;
+        }
+        if let Some(vid) = result.current_version_id {
+            installed.entry(result.model_id).or_default().insert(vid);
+        }
+    }
+
+    let mut changed = false;
+    let ids: Vec<String> = m.results.keys().cloned().collect();
+    for id in ids {
+        let Some(result) = m.results.get(&id).cloned() else {
+            continue;
+        };
+        if result.status != "ok" || result.model_id <= 0 {
+            continue;
+        }
+        let Some(shelf_versions) = installed.get(&result.model_id) else {
+            continue;
+        };
+        let before = result.versions.len();
+        let mut versions = result.versions.clone();
+        versions.retain(|v| !shelf_versions.contains(&v.id));
+        if versions.len() == before {
+            continue;
+        }
+        let mut updated = result;
+        updated.versions = versions;
+        if updated.versions.is_empty() {
+            updated.status = "up_to_date".to_string();
+            if m.latest_ids.contains(&id) {
+                m.updates_found = m.updates_found.saturating_sub(1);
+                m.up_to_date += 1;
+            }
+        }
+        m.results.insert(id, updated);
+        changed = true;
+    }
+    changed
+}
+
+/// Re-filters accumulated update results after the shelf changes (for example
+/// a newer version was just imported) and emits the updated snapshot.
+pub fn reconcile_shelf(app: &tauri::AppHandle, dir: &Path) {
+    if reconcile_shelf_inner(dir) {
+        emit_state(app);
+    }
+}
+
 fn run_check(
     app: tauri::AppHandle,
     data_dir: std::path::PathBuf,
@@ -715,6 +867,9 @@ fn run_check(
     }
     let api_key = store::open(&data_dir)
         .and_then(|c| store::read_civitai_key(&c))
+        .unwrap_or_default();
+    let shelf = store::open(&data_dir)
+        .and_then(|c| load_shelf_installed(&c))
         .unwrap_or_default();
     let next = AtomicUsize::new(0);
     let workers = UPDATE_WORKERS.min(targets.len()).max(1);
@@ -739,7 +894,7 @@ fn run_check(
                     }
                     emit_throttled(&app, run_id, false);
 
-                    let Some(result) = check_target(&agent, &api_key, target, &cancel) else {
+                    let Some(result) = check_target(&agent, &api_key, target, &shelf, &cancel) else {
                         break;
                     };
                     if cancel.load(Ordering::Relaxed) {
@@ -759,6 +914,7 @@ fn run_check(
                             _ => m.failed += 1,
                         }
                         m.current_lora = target.lora_name.clone();
+                        m.latest_ids.insert(result.lora_id.clone());
                         m.results.insert(result.lora_id.clone(), result);
                     }
                     emit_throttled(&app, run_id, false);
@@ -772,6 +928,7 @@ fn run_check(
     } else {
         finalize_check(&app, run_id, "done", None);
     }
+    reconcile_shelf(&app, &data_dir);
 }
 
 // ---------------------------------------------------------------- commands
@@ -825,6 +982,7 @@ pub async fn lora_updates_check(
         m.current_lora = String::new();
         m.error = None;
         m.checked_at = None;
+        m.latest_ids.clear();
         m.cancel = Some(cancel.clone());
         m.last_emit = Instant::now() - Duration::from_secs(1);
         (m.run_id, snapshot_locked(&m))
@@ -961,7 +1119,8 @@ mod tests {
             cand(9, "v0.4", "Krea 2", "2024-12-01T00:00:00Z"),
             cand(13, "v1.1", " krea   2 ", "2025-04-01T00:00:00Z"),
         ];
-        let eval = evaluate_update(555, &versions, Some(10), "Krea 2", "2025-01-01T00:00:00Z");
+        let none = HashSet::new();
+        let eval = evaluate_update(555, &versions, Some(10), "Krea 2", "2025-01-01T00:00:00Z", &none);
         assert_eq!(eval.status, "ok");
         assert_eq!(eval.current_version_id, Some(10));
         assert_eq!(eval.current_version_name, "v0.5");
@@ -975,7 +1134,7 @@ mod tests {
         );
 
         // installed is the newest Krea 2 version → nothing to report
-        let eval = evaluate_update(555, &versions, Some(13), "Krea 2", "");
+        let eval = evaluate_update(555, &versions, Some(13), "Krea 2", "", &none);
         assert_eq!(eval.status, "up_to_date");
         assert!(eval.versions.is_empty());
         assert_eq!(eval.current_version_name, "v1.1");
@@ -986,7 +1145,7 @@ mod tests {
             cand(10, "v0.5", "Krea 2", "2025-01-01T00:00:00Z"),
             cand(12, "flux-v2", "Flux.1 D", "2025-03-01T00:00:00Z"),
         ];
-        let eval = evaluate_update(555, &flux_only, Some(10), "Krea 2", "");
+        let eval = evaluate_update(555, &flux_only, Some(10), "Krea 2", "", &none);
         assert_eq!(eval.status, "up_to_date");
     }
 
@@ -997,12 +1156,14 @@ mod tests {
             cand(11, "v1.0", "Krea 2", "2025-02-01T00:00:00Z"),
         ];
         // row base model empty → borrowed from the version matching the timestamp
+        let none = HashSet::new();
         let eval = evaluate_update(
             555,
             &versions,
             None,
             "",
             "2025-01-01T00:00:00Z",
+            &none,
         );
         assert_eq!(eval.status, "ok");
         assert_eq!(eval.base_model, "Krea 2");
@@ -1012,12 +1173,12 @@ mod tests {
         assert_eq!(ids, vec![11]);
 
         // no baseline timestamp → undeterminable
-        let eval = evaluate_update(555, &versions, None, "Krea 2", "");
+        let eval = evaluate_update(555, &versions, None, "Krea 2", "", &none);
         assert_eq!(eval.status, "no_source");
         assert!(eval.versions.is_empty());
 
         // no base model anywhere → undeterminable
-        let eval = evaluate_update(555, &versions, None, "", "not a date");
+        let eval = evaluate_update(555, &versions, None, "", "not a date", &none);
         assert_eq!(eval.status, "no_source");
     }
 
@@ -1029,12 +1190,14 @@ mod tests {
             // older by timestamp even though its id is larger
             cand(30, "backport", "Krea 2", "2024-01-01T00:00:00Z"),
         ];
+        let none = HashSet::new();
         let eval = evaluate_update(
             555,
             &versions,
             Some(10),
             "Krea 2",
             "2025-01-01T00:00:00Z",
+            &none,
         );
         // id 20 has no timestamp → larger id wins; id 30 is older by timestamp
         assert_eq!(eval.status, "ok");
@@ -1046,7 +1209,7 @@ mod tests {
             cand(10, "v0.5", "Krea 2", ""),
             cand(20, "v1.0", "Krea 2", ""),
         ];
-        let eval = evaluate_update(555, &timeless, Some(10), "Krea 2", "");
+        let eval = evaluate_update(555, &timeless, Some(10), "Krea 2", "", &none);
         assert_eq!(eval.status, "ok");
         let ids: Vec<i64> = eval.versions.iter().map(|v| v.id).collect();
         assert_eq!(ids, vec![20]);
@@ -1055,9 +1218,141 @@ mod tests {
     #[test]
     fn missing_base_model_is_no_source() {
         let versions = vec![cand(10, "v0.5", "Krea 2", "2025-01-01T00:00:00Z")];
-        let eval = evaluate_update(555, &versions, Some(99), "", "");
+        let eval = evaluate_update(555, &versions, Some(99), "", "", &HashSet::new());
         assert_eq!(eval.status, "no_source");
         assert!(eval.versions.is_empty());
+    }
+
+    #[test]
+    fn ignores_versions_already_present_in_the_shelf() {
+        let versions = vec![
+            cand(10, "v0.5", "Krea 2", "2025-01-01T00:00:00Z"),
+            cand(11, "v1.0", "Krea 2", "2025-02-01T00:00:00Z"),
+            cand(12, "v1.1", "Krea 2", "2025-03-01T00:00:00Z"),
+        ];
+        let mut shelf = HashSet::new();
+        shelf.insert(11);
+        let eval = evaluate_update(555, &versions, Some(10), "Krea 2", "", &shelf);
+        assert_eq!(eval.status, "ok");
+        assert_eq!(eval.current_version_name, "v0.5");
+        let ids: Vec<i64> = eval.versions.iter().map(|v| v.id).collect();
+        assert_eq!(ids, vec![12]);
+
+        // once the only newer version is in the shelf, the old lora is current
+        shelf.insert(12);
+        let eval = evaluate_update(555, &versions, Some(10), "Krea 2", "", &shelf);
+        assert_eq!(eval.status, "up_to_date");
+        assert!(eval.versions.is_empty());
+    }
+
+    #[test]
+    fn shelf_install_set_includes_pinned_and_legacy_versions() {
+        let dir = temp_dir("updates-shelf-versions");
+        let conn = store::open(&dir).unwrap();
+        let insert = |id: &str, published: &str, key: &str| {
+            conn.execute(
+                "INSERT INTO loras(id, name, base_model, published_at, created_at, updated_at, source_key)
+                 VALUES(?1, ?1, 'Krea 2', ?2, '2025-01-01', '2025-01-01', ?3)",
+                rusqlite::params![id, published, key],
+            )
+            .unwrap();
+        };
+        insert("pinned", "2025-03-01T00:00:00Z", "civitai:model:555:12");
+        insert("legacy", "2025-02-01T00:00:00Z", "civitai:model:555");
+        insert("manual", "2025-01-01T00:00:00Z", "");
+        let shelf = load_shelf_installed(&conn).unwrap();
+        let versions = vec![
+            cand(10, "v0.5", "Krea 2", "2025-01-01T00:00:00Z"),
+            cand(11, "v1.0", "Krea 2", "2025-02-01T00:00:00Z"),
+            cand(12, "v1.1", "Krea 2", "2025-03-01T00:00:00Z"),
+        ];
+        let installed = installed_versions_for_model(&shelf, 555, &versions);
+        assert!(installed.contains(&11));
+        assert!(installed.contains(&12));
+        assert!(!installed.contains(&10));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconciles_cached_results_when_a_version_is_added_to_shelf() {
+        let dir = temp_dir("updates-reconcile");
+        let conn = store::open(&dir).unwrap();
+        let insert = |id: &str, key: &str| {
+            conn.execute(
+                "INSERT INTO loras(id, name, base_model, published_at, created_at, updated_at, source_key)
+                 VALUES(?1, ?1, 'Krea 2', '2025-01-01T00:00:00Z', '2025-01-01', '2025-01-01', ?2)",
+                rusqlite::params![id, key],
+            )
+            .unwrap();
+        };
+        insert("old", "civitai:model:555:10");
+        let version = |id: i64| LoraUpdateVersion {
+            id,
+            name: format!("v{id}"),
+            base_model: "Krea 2".to_string(),
+            published_at: String::new(),
+            url: format!("https://civitai.com/models/555?modelVersionId={id}"),
+        };
+        {
+            let mut m = manager();
+            m.results.clear();
+            m.latest_ids.clear();
+            m.updates_found = 0;
+            m.up_to_date = 0;
+            m.results.insert(
+                "old".to_string(),
+                LoraUpdateResult {
+                    lora_id: "old".to_string(),
+                    lora_name: "Old".to_string(),
+                    model_id: 555,
+                    current_version_id: Some(10),
+                    current_version_name: "v10".to_string(),
+                    base_model: "Krea 2".to_string(),
+                    group_id: String::new(),
+                    versions: vec![version(12), version(11)],
+                    status: "ok".to_string(),
+                    error: None,
+                    checked_at: "2025-01-01T00:00:00Z".to_string(),
+                },
+            );
+            m.latest_ids.insert("old".to_string());
+            m.updates_found = 1;
+        }
+
+        // Adding v11 leaves only v12 as an available update.
+        insert("new-11", "civitai:model:555:11");
+        assert!(reconcile_shelf_inner(&dir));
+        {
+            let m = manager();
+            let r = m.results.get("old").unwrap();
+            assert_eq!(r.status, "ok");
+            let ids: Vec<i64> = r.versions.iter().map(|v| v.id).collect();
+            assert_eq!(ids, vec![12]);
+            assert_eq!(m.updates_found, 1);
+            assert_eq!(m.up_to_date, 0);
+        }
+
+        // Adding v12 too marks the old lora up to date and moves the counters.
+        insert("new-12", "civitai:model:555:12");
+        assert!(reconcile_shelf_inner(&dir));
+        {
+            let m = manager();
+            let r = m.results.get("old").unwrap();
+            assert_eq!(r.status, "up_to_date");
+            assert!(r.versions.is_empty());
+            assert_eq!(m.updates_found, 0);
+            assert_eq!(m.up_to_date, 1);
+        }
+        assert!(!reconcile_shelf_inner(&dir));
+
+        {
+            let mut m = manager();
+            m.results.clear();
+            m.latest_ids.clear();
+            m.updates_found = 0;
+            m.up_to_date = 0;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn temp_dir(name: &str) -> std::path::PathBuf {

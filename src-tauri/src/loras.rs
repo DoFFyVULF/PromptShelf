@@ -1062,13 +1062,19 @@ pub fn delete_lora_file(
 // as long as the encodes take.
 #[tauri::command]
 pub async fn create_lora(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     input: NewLoraInput,
 ) -> Result<LoraDetail, String> {
     let dir = state.dir.clone();
-    tauri::async_runtime::spawn_blocking(move || create_lora_inner(&dir, input))
+    let dir_for_create = dir.clone();
+    let created = tauri::async_runtime::spawn_blocking(move || create_lora_inner(&dir_for_create, input))
         .await
-        .map_err(es)?
+        .map_err(es)??;
+    // A newly imported version may already be offered as an update for an
+    // older lora of the same CivitAI model; drop it from cached results now.
+    crate::lora_updates::reconcile_shelf(&app, &dir);
+    Ok(created)
 }
 
 #[tauri::command]
