@@ -9,6 +9,7 @@ mod group_style;
 mod image_meta;
 mod images;
 mod lora_scan;
+mod lora_updates;
 mod loras;
 mod models;
 mod store;
@@ -127,6 +128,9 @@ pub fn run() {
             lora_scan::lora_scan_import,
             lora_scan::lora_scan_import_cancel,
             lora_scan::lora_scan_import_state,
+            lora_updates::lora_updates_check,
+            lora_updates::lora_updates_state,
+            lora_updates::lora_updates_cancel,
             account::civitai_account,
             account::civitai_set_local_avatar,
             account::civitai_clear_local_avatar,

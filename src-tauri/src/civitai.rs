@@ -1295,6 +1295,54 @@ pub(crate) fn lookup_model_version_by_hash_with(
     }
 }
 
+/// Model payload for the LoraShelf update check. Same public REST endpoint,
+/// Origin header and optional bearer key as an import; `Ok(None)` means the
+/// model is gone or gated (404/401/403), while `429`/5xx are retried twice
+/// with backoff before giving up.
+pub(crate) fn fetch_model_for_update(
+    agent: &ureq::Agent,
+    model_id: i64,
+    api_key: &str,
+) -> Result<Option<Value>, String> {
+    if model_id <= 0 {
+        return Ok(None);
+    }
+    let url = format!("https://civitai.com/api/v1/models/{model_id}");
+    let key = api_key.trim();
+    const RETRIES: usize = 2;
+    let mut attempt = 0usize;
+    loop {
+        let mut req = agent.get(&url).set("Origin", "https://civitai.com");
+        if !key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {key}"));
+        }
+        match req.call() {
+            Ok(resp) => {
+                let mut body = String::new();
+                resp.into_reader()
+                    .take(8 * 1024 * 1024)
+                    .read_to_string(&mut body)
+                    .map_err(|e| format!("CIVITAI_NETWORK: {e}"))?;
+                let v: Value = serde_json::from_str(&body)
+                    .map_err(|e| format!("CIVITAI_NETWORK: bad json: {e}"))?;
+                return Ok(Some(v));
+            }
+            Err(ureq::Error::Status(404, _))
+            | Err(ureq::Error::Status(401, _))
+            | Err(ureq::Error::Status(403, _)) => return Ok(None),
+            Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => {
+                if attempt < RETRIES {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(350 * (1u64 << (attempt - 1))));
+                    continue;
+                }
+                return Err(format!("CIVITAI_NETWORK: HTTP {code}"));
+            }
+            Err(e) => return Err(format!("CIVITAI_NETWORK: {e}")),
+        }
+    }
+}
+
 pub(crate) fn run_model(data_dir: &std::path::Path, url: &str) -> Result<CivitaiLoraImport, String> {
     let (model_id, version_id) = parse_model_link(url)?;
     let agent = agent();
