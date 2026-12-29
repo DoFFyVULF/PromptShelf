@@ -13,6 +13,10 @@ import type {
   LibraryPaths,
   ListFilter,
   LoraDetail,
+  LoraScanImportItem,
+  LoraScanImportOptions,
+  LoraScanImportState,
+  LoraScanState,
   LoraShelfIndexEntry,
   LoraSummary,
   NewCardInput,
@@ -39,6 +43,10 @@ export const assetUrl = (path: string): string => {
   const sep = libraryDir.includes("\\") ? "\\" : "/";
   return convertFileSrc(libraryDir ? `${libraryDir}${sep}${path}` : path);
 };
+
+/** Tauri events emitted by the folder scan backend. */
+export const LORA_SCAN_PROGRESS_EVENT = "lora-scan-progress";
+export const LORA_SCAN_IMPORT_PROGRESS_EVENT = "lora-scan-import-progress";
 
 export const api = {
   listCards: (filter: ListFilter) => invoke<CardSummary[]>("list_cards", { filter }),
@@ -118,6 +126,15 @@ export const api = {
     invoke<DuplicateHit[]>("check_lora_duplicates", { input }),
   civitaiLoraImport: (url: string) => invoke<CivitaiLoraImport>("civitai_lora_import", { url }),
   civitaiLoraSourceKey: (url: string) => invoke<string | null>("civitai_lora_source_key", { url }),
+
+  // Folder scan: identify downloaded .safetensors on CivitAI by SHA-256.
+  loraScanStart: (dir: string) => invoke<LoraScanState>("lora_scan_start", { dir }),
+  loraScanState: () => invoke<LoraScanState>("lora_scan_state"),
+  loraScanCancel: () => invoke<LoraScanState>("lora_scan_cancel"),
+  loraScanImport: (dir: string, items: LoraScanImportItem[], options: LoraScanImportOptions) =>
+    invoke<LoraScanImportState>("lora_scan_import", { dir, items, options }),
+  loraScanImportCancel: () => invoke<LoraScanImportState>("lora_scan_import_cancel"),
+  loraScanImportState: () => invoke<LoraScanImportState>("lora_scan_import_state"),
   previewImage: (path: string) => invoke<string>("preview_image", { path }),
   /** Generation metadata embedded in an image file, or null when none. */
   readImageMetadata: (path: string) => invoke<ImageMetadata | null>("read_image_metadata", { path }),

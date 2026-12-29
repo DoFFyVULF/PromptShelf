@@ -371,6 +371,103 @@ export interface NewLoraInput {
   group_id?: string | null;
   /** Origin fingerprint for an imported lora (dup detection). */
   source_key?: string | null;
+  /** Absolute path of an already-downloaded model file on disk. */
+  file_path?: string;
+}
+
+// ---------------------------------------------------------------- folder scan
+
+export type LoraScanPhase =
+  | "enumerating"
+  | "hashing"
+  | "lookup"
+  | "done"
+  | "cancelled"
+  | "error";
+
+export interface LoraScanProgress {
+  phase: LoraScanPhase | string;
+  current: number;
+  total: number;
+  found: number;
+  notFound: number;
+  /** Relative path of the file currently being hashed or looked up. */
+  currentFile: string;
+}
+
+export type LoraScanResultStatus =
+  | "matched"
+  | "not_lora"
+  | "already"
+  | "not_found"
+  | "error";
+
+export interface LoraScanResultItem {
+  sha256: string;
+  /** Absolute paths of every identical copy; shortest first. */
+  paths: string[];
+  /** Path relative to the scanned folder of the primary copy. */
+  relativePath: string;
+  size: number;
+  status: LoraScanResultStatus;
+  modelId: number | null;
+  versionId: number | null;
+  modelName: string;
+  versionName: string;
+  modelType: string;
+  baseModel: string;
+  trainedWords: string[];
+  imageCount: number;
+  sourceKey: string;
+  error: string | null;
+  previewUrl: string | null;
+}
+
+export interface LoraScanState {
+  status: "idle" | "scanning" | "done" | "cancelled" | "error" | string;
+  dir: string;
+  progress: LoraScanProgress | null;
+  results: LoraScanResultItem[];
+  error: string | null;
+}
+
+export interface LoraScanImportItem {
+  sha256: string;
+  paths: string[];
+  modelId: number;
+  versionId: number;
+  groupHint?: string | null;
+}
+
+export interface LoraScanImportOptions {
+  groupBySubfolder: boolean;
+  rootDir: string;
+}
+
+export type LoraScanImportItemStatus =
+  | "pending"
+  | "importing"
+  | "imported"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface LoraScanImportItemState {
+  sha256: string;
+  status: LoraScanImportItemStatus | string;
+  error: string | null;
+}
+
+export interface LoraScanImportState {
+  status: "idle" | "running" | "done" | "cancelled" | "error" | string;
+  current: number;
+  total: number;
+  done: number;
+  failed: number;
+  skipped: number;
+  currentItem: string;
+  items: LoraScanImportItemState[];
+  error: string | null;
 }
 
 export interface UpdateLoraInput {
