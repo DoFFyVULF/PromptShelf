@@ -8,7 +8,6 @@ import { useToast } from "./Toasts";
 
 const EASE = [0.32, 0.72, 0, 1] as const;
 const LAYOUT_SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 1 } as const;
-const MENU_W = 232;
 const GAP = 8;
 const EDGE = 10;
 
@@ -25,6 +24,7 @@ interface MenuBox {
   left: number;
   top: number;
   up: boolean;
+  minWidth: number;
 }
 
 /**
@@ -42,7 +42,7 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
   const panelRef = useRef<HTMLDivElement | null>(null);
   const itemRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [box, setBox] = useState<MenuBox>({ left: 0, top: 0, up: false });
+  const [box, setBox] = useState<MenuBox>({ left: 0, top: 0, up: false, minWidth: 0 });
 
   const closeMenu = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -62,13 +62,22 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
     const el = buttonRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const height = panelRef.current?.offsetHeight ?? 52;
+    const panel = panelRef.current;
+    // The panel hugs its single action and is at least as wide as the trigger,
+    // so it reads as a compact extension of the button itself.
+    const minWidth = Math.ceil(r.width);
+    const width = Math.max(panel?.offsetWidth ?? 0, minWidth);
+    const height = panel?.offsetHeight ?? 44;
     const below = window.innerHeight - r.bottom - GAP - EDGE;
     const above = r.top - GAP - EDGE;
     const up = height > below && above > below;
-    const left = Math.max(EDGE, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - EDGE));
+    const left = Math.max(EDGE, Math.min(r.right - width, window.innerWidth - width - EDGE));
     const top = up ? Math.max(EDGE, r.top - GAP - height) : r.bottom + GAP;
-    setBox((prev) => (prev.left === left && prev.top === top && prev.up === up ? prev : { left, top, up }));
+    setBox((prev) =>
+      prev.left === left && prev.top === top && prev.up === up && prev.minWidth === minWidth
+        ? prev
+        : { left, top, up, minWidth },
+    );
   }, []);
 
   useLayoutEffect(() => {
@@ -207,11 +216,13 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
                 position: "fixed",
                 left: box.left,
                 top: box.top,
-                width: MENU_W,
+                minWidth: box.minWidth,
+                width: "max-content",
+                maxWidth: `min(320px, calc(100vw - ${EDGE * 2}px))`,
                 zIndex: 140,
                 transformOrigin: box.up ? "bottom right" : "top right",
               }}
-              className="flex flex-col overflow-hidden rounded-[16px] border border-hairline bg-card/95 p-1.5 shadow-tile-hover backdrop-blur-2xl"
+              className="flex flex-col overflow-hidden rounded-[14px] border border-hairline bg-card/95 p-1 shadow-tile-hover backdrop-blur-2xl"
             >
               <button
                 ref={itemRef}
@@ -221,15 +232,15 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
                   closeMenu(true);
                   launchNewWindow();
                 }}
-                className="press-bg group flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left outline-none transition-colors duration-150 hover:bg-parchment focus-visible:bg-parchment focus-visible:shadow-focus"
+                className="press-bg group flex h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 text-left outline-none transition-colors duration-150 hover:bg-parchment focus-visible:bg-parchment focus-visible:shadow-focus"
               >
                 <SquareArrowOutUpRight
-                  size={15}
+                  size={14}
                   strokeWidth={2}
                   className="shrink-0 text-faint transition-colors duration-150 group-hover:text-action group-focus-visible:text-action"
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
+                <span className="whitespace-nowrap text-[12.5px] font-medium text-ink">
                   {t("browse.openNewWindow")}
                 </span>
               </button>
