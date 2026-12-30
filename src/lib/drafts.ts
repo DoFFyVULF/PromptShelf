@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { LoraItem, MetaItem } from "./types";
+import type { ImageMetadata, LoraItem, MetaItem } from "./types";
 
 /**
  * In-progress "New card" / "New lora" forms, kept in localStorage until the
@@ -28,6 +28,8 @@ export interface PromptDraftData {
   baseModel: string;
   checkpoint: string;
   meta: MetaItem[];
+  /** Generation metadata recognized in one of the staged images. */
+  recognized: ImageMetadata | null;
   /** Staged temp files only — previews are re-derived on restore. */
   images: string[];
 }
@@ -54,6 +56,7 @@ const asString = (v: unknown): string => (typeof v === "string" ? v : "");
 const asStringList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
 const asNumber = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const asRating = (v: unknown): number => Math.max(0, Math.min(5, Math.round(asNumber(v))));
 
 function asLoras(v: unknown): LoraItem[] {
   if (!Array.isArray(v)) return [];
@@ -84,6 +87,28 @@ function asMeta(v: unknown): MetaItem[] {
   return out;
 }
 
+function asImageMetadata(v: unknown): ImageMetadata | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const out: ImageMetadata = {
+    engine: asString(r.engine),
+    prompt: asString(r.prompt),
+    negative_prompt: asString(r.negative_prompt),
+    checkpoint: asString(r.checkpoint),
+    base_model: asString(r.base_model),
+    loras: asLoras(r.loras),
+    meta: asMeta(r.meta),
+  };
+  const meaningful =
+    out.prompt.trim() !== "" ||
+    out.negative_prompt.trim() !== "" ||
+    out.checkpoint.trim() !== "" ||
+    out.base_model.trim() !== "" ||
+    out.loras.length > 0 ||
+    out.meta.length > 0;
+  return meaningful ? out : null;
+}
+
 function parsePromptDraft(raw: unknown): PromptDraftData | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -92,12 +117,13 @@ function parsePromptDraft(raw: unknown): PromptDraftData | null {
     negativePrompt: asString(r.negativePrompt),
     note: asString(r.note),
     tags: asStringList(r.tags),
-    rating: asNumber(r.rating),
+    rating: asRating(r.rating),
     loras: asLoras(r.loras),
     author: asString(r.author),
     baseModel: asString(r.baseModel),
     checkpoint: asString(r.checkpoint),
     meta: asMeta(r.meta),
+    recognized: asImageMetadata(r.recognized),
     images: asStringList(r.images),
   };
 }
@@ -223,6 +249,10 @@ export function useDraftAutosave<T>(
   const lastRef = useRef(initialPayload === null ? "" : JSON.stringify(initialPayload));
   const timerRef = useRef<number | null>(null);
   const finalizedRef = useRef(false);
+  // Snapshot cleared by Discard. If the dialog closes before React commits the
+  // reset, flush sees this exact object and leaves the draft removed.
+  const clearedRef = useRef<T | null>(null);
+  const hasClearedRef = useRef(false);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
@@ -235,14 +265,21 @@ export function useDraftAutosave<T>(
 
   const write = useCallback(
     (next: T | null): boolean => {
+      if (hasClearedRef.current && next === clearedRef.current) return true;
       const json = next === null ? "" : JSON.stringify(next);
-      if (json === lastRef.current) return true;
+      if (json === lastRef.current) {
+        // An empty form also clears a stale/corrupt key left by an old build.
+        if (next === null) removeStoredDraft(kind);
+        return true;
+      }
       if (next === null) {
+        hasClearedRef.current = false;
         lastRef.current = "";
         removeStoredDraft(kind);
         return true;
       }
       if (!writeStoredDraft(kind, next)) return false;
+      hasClearedRef.current = false;
       lastRef.current = json;
       return true;
     },
@@ -258,6 +295,8 @@ export function useDraftAutosave<T>(
   const clear = useCallback(() => {
     clearTimer();
     finalizedRef.current = false;
+    clearedRef.current = payloadRef.current;
+    hasClearedRef.current = true;
     lastRef.current = "";
     removeStoredDraft(kind);
   }, [clearTimer, kind]);

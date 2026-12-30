@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { animate, createTimeline, utils } from "animejs";
 import { useReducedMotion } from "motion/react";
@@ -14,6 +14,8 @@ import { useToast } from "./Toasts";
 import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { DuplicateDialog } from "./DuplicateDialog";
 import { RecognizedMeta } from "./RecognizedMeta";
+import { DraftBar } from "./DraftBar";
+import { readPromptDraft, useDraftAutosave, type PromptDraftData } from "../lib/drafts";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
@@ -58,21 +60,27 @@ interface EditorProps {
 export function Editor({ card, staged, onStaged, settings, groupId, suggestions, onClose, onSaved, onOpenExisting }: EditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
+  const isNew = card === null;
 
-  const [prompt, setPrompt] = useState(card?.prompt ?? "");
-  const [negativePrompt, setNegativePrompt] = useState(card?.negative_prompt ?? "");
-  const [note, setNote] = useState(card?.note ?? "");
-  const [tags, setTags] = useState<string[]>(card?.tags ?? []);
-  const [rating, setRating] = useState(card?.rating ?? 0);
-  const [loras, setLoras] = useState<LoraItem[]>(card?.loras ?? []);
-  const [author, setAuthor] = useState(card?.author ?? "");
-  const [baseModel, setBaseModel] = useState(card?.base_model ?? "");
-  const [checkpoint, setCheckpoint] = useState(card?.checkpoint ?? "");
+  // Read the saved draft once on mount; the new-card form starts from it.
+  const [bootDraft] = useState(() => (isNew ? readPromptDraft() : null));
+  const restored = bootDraft?.data;
+
+  const [prompt, setPrompt] = useState(restored?.prompt ?? card?.prompt ?? "");
+  const [negativePrompt, setNegativePrompt] = useState(restored?.negativePrompt ?? card?.negative_prompt ?? "");
+  const [note, setNote] = useState(restored?.note ?? card?.note ?? "");
+  const [tags, setTags] = useState<string[]>(restored?.tags ?? card?.tags ?? []);
+  const [rating, setRating] = useState(restored?.rating ?? card?.rating ?? 0);
+  const [loras, setLoras] = useState<LoraItem[]>(restored?.loras ?? card?.loras ?? []);
+  const [author, setAuthor] = useState(restored?.author ?? card?.author ?? "");
+  const [baseModel, setBaseModel] = useState(restored?.baseModel ?? card?.base_model ?? "");
+  const [checkpoint, setCheckpoint] = useState(restored?.checkpoint ?? card?.checkpoint ?? "");
   // "Other metadata" from an import travels with the card; edited nowhere.
-  const [meta, setMeta] = useState<MetaItem[]>(card?.meta ?? []);
+  const [meta, setMeta] = useState<MetaItem[]>(restored?.meta ?? card?.meta ?? []);
   // Generation metadata recognized in a dropped/picked image (new card only).
-  const [recognized, setRecognized] = useState<ImageMetadata | null>(null);
-  const metaSeenRef = useRef<Set<string>>(new Set());
+  const [recognized, setRecognized] = useState<ImageMetadata | null>(restored?.recognized ?? null);
+  // Restored draft images were already accounted for; don't re-prefill over them.
+  const metaSeenRef = useRef<Set<string>>(new Set(restored?.images ?? []));
   const [loraDraft, setLoraDraft] = useState<LoraDraft | null>(null);
   const [removed, setRemoved] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -83,11 +91,17 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   // the staged image just accepted from the clipboard ghost settles in
   const [settledPath, setSettledPath] = useState<string | null>(null);
   const dupProceedRef = useRef(false);
+  const [draftRestored, setDraftRestored] = useState(() => restored != null);
+  // Draft images whose previews are still being rebuilt from their temp paths.
+  const [pendingPaths, setPendingPaths] = useState<string[]>(() => {
+    if (!restored) return [];
+    const have = new Set(staged.map((s) => s.path));
+    return restored.images.filter((p) => !have.has(p));
+  });
 
   const reduce = useReducedMotion() ?? false;
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(false);
-  const isNew = card === null;
 
   // Latest generation fields, readable from async metadata callbacks without
   // refetching the whole effect chain.
@@ -158,16 +172,182 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     stagedRef.current = staged;
   }, [staged]);
 
+  const commitStaged = useCallback(
+    (next: StagedImage[]) => {
+      stagedRef.current = next;
+      onStaged(next);
+    },
+    [onStaged]
+  );
+
+  const appendStaged = useCallback(
+    (items: StagedImage[]) => {
+      const cur = stagedRef.current;
+      const seen = new Set(cur.map((s) => s.path));
+      const add = items.filter((it) => !seen.has(it.path));
+      if (add.length === 0) return;
+      commitStaged([...cur, ...add]);
+    },
+    [commitStaged]
+  );
+
   const addTemp = useCallback(
     async (res: { temp_path: string; preview: string } | null) => {
       if (!res) return false;
       setSettledPath(res.temp_path);
-      onStaged([...stagedRef.current, { path: res.temp_path, preview: res.preview }]);
-      stagedRef.current = [...stagedRef.current, { path: res.temp_path, preview: res.preview }];
+      appendStaged([{ path: res.temp_path, preview: res.preview }]);
       return true;
     },
-    [onStaged]
+    [appendStaged]
   );
+
+  // Draft images come back as temp paths; their previews are rebuilt lazily
+  // so localStorage never carries base64 frames.
+  const hydrateSeq = useRef(0);
+  const pendingRef = useRef(pendingPaths);
+  pendingRef.current = pendingPaths;
+  useEffect(() => {
+    const missing = pendingRef.current;
+    if (missing.length === 0) return;
+    const seq = ++hydrateSeq.current;
+    let alive = true;
+    void (async () => {
+      const results = await Promise.allSettled(
+        missing.map(async (p) => ({ p, preview: await api.previewImage(p) }))
+      );
+      if (!alive || seq !== hydrateSeq.current) return;
+      const restoredImgs: StagedImage[] = [];
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.preview) {
+          restoredImgs.push({ path: r.value.p, preview: r.value.preview });
+        }
+      }
+      if (restoredImgs.length > 0) {
+        const cur = stagedRef.current;
+        const seen = new Set(cur.map((s) => s.path));
+        const add = restoredImgs.filter((it) => !seen.has(it.path));
+        if (add.length > 0) commitStaged([...add, ...cur]);
+      }
+      setPendingPaths([]);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [commitStaged]);
+
+  // ------------------------------------------------------------ draft autosave
+
+  const effectiveLoras = useMemo(() => applyLoraDraft(loras, loraDraft), [loras, loraDraft]);
+  const imagePaths = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const s of staged) {
+      if (!seen.has(s.path)) {
+        seen.add(s.path);
+        out.push(s.path);
+      }
+    }
+    for (const p of pendingPaths) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    }
+    return out;
+  }, [staged, pendingPaths]);
+
+  const draftPayload = useMemo<PromptDraftData | null>(() => {
+    if (!isNew) return null;
+    const hasContent =
+      prompt.trim() !== "" ||
+      negativePrompt.trim() !== "" ||
+      note.trim() !== "" ||
+      tags.length > 0 ||
+      rating > 0 ||
+      effectiveLoras.length > 0 ||
+      author.trim() !== "" ||
+      baseModel.trim() !== "" ||
+      checkpoint.trim() !== "" ||
+      meta.length > 0 ||
+      imagePaths.length > 0;
+    if (!hasContent) return null;
+    return {
+      prompt,
+      negativePrompt,
+      note,
+      tags,
+      rating,
+      loras: effectiveLoras,
+      author,
+      baseModel,
+      checkpoint,
+      meta,
+      recognized,
+      images: imagePaths,
+    };
+  }, [
+    isNew,
+    prompt,
+    negativePrompt,
+    note,
+    tags,
+    rating,
+    effectiveLoras,
+    author,
+    baseModel,
+    checkpoint,
+    meta,
+    recognized,
+    imagePaths,
+  ]);
+
+  const initialDraftPayload = useMemo(() => (isNew && restored ? restored : null), [isNew, restored]);
+  const {
+    flush: flushDraft,
+    clear: clearDraft,
+    finalize: finalizeDraft,
+  } = useDraftAutosave<PromptDraftData>("prompt", draftPayload, initialDraftPayload, isNew);
+
+  const closeRef = useRef<() => void>(() => {});
+  const handleClose = useCallback(() => {
+    const hasDraft = draftPayload !== null;
+    const ok = flushDraft();
+    if (hasDraft) toast(ok ? t("draft.savedToast") : t("draft.saveError"), ok ? "info" : "error");
+    onClose();
+  }, [draftPayload, flushDraft, onClose, t, toast]);
+  closeRef.current = handleClose;
+
+  const discardDraft = useCallback(() => {
+    hydrateSeq.current += 1;
+    clearDraft();
+    const stagedNow = stagedRef.current;
+    const seen = new Set(stagedNow.map((s) => s.path));
+    for (const img of stagedNow) discardTemp(img.path);
+    for (const p of pendingRef.current) {
+      if (!seen.has(p)) discardTemp(p);
+    }
+    commitStaged([]);
+    setPendingPaths([]);
+    setPrompt("");
+    setNegativePrompt("");
+    setNote("");
+    setTags([]);
+    setRating(0);
+    setLoras([]);
+    setAuthor("");
+    setBaseModel("");
+    setCheckpoint("");
+    setMeta([]);
+    setRecognized(null);
+    setLoraDraft(null);
+    setError(null);
+    setSettledPath(null);
+    setDupHits(null);
+    metaSeenRef.current = new Set();
+    dupProceedRef.current = false;
+    setDraftRestored(false);
+    toast(t("draft.discardedToast"), "info");
+  }, [clearDraft, commitStaged, t, toast]);
 
   // `undefined` = clipboard not read yet, `null` = no text on the clipboard.
   const [clip, setClip] = useState<string | null | undefined>(isNew ? undefined : null);
@@ -454,12 +634,12 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           setLoraDraft(null);
           return;
         }
-        onClose();
+        closeRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, []);
 
   const pasteFromClipboard = useCallback(async () => {
     setImporting((n) => n + 1);
@@ -493,8 +673,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         for (const p of paths) {
           try {
             const preview = await api.previewImage(p);
-            onStaged([...stagedRef.current, { path: p, preview }]);
-            stagedRef.current = [...stagedRef.current, { path: p, preview }];
+            appendStaged([{ path: p, preview }]);
           } catch {
             toast(t("toast.error"), "error");
           }
@@ -505,7 +684,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     } catch {
       toast(t("toast.error"), "error");
     }
-  }, [onStaged, t, toast]);
+  }, [appendStaged, t, toast]);
 
   // DOM paste: image files come as blobs (copied files), screenshots handled natively
   useEffect(() => {
@@ -580,6 +759,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         const fresh = await api.getCard(card.id);
         onSaved(fresh);
       } else {
+        // the card is about to be created — its draft is no longer needed
         // duplicate gate: warn before creating (normalized prompt text match;
         // the CivitAI flow warns on source_key upstream, before any download)
         if (!dupProceedRef.current) {
@@ -600,12 +780,13 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           tags,
           loras: finalLoras,
           group_id: groupId,
-          images: staged.map((s) => s.path),
+          images: imagePaths,
           author: author.trim() || null,
           checkpoint: checkpoint.trim() || null,
           base_model: baseModel.trim() || null,
           meta
         });
+        finalizeDraft();
         onSaved(created);
       }
     } catch (e) {
@@ -613,15 +794,15 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       toast(msg.includes("PROMPT_REQUIRED") ? t("toast.promptRequired") : t("toast.error"), "error");
       setSaving(false);
     }
-  }, [card, groupId, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, baseModel, checkpoint, meta]);
+  }, [card, groupId, imagePaths, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, baseModel, checkpoint, meta, finalizeDraft]);
 
   const existing = (card?.images ?? []).filter((i) => !removed.includes(i.id));
-  const hasImages = existing.length > 0 || staged.length > 0;
+  const hasImages = existing.length > 0 || staged.length > 0 || pendingPaths.length > 0;
   const formatLabel = settings?.format === "webp" ? "WebP" : "JPEG";
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
-      <div className="anim-fade absolute inset-0 bg-zinc-950/35" onClick={onClose} aria-hidden />
+      <div className="anim-fade absolute inset-0 bg-zinc-950/35" onClick={handleClose} aria-hidden />
       <div
         role="dialog"
         aria-modal="true"
@@ -630,10 +811,12 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       >
         <div className="flex items-center justify-between px-8 pt-6 pb-2">
           <h2 className="t-display text-[20px] text-ink">{card ? t("editor.edit.title") : t("editor.new.title")}</h2>
-          <button type="button" className="btn-icon press -mr-2 cursor-pointer" aria-label={t("action.close")} onClick={onClose}>
+          <button type="button" className="btn-icon press -mr-2 cursor-pointer" aria-label={t("action.close")} onClick={handleClose}>
             <X size={17} />
           </button>
         </div>
+
+        {isNew && draftRestored && <DraftBar onDiscard={discardDraft} className="mx-8 mt-1" />}
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-8 pt-3 pb-2">
           {isNew && recognized && <RecognizedMeta meta={recognized} />}
@@ -732,6 +915,21 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
             </div>
 
             <div className="mt-2.5 flex flex-wrap items-start gap-2.5">
+              {pendingPaths.map((p, i) => (
+                <div
+                  key={`pending-${p}`}
+                  aria-hidden
+                  className="relative h-[96px] w-[96px] shrink-0 animate-pulse overflow-hidden rounded-tile border border-hairline bg-parchment motion-reduce:animate-none"
+                >
+                  {!card && i === 0 && (
+                    <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/55 px-1.5 py-0.5 text-[9.5px] font-medium text-white backdrop-blur-sm">
+                      <Star size={8.5} className="fill-current" />
+                      {t("editor.cover")}
+                    </span>
+                  )}
+                </div>
+              ))}
+
               {existing.map((img, i) => (
                 <div key={img.id} className="group relative h-[96px] w-[96px] overflow-hidden rounded-tile border border-hairline bg-parchment">
                   <img src={assetUrl(img.thumb)} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
@@ -758,7 +956,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                   className={`group relative h-[96px] w-[96px] overflow-hidden rounded-tile border-2 border-ink/70 bg-parchment${img.path === settledPath ? " image-tile-settle" : ""}`}
                 >
                   <img src={img.preview} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
-                  {!card && i === 0 && (
+                  {!card && pendingPaths.length === 0 && i === 0 && (
                     <span className="absolute top-1 left-1 flex items-center gap-1 rounded-full bg-black/55 px-1.5 py-0.5 text-[9.5px] font-medium text-white backdrop-blur-sm">
                       <Star size={8.5} className="fill-current" />
                       {t("editor.cover")}
@@ -768,8 +966,8 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
                     type="button"
                     aria-label={t("editor.removeImage")}
                     onClick={() => {
-                      void api.discardTemp(img.path).catch(() => undefined);
-                      onStaged(staged.filter((s) => s.path !== img.path));
+                      discardTemp(img.path);
+                      commitStaged(staged.filter((s) => s.path !== img.path));
                     }}
                     className="absolute top-1 right-1 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100"
                   >
@@ -932,10 +1130,10 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         <div className="flex items-center justify-between gap-3 border-t border-line-soft px-8 py-4">
           <p className="min-w-0 truncate text-[11.5px] text-faint">{t("editor.dropHint")}</p>
           <div className="flex shrink-0 items-center gap-2">
-            <button type="button" className="btn-ghost press cursor-pointer" onClick={onClose}>
+            <button type="button" className="btn-ghost press cursor-pointer" onClick={handleClose}>
               {t("action.cancel")}
             </button>
-            <button type="button" className="btn-primary press cursor-pointer" onClick={save} disabled={saving}>
+            <button type="button" className="btn-primary press cursor-pointer" onClick={save} disabled={saving || pendingPaths.length > 0}>
               {saving && <Loader2 size={14} className="spin" />}
               {t("action.save")}
             </button>
@@ -952,7 +1150,14 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           dupProceedRef.current = true;
           void save();
         }}
-        onOpen={onOpenExisting ? (id) => onOpenExisting(id) : undefined}
+        onOpen={
+          onOpenExisting
+            ? (id) => {
+                flushDraft();
+                onOpenExisting(id);
+              }
+            : undefined
+        }
         onClose={() => setDupHits(null)}
       />
     </div>

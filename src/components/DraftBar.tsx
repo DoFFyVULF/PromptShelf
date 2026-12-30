@@ -84,10 +84,11 @@ export function DraftBar({ onDiscard, className = "" }: DraftBarProps) {
   }, [onDiscard, reduce]);
 
   return (
-    <div ref={wrapRef} className="overflow-hidden">
+    <div ref={wrapRef} className={`shrink-0 overflow-hidden ${className}`}>
       <div
         ref={barRef}
-        className={`flex items-center gap-3 rounded-[14px] border border-hairline bg-parchment/70 py-2 pr-2 pl-2.5 ${className}`}
+        role="status"
+        className="flex items-center gap-3 rounded-[14px] border border-hairline bg-parchment/70 py-2 pr-2 pl-2.5"
       >
         <span
           ref={iconRef}

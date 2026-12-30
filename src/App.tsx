@@ -1255,19 +1255,12 @@ function Shell() {
 
   // ---------------------------------------------------------------- editor
 
-  const clearStaged = useCallback(() => {
-    for (const img of stagedRef.current) {
-      void api.discardTemp(img.path).catch(() => undefined);
-    }
-    setStaged([]);
-    stagedRef.current = [];
-  }, []);
-
+  // The editor flushes (or discards) its local draft before closing; staged
+  // temp files stay put so a saved draft can bring its previews back.
   const closeEditor = useCallback(() => {
     setEditorOpen(false);
     setEditorCard(null);
-    clearStaged();
-  }, [clearStaged]);
+  }, []);
 
   const openEditorNew = useCallback(() => {
     setEditorCard(null);
@@ -1276,18 +1269,10 @@ function Shell() {
 
   // ---------------------------------------------------------------- lora editor
 
-  const clearLoraStaged = useCallback(() => {
-    for (const img of loraStagedRef.current) {
-      void api.discardTemp(img.path).catch(() => undefined);
-    }
-    setLoraStaged([]);
-    loraStagedRef.current = [];
-  }, []);
-
+  // Same as the prompt editor: closing keeps staged images for the draft.
   const closeLoraEditor = useCallback(() => {
     setLoraEditorOpen(false);
-    clearLoraStaged();
-  }, [clearLoraStaged]);
+  }, []);
 
   const openLoraEditorNew = useCallback(() => {
     setLoraEditorOpen(true);
@@ -2751,6 +2736,8 @@ function Shell() {
           suggestions={loraTags}
           onClose={closeLoraEditor}
           onSaved={(fresh: LoraDetailData) => {
+            setLoraStaged([]);
+            loraStagedRef.current = [];
             closeLoraEditor();
             void loadLoras().then(() => setLoraDetailId(fresh.id));
           }}

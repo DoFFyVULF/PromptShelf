@@ -178,7 +178,6 @@ export const ru: Record<DictKey, string> = {
   "draft.restored": "Черновик восстановлен",
   "draft.restoredHint": "Продолжите с того места, где остановились — он хранится на этом устройстве",
   "draft.discard": "Сбросить",
-  "draft.footerHint": "Несохранённые изменения останутся черновиком",
   "draft.savedToast": "Черновик сохранён",
   "draft.discardedToast": "Черновик удалён",
   "draft.saveError": "Не удалось сохранить черновик",

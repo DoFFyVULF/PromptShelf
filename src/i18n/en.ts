@@ -176,7 +176,6 @@ export const en = {
   "draft.restored": "Draft restored",
   "draft.restoredHint": "Pick up where you left off — it's saved on this device",
   "draft.discard": "Discard",
-  "draft.footerHint": "Unsaved changes are kept as a draft",
   "draft.savedToast": "Draft saved",
   "draft.discardedToast": "Draft discarded",
   "draft.saveError": "Couldn't save the draft",

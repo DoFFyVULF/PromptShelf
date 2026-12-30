@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImageDown, Loader2, Plus, X } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
-import { api, assetUrl } from "../lib/api";
+import { api } from "../lib/api";
+import { readLoraDraft, useDraftAutosave, type LoraDraftData } from "../lib/drafts";
 import type { LoraDetail as LoraDetailData, StagedImage, TagCount } from "../lib/types";
 import { useToast } from "./Toasts";
 import { Dialog, DialogCloseButton } from "./Dialog";
+import { DraftBar } from "./DraftBar";
 import { TagInput } from "./TagInput";
 import { IMAGE_EXTS } from "./Editor";
 
@@ -23,15 +25,27 @@ interface LoraEditorProps {
 export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClose, onSaved }: LoraEditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [name, setName] = useState("");
-  const [baseModel, setBaseModel] = useState("");
-  const [triggerDraft, setTriggerDraft] = useState("");
-  const [tipsDraft, setTipsDraft] = useState("");
-  const [description, setDescription] = useState("");
-  const [note, setNote] = useState("");
-  const [tags, setTags] = useState<string[]>([]);
+
+  // Read the saved draft once on mount; the new-lora form starts from it.
+  const [bootDraft] = useState(() => readLoraDraft());
+  const restored = bootDraft?.data;
+
+  const [name, setName] = useState(restored?.name ?? "");
+  const [baseModel, setBaseModel] = useState(restored?.baseModel ?? "");
+  const [triggerDraft, setTriggerDraft] = useState(restored?.triggerDraft ?? "");
+  const [tipsDraft, setTipsDraft] = useState(restored?.tipsDraft ?? "");
+  const [description, setDescription] = useState(restored?.description ?? "");
+  const [note, setNote] = useState(restored?.note ?? "");
+  const [tags, setTags] = useState<string[]>(restored?.tags ?? []);
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(() => restored != null);
+  // Draft images come back as temp paths; previews are rebuilt on demand.
+  const [pendingPaths, setPendingPaths] = useState<string[]>(() => {
+    if (!restored) return [];
+    const have = new Set(staged.map((s) => s.path));
+    return restored.images.filter((p) => !have.has(p));
+  });
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -47,6 +61,63 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
     [tipsDraft]
   );
 
+  // keep latest staged in a ref for stable callbacks
+  const stagedRef = useRef(staged);
+  useEffect(() => {
+    stagedRef.current = staged;
+  }, [staged]);
+
+  const commitStaged = useCallback(
+    (next: StagedImage[]) => {
+      stagedRef.current = next;
+      onStaged(next);
+    },
+    [onStaged]
+  );
+
+  const appendStaged = useCallback(
+    (items: StagedImage[]) => {
+      const cur = stagedRef.current;
+      const seen = new Set(cur.map((s) => s.path));
+      const add = items.filter((it) => !seen.has(it.path));
+      if (add.length === 0) return;
+      commitStaged([...cur, ...add]);
+    },
+    [commitStaged]
+  );
+
+  const hydrateSeq = useRef(0);
+  const pendingRef = useRef(pendingPaths);
+  pendingRef.current = pendingPaths;
+  useEffect(() => {
+    const missing = pendingRef.current;
+    if (missing.length === 0) return;
+    const seq = ++hydrateSeq.current;
+    let alive = true;
+    void (async () => {
+      const results = await Promise.allSettled(
+        missing.map(async (p) => ({ p, preview: await api.previewImage(p) }))
+      );
+      if (!alive || seq !== hydrateSeq.current) return;
+      const restoredImgs: StagedImage[] = [];
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.preview) {
+          restoredImgs.push({ path: r.value.p, preview: r.value.preview });
+        }
+      }
+      if (restoredImgs.length > 0) {
+        const cur = stagedRef.current;
+        const seen = new Set(cur.map((s) => s.path));
+        const add = restoredImgs.filter((it) => !seen.has(it.path));
+        if (add.length > 0) commitStaged([...add, ...cur]);
+      }
+      setPendingPaths([]);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [commitStaged]);
+
   const pickImages = useCallback(async () => {
     try {
       const picked = await openFileDialog({
@@ -58,12 +129,11 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
       const paths = Array.isArray(picked) ? picked : [picked];
       setPicking(true);
       try {
-        const added: StagedImage[] = staged;
         for (const p of paths) {
           try {
             const preview = await api.previewImage(p);
-            if (!added.some((s) => s.preview === preview)) added.push({ path: p, preview });
-            onStaged([...added]);
+            if (stagedRef.current.some((s) => s.preview === preview || s.path === p)) continue;
+            appendStaged([{ path: p, preview }]);
           } catch {
             /* skip unreadable file */
           }
@@ -74,7 +144,76 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
     } catch {
       toast(t("toast.error"), "error");
     }
-  }, [onStaged, staged, t, toast]);
+  }, [appendStaged, t, toast]);
+
+  // ------------------------------------------------------------ draft autosave
+
+  const imagePaths = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const s of staged) {
+      if (!seen.has(s.path)) {
+        seen.add(s.path);
+        out.push(s.path);
+      }
+    }
+    for (const p of pendingPaths) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    }
+    return out;
+  }, [staged, pendingPaths]);
+
+  const draftPayload = useMemo<LoraDraftData | null>(() => {
+    const hasContent =
+      name.trim() !== "" ||
+      baseModel.trim() !== "" ||
+      triggerDraft.trim() !== "" ||
+      tipsDraft.trim() !== "" ||
+      description.trim() !== "" ||
+      note.trim() !== "" ||
+      tags.length > 0 ||
+      imagePaths.length > 0;
+    if (!hasContent) return null;
+    return { name, baseModel, triggerDraft, tipsDraft, description, note, tags, images: imagePaths };
+  }, [baseModel, description, imagePaths, name, note, tags, tipsDraft, triggerDraft]);
+
+  const {
+    flush: flushDraft,
+    clear: clearDraft,
+    finalize: finalizeDraft,
+  } = useDraftAutosave<LoraDraftData>("lora", draftPayload, restored ?? null, true);
+
+  const handleClose = useCallback(() => {
+    const hasDraft = draftPayload !== null;
+    const ok = flushDraft();
+    if (hasDraft) toast(ok ? t("draft.savedToast") : t("draft.saveError"), ok ? "info" : "error");
+    onClose();
+  }, [draftPayload, flushDraft, onClose, t, toast]);
+
+  const discardDraft = useCallback(() => {
+    hydrateSeq.current += 1;
+    clearDraft();
+    const stagedNow = stagedRef.current;
+    const seen = new Set(stagedNow.map((s) => s.path));
+    for (const img of stagedNow) void api.discardTemp(img.path).catch(() => undefined);
+    for (const p of pendingRef.current) {
+      if (!seen.has(p)) void api.discardTemp(p).catch(() => undefined);
+    }
+    commitStaged([]);
+    setPendingPaths([]);
+    setName("");
+    setBaseModel("");
+    setTriggerDraft("");
+    setTipsDraft("");
+    setDescription("");
+    setNote("");
+    setTags([]);
+    setDraftRestored(false);
+    toast(t("draft.discardedToast"), "info");
+  }, [clearDraft, commitStaged, t, toast]);
 
   const save = useCallback(async () => {
     const trimmedName = name.trim();
@@ -93,30 +232,41 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
         note,
         tags,
         group_id: groupId,
-        images: staged.map((s) => s.path)
+        images: imagePaths
       });
+      finalizeDraft();
       toast(t("toast.saved"));
       onSaved(saved);
     } catch {
       toast(t("toast.error"), "error");
       setSaving(false);
     }
-  }, [baseModel, description, groupId, name, note, onSaved, staged, tags, t, toast, triggerWords, usageTips]);
-
-  /** The dialog is closed with unsaved staged images — their temp files go. */
-  const discard = useCallback(() => {
-    for (const img of staged) void api.discardTemp(img.path).catch(() => undefined);
-    onClose();
-  }, [onClose, staged]);
+  }, [
+    baseModel,
+    description,
+    finalizeDraft,
+    groupId,
+    imagePaths,
+    name,
+    note,
+    onSaved,
+    tags,
+    t,
+    toast,
+    triggerWords,
+    usageTips
+  ]);
 
   return (
-    <Dialog open onClose={discard} labelledBy="lora-editor-title" width={620}>
+    <Dialog open onClose={handleClose} labelledBy="lora-editor-title" width={620}>
       <div className="flex items-center justify-between px-7 pt-6 pb-1">
         <h2 id="lora-editor-title" className="t-display text-[19px] text-ink">
           {t("loraeditor.new.title")}
         </h2>
-        <DialogCloseButton onClose={discard} label={t("action.close")} />
+        <DialogCloseButton onClose={handleClose} label={t("action.close")} />
       </div>
+
+      {draftRestored && <DraftBar onDiscard={discardDraft} className="mx-7 mt-1" />}
 
       <div className="max-h-[62vh] space-y-4 overflow-y-auto px-7 pt-2 pb-4">
         <section>
@@ -171,15 +321,22 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
         <section>
           <p className="t-section block">{t("editor.images")}</p>
           <div className="mt-2 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {pendingPaths.map((p) => (
+              <div
+                key={`pending-${p}`}
+                aria-hidden
+                className="h-16 w-20 shrink-0 animate-pulse rounded-[9px] border border-hairline bg-parchment motion-reduce:animate-none"
+              />
+            ))}
             {staged.map((img) => (
               <div key={img.path} className="group relative h-16 w-20 shrink-0 overflow-hidden rounded-[9px] border border-hairline">
-                <img src={assetUrl(img.preview)} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
+                <img src={img.preview} alt="" draggable={false} className="no-drag h-full w-full object-cover" />
                 <button
                   type="button"
                   aria-label={t("editor.removeImage")}
                   onClick={() => {
                     void api.discardTemp(img.path).catch(() => undefined);
-                    onStaged(staged.filter((s) => s.path !== img.path));
+                    commitStaged(stagedRef.current.filter((s) => s.path !== img.path));
                   }}
                   className="absolute top-0.5 right-0.5 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100"
                 >
@@ -195,7 +352,7 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
             >
               {picking ? <Loader2 size={15} className="spin" /> : <Plus size={15} strokeWidth={1.8} />}
             </button>
-            {staged.length === 0 && (
+            {staged.length === 0 && pendingPaths.length === 0 && (
               <span className="flex items-center gap-2 pl-1 text-[12px] text-faint">
                 <ImageDown size={14} />
                 {t("editor.dropHint")}
@@ -262,10 +419,15 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-line-soft px-7 py-4">
-        <button type="button" className="btn-ghost press cursor-pointer" onClick={discard}>
+        <button type="button" className="btn-ghost press cursor-pointer" onClick={handleClose}>
           {t("action.cancel")}
         </button>
-        <button type="button" className="btn-primary press min-w-[104px] cursor-pointer justify-center" onClick={save} disabled={saving || !name.trim()}>
+        <button
+          type="button"
+          className="btn-primary press min-w-[104px] cursor-pointer justify-center"
+          onClick={save}
+          disabled={saving || !name.trim() || pendingPaths.length > 0}
+        >
           {saving && <Loader2 size={14} className="spin" />}
           {t("action.save")}
         </button>
