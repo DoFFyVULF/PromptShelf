@@ -455,7 +455,6 @@ export const ru: Record<DictKey, string> = {
   "settings.downloads.autoAddLora.hint": "После загрузки лоры в LoraShelf появится её карточка с превью.",
 
   "browse.open": "Открыть Civitai",
-  "browse.openHere": "Открыть здесь",
   "browse.openNewWindow": "Открыть в новом окне",
   "browse.brand": "Обзор",
   "browse.back": "Назад к полке",

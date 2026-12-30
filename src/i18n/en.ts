@@ -455,7 +455,6 @@ export const en = {
   "settings.downloads.autoAddLora.hint": "After a lora finishes downloading, its card with previews appears on the LoraShelf.",
 
   "browse.open": "Explore Civitai",
-  "browse.openHere": "Open here",
   "browse.openNewWindow": "Open in new window",
   "browse.brand": "Explore",
   "browse.back": "Back to shelf",

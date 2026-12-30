@@ -28,10 +28,11 @@ interface MenuBox {
 }
 
 /**
- * The header's Explore button. Left click / Enter opens a small two-action
- * menu (open here or in its own window); middle click skips the menu and
- * opens the detached window directly. The panel is portalled to <body>
- * because the frosted header would otherwise become its containing block.
+ * The header's Explore button. Left click / Enter opens Explore in this
+ * window; right click (or the context-menu key) opens a small menu with
+ * "Open in new window"; middle click skips the menu and opens the detached
+ * window directly. The panel is portalled to <body> because the frosted
+ * header would otherwise become its containing block.
  */
 export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps) {
   const { t } = useI18n();
@@ -39,7 +40,7 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const itemRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState<MenuBox>({ left: 0, top: 0, up: false });
 
@@ -55,11 +56,13 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
     void openExploreWindow(label).catch(() => toast(t("toast.error"), "error"));
   }, [label, t, toast]);
 
+  const openMenu = useCallback(() => setOpen(true), []);
+
   const measure = useCallback(() => {
     const el = buttonRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const height = panelRef.current?.offsetHeight ?? 92;
+    const height = panelRef.current?.offsetHeight ?? 52;
     const below = window.innerHeight - r.bottom - GAP - EDGE;
     const above = r.top - GAP - EDGE;
     const up = height > below && above > below;
@@ -73,11 +76,11 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
     measure();
   }, [open, measure]);
 
-  // Focus the first action after the panel mounts, so keyboard users land on
-  // an action instead of having to tab through the header again.
+  // Focus the action after the panel mounts, so keyboard users land on it
+  // instead of having to tab through the header again.
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() => itemRefs.current[0]?.focus({ preventScroll: true }));
+    const frame = requestAnimationFrame(() => itemRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
@@ -120,29 +123,13 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
   }, [open, closeMenu]);
 
   const onPanelKey = (e: React.KeyboardEvent) => {
-    const items = itemRefs.current.filter(Boolean) as HTMLButtonElement[];
-    if (items.length === 0) return;
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      const next = (Math.max(0, current) + step + items.length) % items.length;
-      items[next]?.focus({ preventScroll: true });
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      items[0]?.focus({ preventScroll: true });
-    } else if (e.key === "End") {
-      e.preventDefault();
-      items[items.length - 1]?.focus({ preventScroll: true });
-    } else if (e.key === "Tab") {
+    if (e.key === "Tab") {
       setOpen(false);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu(true);
     }
   };
-
-  const rowClass =
-    "press-bg group flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left outline-none transition-colors duration-150 hover:bg-parchment focus-visible:bg-parchment focus-visible:shadow-focus";
-  const iconClass =
-    "shrink-0 text-faint transition-colors duration-150 group-hover:text-action group-focus-visible:text-action";
 
   return (
     <>
@@ -157,11 +144,20 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
         aria-controls={open ? menuId : undefined}
         aria-label={label}
         title={label}
-        onClick={() => (open ? closeMenu() : setOpen(true))}
+        onClick={() => {
+          setOpen(false);
+          onOpen();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openMenu();
+        }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          // Shift+F10 and the dedicated context-menu key mirror right click
+          // for keyboard users.
+          if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
             e.preventDefault();
-            setOpen(true);
+            openMenu();
           }
         }}
         onMouseDown={(e) => {
@@ -218,36 +214,21 @@ export function ExploreMenu({ label, onOpen, reduce, layout }: ExploreMenuProps)
               className="flex flex-col overflow-hidden rounded-[16px] border border-hairline bg-card/95 p-1.5 shadow-tile-hover backdrop-blur-2xl"
             >
               <button
-                ref={(el) => {
-                  itemRefs.current[0] = el;
-                }}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeMenu();
-                  onOpen();
-                }}
-                className={rowClass}
-              >
-                <Compass size={15} strokeWidth={2} className={iconClass} aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
-                  {t("browse.openHere")}
-                </span>
-              </button>
-              <div className="mx-2 my-1 h-px bg-line-soft" aria-hidden />
-              <button
-                ref={(el) => {
-                  itemRefs.current[1] = el;
-                }}
+                ref={itemRef}
                 type="button"
                 role="menuitem"
                 onClick={() => {
                   closeMenu(true);
                   launchNewWindow();
                 }}
-                className={rowClass}
+                className="press-bg group flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-left outline-none transition-colors duration-150 hover:bg-parchment focus-visible:bg-parchment focus-visible:shadow-focus"
               >
-                <SquareArrowOutUpRight size={15} strokeWidth={2} className={iconClass} aria-hidden />
+                <SquareArrowOutUpRight
+                  size={15}
+                  strokeWidth={2}
+                  className="shrink-0 text-faint transition-colors duration-150 group-hover:text-action group-focus-visible:text-action"
+                  aria-hidden
+                />
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
                   {t("browse.openNewWindow")}
                 </span>
