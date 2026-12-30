@@ -4,6 +4,7 @@ import { ImageDown } from "lucide-react";
 import { I18nProvider, useI18n, type DictKey } from "./i18n";
 import { api, setLibraryDir } from "./lib/api";
 import { closeDetachedExplore, initialView, isDetachedExplore } from "./lib/exploreWindow";
+import { notifyShelfChanged, onShelfChanged } from "./lib/shelfSync";
 import { isLoraKind, type DownloadTask } from "./lib/downloads";
 import { useDownloads } from "./lib/useDownloads";
 import { refreshLoraShelfIndex } from "./lib/loraShelfIndex";
@@ -677,6 +678,18 @@ function Shell() {
 
   // Keep update results in step with the backend manager for the whole session.
   useLoraUpdatesSync();
+
+  // The detached Explore window imports into the same library; refresh the
+  // shelf here as soon as it reports a new card or LoRA.
+  const shelfRefreshRef = useRef({ loadCards, loadLoras });
+  shelfRefreshRef.current = { loadCards, loadLoras };
+  useEffect(() => {
+    if (isDetachedExplore) return;
+    return onShelfChanged((kind) => {
+      if (kind === "cards") void shelfRefreshRef.current.loadCards();
+      else void shelfRefreshRef.current.loadLoras();
+    });
+  }, []);
 
   // Folder scan runs in the background: the hook owns live progress for the
   // toolbar chip and refreshes the shelf whenever an import adds models.
@@ -1446,6 +1459,7 @@ function Shell() {
           prompt: res.prompt,
         });
         await loadCards();
+        notifyShelfChanged("cards");
       } catch (e) {
         // the image was staged into the temp dir but never landed on a card —
         // don't leave the file behind
@@ -1619,6 +1633,7 @@ function Shell() {
           ...prev.slice(0, 4),
         ]);
         await loadLoras();
+        notifyShelfChanged("loras");
       } catch (e) {
         // the previews were staged into the temp dir but never landed on a lora
         for (const img of res.images) {
