@@ -396,7 +396,7 @@ export const en = {
   "settings.smoothScroll": "Smooth scrolling",
   "settings.smoothScroll.hint": "Adds inertia to mouse wheel scrolling across both shelves and Explore. Keyboard, touch and the scrollbar stay native.",
   "settings.shelfDrafts": "Drafts on the shelf",
-  "settings.shelfDrafts.hint": "Adds a Show drafts button next to Select cards while drafts exist, and New starts a fresh draft. Off resumes the latest draft inside the New card dialog.",
+  "settings.shelfDrafts.hint": "Adds a Show drafts button next to Select cards while drafts exist, and New starts a fresh draft. Off keeps only the latest draft and resumes it inside the New card dialog.",
   "settings.language": "Interface language",
   "settings.language.hint": "Applies instantly — no restart needed.",
   "settings.images": "Image import",

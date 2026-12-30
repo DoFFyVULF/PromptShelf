@@ -3,13 +3,26 @@ import { ImageDown, Loader2, Plus, X } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
-import { readLoraDrafts, useDraftAutosave, type LoraDraftData } from "../lib/drafts";
+import {
+  readLoraDrafts,
+  useDraftAutosave,
+  type AnyStoredDraft,
+  type LoraDraftData,
+} from "../lib/drafts";
 import type { LoraDetail as LoraDetailData, StagedImage, TagCount } from "../lib/types";
 import { useToast } from "./Toasts";
 import { Dialog, DialogCloseButton } from "./Dialog";
 import { DraftBar } from "./DraftBar";
 import { TagInput } from "./TagInput";
 import { IMAGE_EXTS } from "./Editor";
+
+function discardDroppedDraftImages(dropped: AnyStoredDraft[]) {
+  for (const draft of dropped) {
+    for (const path of draft.data.images) {
+      void api.discardTemp(path).catch(() => undefined);
+    }
+  }
+}
 
 interface LoraEditorProps {
   staged: StagedImage[];
@@ -24,9 +37,11 @@ interface LoraEditorProps {
   draftId?: string | null;
   /** Detach from the restored draft and start another blank one. */
   onNewDraft?: () => void;
+  /** Drafts-on-shelf off: storage keeps at most one draft and New is hidden. */
+  singleDraft?: boolean;
 }
 
-export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClose, onSaved, draftId = null, onNewDraft }: LoraEditorProps) {
+export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClose, onSaved, draftId = null, onNewDraft, singleDraft = false }: LoraEditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
 
@@ -197,7 +212,9 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
     restored ?? null,
     true,
     420,
-    bootDraft?.id ?? null
+    bootDraft?.id ?? null,
+    singleDraft,
+    discardDroppedDraftImages
   );
 
   const handleClose = useCallback(() => {
@@ -231,13 +248,13 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
 
   // Park this draft before detaching, so a failed write keeps the editor open.
   const handleNewDraft = useCallback(() => {
-    if (!onNewDraft) return;
+    if (!onNewDraft || singleDraft) return;
     if (draftPayload !== null && !flushDraft()) {
       toast(t("draft.saveError"), "error");
       return;
     }
     onNewDraft();
-  }, [draftPayload, flushDraft, onNewDraft, t, toast]);
+  }, [draftPayload, flushDraft, onNewDraft, singleDraft, t, toast]);
 
   const save = useCallback(async () => {
     const trimmedName = name.trim();
@@ -293,7 +310,7 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
       {draftRestored && (
         <DraftBar
           onDiscard={discardDraft}
-          onNew={onNewDraft ? handleNewDraft : undefined}
+          onNew={onNewDraft && !singleDraft ? handleNewDraft : undefined}
           className="mx-7 mt-1"
         />
       )}

@@ -15,7 +15,12 @@ import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { DuplicateDialog } from "./DuplicateDialog";
 import { RecognizedMeta } from "./RecognizedMeta";
 import { DraftBar } from "./DraftBar";
-import { readPromptDrafts, useDraftAutosave, type PromptDraftData } from "../lib/drafts";
+import {
+  readPromptDrafts,
+  useDraftAutosave,
+  type AnyStoredDraft,
+  type PromptDraftData,
+} from "../lib/drafts";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
@@ -29,6 +34,12 @@ function clipboardPrompt(raw: string | null): string | null {
 /** Drop an unaccepted temp preview without surfacing cleanup failures. */
 function discardTemp(path: string) {
   void api.discardTemp(path).catch(() => undefined);
+}
+
+function discardDroppedDraftImages(dropped: AnyStoredDraft[]) {
+  for (const draft of dropped) {
+    for (const path of draft.data.images) discardTemp(path);
+  }
 }
 
 /** True when the file carried at least one generation field worth prefilling. */
@@ -59,9 +70,11 @@ interface EditorProps {
   draftId?: string | null;
   /** Detach from the restored draft and start another blank one. */
   onNewDraft?: () => void;
+  /** Drafts-on-shelf off: storage keeps at most one draft and New is hidden. */
+  singleDraft?: boolean;
 }
 
-export function Editor({ card, staged, onStaged, settings, groupId, suggestions, onClose, onSaved, onOpenExisting, draftId = null, onNewDraft }: EditorProps) {
+export function Editor({ card, staged, onStaged, settings, groupId, suggestions, onClose, onSaved, onOpenExisting, draftId = null, onNewDraft, singleDraft = false }: EditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const isNew = card === null;
@@ -319,7 +332,9 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     initialDraftPayload,
     isNew,
     420,
-    bootDraft?.id ?? null
+    bootDraft?.id ?? null,
+    singleDraft,
+    discardDroppedDraftImages
   );
 
   const closeRef = useRef<() => void>(() => {});
@@ -365,13 +380,13 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
 
   // Park this draft before detaching, so a failed write keeps the editor open.
   const handleNewDraft = useCallback(() => {
-    if (!onNewDraft) return;
+    if (!onNewDraft || singleDraft) return;
     if (draftPayload !== null && !flushDraft()) {
       toast(t("draft.saveError"), "error");
       return;
     }
     onNewDraft();
-  }, [draftPayload, flushDraft, onNewDraft, t, toast]);
+  }, [draftPayload, flushDraft, onNewDraft, singleDraft, t, toast]);
 
   // `undefined` = clipboard not read yet, `null` = no text on the clipboard.
   const [clip, setClip] = useState<string | null | undefined>(isNew ? undefined : null);
@@ -843,7 +858,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         {isNew && draftRestored && (
           <DraftBar
             onDiscard={discardDraft}
-            onNew={onNewDraft ? handleNewDraft : undefined}
+            onNew={onNewDraft && !singleDraft ? handleNewDraft : undefined}
             className="mx-8 mt-1"
           />
         )}

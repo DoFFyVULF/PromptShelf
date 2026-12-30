@@ -156,7 +156,7 @@ function parseLoraDraft(raw: unknown): LoraDraftData | null {
 
 // ------------------------------------------------------------------ storage
 
-type AnyStoredDraft = StoredDraft<PromptDraftData> | StoredDraft<LoraDraftData>;
+export type AnyStoredDraft = StoredDraft<PromptDraftData> | StoredDraft<LoraDraftData>;
 
 function parseStoredDraft<T>(
   raw: unknown,
@@ -233,6 +233,26 @@ export function deleteStoredDraft(kind: DraftKind, id: string): void {
   removeStoredDraft(kind, id);
 }
 
+/**
+ * Drop all but the newest draft for one shelf and return the removed drafts so
+ * the caller can clean up their temp images. Used while the drafts shelf is
+ * off, where only one draft may be kept.
+ */
+export function collapseStoredDrafts(kind: DraftKind): AnyStoredDraft[] {
+  const current = readAnyDraft(kind);
+  if (current.length <= 1) return [];
+  try {
+    window.localStorage.setItem(
+      DRAFT_KEYS[kind],
+      JSON.stringify({ v: DRAFT_VERSION, drafts: [current[0]] })
+    );
+    emitDraftChange();
+    return current.slice(1);
+  } catch {
+    return [];
+  }
+}
+
 function emitDraftChange() {
   try {
     window.dispatchEvent(new Event(DRAFT_EVENT));
@@ -243,29 +263,32 @@ function emitDraftChange() {
 
 /**
  * Insert or update one draft at the top of the list, bumping `savedAt` so the
- * most recent work floats up. Returns false when storage rejects the write
- * (quota, private mode, or the per-shelf cap) so the editor can surface a save
- * error.
+ * most recent work floats up. In `single` mode this replaces the whole list so
+ * the editor keeps at most one draft. Returns `null` when storage rejects the
+ * write (quota, private mode, or the per-shelf cap) so the editor can surface
+ * a save error.
  */
 function writeStoredDraft(
   kind: DraftKind,
   id: string,
-  data: PromptDraftData | LoraDraftData
-): boolean {
+  data: PromptDraftData | LoraDraftData,
+  single = false
+): AnyStoredDraft[] | null {
   try {
     const current = readAnyDraft(kind);
     const exists = current.some((d) => d.id === id);
-    if (!exists && current.length >= MAX_DRAFTS) return false;
-    const rest = current.filter((d) => d.id !== id);
+    if (!single && !exists && current.length >= MAX_DRAFTS) return null;
+    const removed = single ? current.filter((d) => d.id !== id) : [];
+    const rest = single ? [] : current.filter((d) => d.id !== id);
     const next = [{ id, savedAt: Date.now(), data }, ...rest] as AnyStoredDraft[];
     window.localStorage.setItem(
       DRAFT_KEYS[kind],
       JSON.stringify({ v: DRAFT_VERSION, drafts: next })
     );
     emitDraftChange();
-    return true;
+    return removed;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -375,10 +398,14 @@ export function useDraftAutosave<T>(
   initialPayload: T | null,
   enabled = true,
   delay = 420,
-  initialId: string | null = null
+  initialId: string | null = null,
+  single = false,
+  onDropped?: (dropped: AnyStoredDraft[]) => void
 ): DraftAutosave {
   const payloadRef = useRef(payload);
   payloadRef.current = payload;
+  const onDroppedRef = useRef(onDropped);
+  onDroppedRef.current = onDropped;
   const lastRef = useRef(initialPayload === null ? "" : JSON.stringify(initialPayload));
   const idRef = useRef<string | null>(initialId);
   const timerRef = useRef<number | null>(null);
@@ -410,13 +437,20 @@ export function useDraftAutosave<T>(
         return true;
       }
       const id = idRef.current ?? makeDraftId();
-      if (!writeStoredDraft(kind, id, next as PromptDraftData | LoraDraftData)) return false;
+      const removed = writeStoredDraft(
+        kind,
+        id,
+        next as PromptDraftData | LoraDraftData,
+        single
+      );
+      if (removed === null) return false;
       idRef.current = id;
       hasClearedRef.current = false;
       lastRef.current = json;
+      if (removed.length > 0) onDroppedRef.current?.(removed);
       return true;
     },
-    [kind]
+    [kind, single]
   );
 
   const flush = useCallback(() => {

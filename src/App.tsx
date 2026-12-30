@@ -96,10 +96,12 @@ import {
 import { shortcutKey } from "./lib/platform";
 import { flushCardSize, initCardSize, setCardSizePersister } from "./lib/cardSize";
 import {
+  collapseStoredDrafts,
   deleteStoredDraft,
   readLoraDrafts,
   readPromptDrafts,
   useDraftCount,
+  type AnyStoredDraft,
 } from "./lib/drafts";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 import {
@@ -124,6 +126,15 @@ const CIVITAI_MODEL_LINK =
 /** A clipboard link may be glued to prose punctuation: "(https://…/123)." */
 function matchCivitaiLink(text: string, re: RegExp): string | null {
   return text.match(re)?.[0].replace(/[)\]}>.,;!]+$/, "") ?? null;
+}
+
+/** Temp images of drafts dropped by single-draft mode or settings changes. */
+function discardDroppedDrafts(dropped: AnyStoredDraft[]) {
+  for (const draft of dropped) {
+    for (const p of draft.data.images) {
+      void api.discardTemp(p).catch(() => undefined);
+    }
+  }
 }
 
 /** The slot an item occupies when nothing is pinned — where an unpinned item
@@ -605,6 +616,12 @@ function Shell() {
       const shelfDraftsOn = Boolean(s.shelf_drafts);
       setShelfDrafts(shelfDraftsOn);
       window.localStorage.setItem("ps-shelf-drafts", shelfDraftsOn ? "1" : "0");
+      if (!shelfDraftsOn) {
+        discardDroppedDrafts([
+          ...collapseStoredDrafts("prompt"),
+          ...collapseStoredDrafts("lora"),
+        ]);
+      }
       initCardSize(s.card_size);
       setSmoothScrollEnabled(Boolean(s.smooth_scroll));
     } catch {
@@ -1316,8 +1333,8 @@ function Shell() {
   }, []);
 
   // With drafts on the shelf, New always starts a fresh draft — old ones stay
-  // in the drafts room. The dialog-only mode keeps its safety net and resumes
-  // the most recent draft; its DraftBar can detach into a fresh one.
+  // in the drafts room. The dialog-only mode keeps a single draft and resumes
+  // it; Discard in its DraftBar clears it before starting another.
   const openEditorNew = useCallback(() => {
     const resumeId = shelfDrafts ? null : (readPromptDrafts()[0]?.id ?? null);
     setStaged([]);
@@ -2364,10 +2381,16 @@ function Shell() {
   }, []);
 
   // Draft shelf layout flips live too: turning it off returns a drafts view
-  // to the normal shelf behind the dialog.
+  // to the normal shelf and keeps only the newest draft on each shelf.
   const switchShelfDrafts = useCallback((v: boolean) => {
     setShelfDrafts(v);
-    if (!v) setDraftsView(false);
+    if (!v) {
+      setDraftsView(false);
+      discardDroppedDrafts([
+        ...collapseStoredDrafts("prompt"),
+        ...collapseStoredDrafts("lora"),
+      ]);
+    }
     void api
       .setSettings({ shelf_drafts: v })
       .then((s) => setSettings(s))
@@ -2920,6 +2943,7 @@ function Shell() {
         <LoraShelfEditor
           key={`lora-editor-${loraEditorSession}`}
           draftId={loraDraftId}
+          singleDraft={!shelfDrafts}
           onNewDraft={startNewLoraDraft}
           staged={loraStaged}
           onStaged={setLoraStaged}
@@ -2940,6 +2964,7 @@ function Shell() {
           key={`editor-${editorSession}`}
           card={editorCard}
           draftId={editorDraftId}
+          singleDraft={!shelfDrafts}
           onNewDraft={startNewEditorDraft}
           staged={staged}
           onStaged={setStaged}
