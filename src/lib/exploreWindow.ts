@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** Stable label of the detached Explore window, shared with the Tauri capability. */
 export const EXPLORE_WINDOW_LABEL = "explore";
@@ -27,7 +28,6 @@ export function initialView(): "shelf" | "browse" {
 /** Close the detached Explore window; the shelf window stays untouched. */
 export async function closeDetachedExplore(): Promise<void> {
   if (isTauri()) {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().close();
     return;
   }

@@ -1,10 +1,11 @@
 import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import type { MotionValue } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Search, Plus, Settings2, CloudDownload, Compass } from "lucide-react";
+import { Search, Plus, Settings2, CloudDownload } from "lucide-react";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 import type { Mode, Sort, TagCount } from "../lib/types";
+import { ExploreMenu } from "./ExploreMenu";
 import { LoraFamilyBanner } from "./LoraFamilyBanner";
 import { SortMenu } from "./SortMenu";
 
@@ -340,19 +341,7 @@ export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, model
         />
       </motion.div>
 
-      <motion.button
-        type="button"
-        layout={layout}
-        transition={LAYOUT_SPRING}
-        whileTap={reduce ? undefined : { scale: 0.96 }}
-        className="btn-ghost press-bg cursor-pointer"
-        aria-label={t("browse.open")}
-        title={t("browse.open")}
-        onClick={onBrowse}
-      >
-        <Compass size={15.5} strokeWidth={2} />
-        <span className="hidden xl:inline">{t("browse.open")}</span>
-      </motion.button>
+      <ExploreMenu label={t("browse.open")} onOpen={onBrowse} reduce={reduce} layout={layout} />
 
       <motion.button
         type="button"
