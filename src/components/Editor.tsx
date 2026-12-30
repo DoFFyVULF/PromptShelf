@@ -15,7 +15,7 @@ import { LoraEditor, applyLoraDraft, type LoraDraft } from "./LoraEditor";
 import { DuplicateDialog } from "./DuplicateDialog";
 import { RecognizedMeta } from "./RecognizedMeta";
 import { DraftBar } from "./DraftBar";
-import { readPromptDraft, useDraftAutosave, type PromptDraftData } from "../lib/drafts";
+import { readPromptDrafts, useDraftAutosave, type PromptDraftData } from "../lib/drafts";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
 
@@ -55,15 +55,22 @@ interface EditorProps {
   onSaved: (detail: CardDetail) => void;
   /** Shown in the duplicate dialog: jump to the already-stored card. */
   onOpenExisting?: (id: string) => void;
+  /** Which saved draft to restore; null starts a fresh, blank new-card form. */
+  draftId?: string | null;
+  /** Detach from the restored draft and start another blank one. */
+  onNewDraft?: () => void;
 }
 
-export function Editor({ card, staged, onStaged, settings, groupId, suggestions, onClose, onSaved, onOpenExisting }: EditorProps) {
+export function Editor({ card, staged, onStaged, settings, groupId, suggestions, onClose, onSaved, onOpenExisting, draftId = null, onNewDraft }: EditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const isNew = card === null;
 
-  // Read the saved draft once on mount; the new-card form starts from it.
-  const [bootDraft] = useState(() => (isNew ? readPromptDraft() : null));
+  // Read the requested draft once on mount; the new-card form starts from it.
+  const [bootDraft] = useState(() => {
+    if (!isNew || !draftId) return null;
+    return readPromptDrafts().find((d) => d.id === draftId) ?? null;
+  });
   const restored = bootDraft?.data;
 
   const [prompt, setPrompt] = useState(restored?.prompt ?? card?.prompt ?? "");
@@ -306,7 +313,14 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     flush: flushDraft,
     clear: clearDraft,
     finalize: finalizeDraft,
-  } = useDraftAutosave<PromptDraftData>("prompt", draftPayload, initialDraftPayload, isNew);
+  } = useDraftAutosave<PromptDraftData>(
+    "prompt",
+    draftPayload,
+    initialDraftPayload,
+    isNew,
+    420,
+    bootDraft?.id ?? null
+  );
 
   const closeRef = useRef<() => void>(() => {});
   const handleClose = useCallback(() => {
@@ -348,6 +362,16 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     setDraftRestored(false);
     toast(t("draft.discardedToast"), "info");
   }, [clearDraft, commitStaged, t, toast]);
+
+  // Park this draft before detaching, so a failed write keeps the editor open.
+  const handleNewDraft = useCallback(() => {
+    if (!onNewDraft) return;
+    if (draftPayload !== null && !flushDraft()) {
+      toast(t("draft.saveError"), "error");
+      return;
+    }
+    onNewDraft();
+  }, [draftPayload, flushDraft, onNewDraft, t, toast]);
 
   // `undefined` = clipboard not read yet, `null` = no text on the clipboard.
   const [clip, setClip] = useState<string | null | undefined>(isNew ? undefined : null);
@@ -816,7 +840,13 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           </button>
         </div>
 
-        {isNew && draftRestored && <DraftBar onDiscard={discardDraft} className="mx-8 mt-1" />}
+        {isNew && draftRestored && (
+          <DraftBar
+            onDiscard={discardDraft}
+            onNew={onNewDraft ? handleNewDraft : undefined}
+            className="mx-8 mt-1"
+          />
+        )}
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-8 pt-3 pb-2">
           {isNew && recognized && <RecognizedMeta meta={recognized} />}

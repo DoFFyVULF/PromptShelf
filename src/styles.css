@@ -2873,10 +2873,10 @@ kbd.kbd {
 
 /* ------------------------------------------------------------------ draft shelf
 
-   The drafts-only shelf: one editable draft in the active card language. The
+   The drafts-only shelf: every editable draft in the active card language. The
    pill borrows Action Blue as a quiet state label (tinted glass, never a
-   filled action); Explore keeps its caption visible at rest because a single
-   draft should read without a hover. */
+   filled action); Explore keeps its caption visible at rest so each draft
+   reads without a hover. */
 
 .draft-pill {
   display: inline-flex;
@@ -2911,6 +2911,50 @@ kbd.kbd {
 }
 .draft-xpl .xpl-bottom {
   gap: 8px;
+}
+/* An image-less draft on Explore has no photo to be the card, so it becomes a
+   paper tile instead: placeholder on top, ink caption underneath, nothing
+   overlapping at any title/tag length. */
+.draft-xpl.is-empty {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 176px;
+}
+.draft-xpl.is-empty .xpl-empty {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 84px;
+  padding: 14px;
+}
+.draft-xpl.is-empty .xpl-scrim {
+  display: none;
+}
+.draft-xpl.is-empty .xpl-bottom {
+  position: relative;
+  bottom: auto;
+  padding: 12px 14px 14px;
+  transform: none;
+}
+.draft-xpl.is-empty .xpl-prompt,
+.draft-xpl.is-empty .xpl-prompt.is-strong {
+  color: var(--color-ink);
+  text-shadow: none;
+}
+.draft-xpl.is-empty .xpl-foot {
+  color: var(--color-muted);
+}
+.draft-xpl.is-empty .xpl-tag {
+  background: color-mix(in oklab, var(--color-ink) 7%, transparent);
+  color: var(--color-muted);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.draft-xpl.is-empty .xpl-tag.is-trigger {
+  background: var(--color-violet-soft);
+  color: var(--color-violet);
 }
 
 /* In-shelf marker: settles in softly as the shelf index reaches a row. */

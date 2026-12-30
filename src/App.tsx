@@ -95,7 +95,12 @@ import {
 } from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { flushCardSize, initCardSize, setCardSizePersister } from "./lib/cardSize";
-import { clearStoredDraft, useLoraDraft, usePromptDraft } from "./lib/drafts";
+import {
+  deleteStoredDraft,
+  readLoraDrafts,
+  readPromptDrafts,
+  useDraftCount,
+} from "./lib/drafts";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 import {
   jumpScroll,
@@ -292,6 +297,10 @@ function Shell() {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorCard, setEditorCard] = useState<CardDetailData | null>(null);
+  // Which saved draft the open new-card editor is bound to; null = fresh one.
+  const [editorDraftId, setEditorDraftId] = useState<string | null>(null);
+  // Bumped to remount the editor blank (New draft) without closing the dialog.
+  const [editorSession, setEditorSession] = useState(0);
   const [staged, setStaged] = useState<StagedImage[]>([]);
 
   // The Explore view is a separate room, not an overlay: it replaces the whole
@@ -381,9 +390,9 @@ function Shell() {
     }
   });
   const [draftsView, setDraftsView] = useState(false);
-  const promptDraft = usePromptDraft();
-  const loraDraft = useLoraDraft();
-  const activeDraft = mode === "prompt" ? promptDraft : loraDraft;
+  const promptDraftCount = useDraftCount("prompt");
+  const loraDraftCount = useDraftCount("lora");
+  const activeDraftCount = mode === "prompt" ? promptDraftCount : loraDraftCount;
 
   useEffect(() => {
     try {
@@ -393,11 +402,11 @@ function Shell() {
     }
   }, [shelfDrafts]);
 
-  // Saving or discarding the draft empties the drafts view; turning the shelf
-  // option off collapses it as well.
+  // Saving or discarding the last draft empties the drafts view; turning the
+  // shelf option off collapses it as well.
   useEffect(() => {
-    if (draftsView && (!shelfDrafts || !activeDraft)) setDraftsView(false);
-  }, [draftsView, shelfDrafts, activeDraft]);
+    if (draftsView && (!shelfDrafts || activeDraftCount === 0)) setDraftsView(false);
+  }, [draftsView, shelfDrafts, activeDraftCount]);
 
   const [loras, setLoras] = useState<LoraSummary[]>([]);
   const [loraTags, setLoraTags] = useState<TagCount[]>([]);
@@ -412,6 +421,8 @@ function Shell() {
   const [loraDetail, setLoraDetail] = useState<LoraDetailData | null>(null);
 
   const [loraEditorOpen, setLoraEditorOpen] = useState(false);
+  const [loraDraftId, setLoraDraftId] = useState<string | null>(null);
+  const [loraEditorSession, setLoraEditorSession] = useState(0);
   const [loraStaged, setLoraStaged] = useState<StagedImage[]>([]);
 
   const [loraJobs, setLoraJobs] = useState<ImportJob[]>([]);
@@ -1294,38 +1305,108 @@ function Shell() {
 
   // ---------------------------------------------------------------- editor
 
-  // The editor flushes (or discards) its local draft before closing; staged
-  // temp files stay put so a saved draft can bring its previews back.
+  // The editor flushes (or discards) its local draft before closing; the temp
+  // files stay on disk so the saved draft can bring its previews back, while
+  // the staged list is cleared so the next draft starts clean.
   const closeEditor = useCallback(() => {
     setEditorOpen(false);
     setEditorCard(null);
+    setStaged([]);
+    stagedRef.current = [];
   }, []);
 
+  // With drafts on the shelf, New always starts a fresh draft — old ones stay
+  // in the drafts room. The dialog-only mode keeps its safety net and resumes
+  // the most recent draft; its DraftBar can detach into a fresh one.
   const openEditorNew = useCallback(() => {
+    const resumeId = shelfDrafts ? null : (readPromptDrafts()[0]?.id ?? null);
+    setStaged([]);
+    stagedRef.current = [];
     setEditorCard(null);
+    setEditorDraftId(resumeId);
+    setEditorSession((n) => n + 1);
+    setEditorOpen(true);
+  }, [shelfDrafts]);
+
+  const openPromptDraft = useCallback((id: string) => {
+    setStaged([]);
+    stagedRef.current = [];
+    setEditorCard(null);
+    setEditorDraftId(id);
+    setEditorSession((n) => n + 1);
+    setEditorOpen(true);
+  }, []);
+
+  // Paste / drop already populated `staged`: open a fresh draft with it.
+  const openEditorWithStaged = useCallback(() => {
+    setEditorCard(null);
+    setEditorDraftId(null);
+    setEditorSession((n) => n + 1);
+    setEditorOpen(true);
+  }, []);
+
+  const startNewEditorDraft = useCallback(() => {
+    setStaged([]);
+    stagedRef.current = [];
+    setEditorCard(null);
+    setEditorDraftId(null);
+    setEditorSession((n) => n + 1);
     setEditorOpen(true);
   }, []);
 
   // ---------------------------------------------------------------- lora editor
 
-  // Same as the prompt editor: closing keeps staged images for the draft.
+  // Same as the prompt editor: temp files stay for the draft, staged state clears.
   const closeLoraEditor = useCallback(() => {
     setLoraEditorOpen(false);
+    setLoraStaged([]);
+    loraStagedRef.current = [];
   }, []);
 
   const openLoraEditorNew = useCallback(() => {
+    const resumeId = shelfDrafts ? null : (readLoraDrafts()[0]?.id ?? null);
+    setLoraStaged([]);
+    loraStagedRef.current = [];
+    setLoraDraftId(resumeId);
+    setLoraEditorSession((n) => n + 1);
+    setLoraEditorOpen(true);
+  }, [shelfDrafts]);
+
+  const openLoraDraft = useCallback((id: string) => {
+    setLoraStaged([]);
+    loraStagedRef.current = [];
+    setLoraDraftId(id);
+    setLoraEditorSession((n) => n + 1);
     setLoraEditorOpen(true);
   }, []);
 
-  const discardActiveDraft = useCallback(() => {
-    const draft = mode === "prompt" ? promptDraft : loraDraft;
-    if (!draft) return;
-    clearStoredDraft(mode);
-    for (const p of draft.data.images) {
-      void api.discardTemp(p).catch(() => undefined);
-    }
-    toast(t("draft.discardedToast"), "info");
-  }, [mode, promptDraft, loraDraft, t, toast]);
+  const openLoraEditorWithStaged = useCallback(() => {
+    setLoraDraftId(null);
+    setLoraEditorSession((n) => n + 1);
+    setLoraEditorOpen(true);
+  }, []);
+
+  const startNewLoraDraft = useCallback(() => {
+    setLoraStaged([]);
+    loraStagedRef.current = [];
+    setLoraDraftId(null);
+    setLoraEditorSession((n) => n + 1);
+    setLoraEditorOpen(true);
+  }, []);
+
+  const discardDraftById = useCallback(
+    (id: string) => {
+      const list = mode === "prompt" ? readPromptDrafts() : readLoraDrafts();
+      const draft = list.find((d) => d.id === id);
+      if (!draft) return;
+      deleteStoredDraft(mode, id);
+      for (const p of draft.data.images) {
+        void api.discardTemp(p).catch(() => undefined);
+      }
+      toast(t("draft.discardedToast"), "info");
+    },
+    [mode, t, toast]
+  );
 
   const pasteLoraGlobally = useCallback(async () => {
     try {
@@ -1339,11 +1420,11 @@ function Shell() {
         loraStagedRef.current = next;
         return next;
       });
-      setLoraEditorOpen(true);
+      if (!loraEditorOpenRef.current) openLoraEditorWithStaged();
     } catch {
       toast(t("toast.error"), "error");
     }
-  }, [t, toast]);
+  }, [openLoraEditorWithStaged, t, toast]);
 
   const onEditorSaved = useCallback(
     async (fresh: CardDetailData) => {
@@ -1875,12 +1956,11 @@ function Shell() {
         stagedRef.current = next;
         return next;
       });
-      setEditorCard(null);
-      setEditorOpen(true);
+      if (!editorOpenRef.current) openEditorWithStaged();
     } catch {
       toast(t("toast.error"), "error");
     }
-  }, [t, toast]);
+  }, [openEditorWithStaged, t, toast]);
 
   // ------------------------------------------------ clipboard paste router
 
@@ -2187,10 +2267,9 @@ function Shell() {
             : editorOpenRef.current;
         if (ok.length > 0 && !currentEditor) {
           if (modeRef.current === "lora") {
-            setLoraEditorOpen(true);
+            openLoraEditorWithStaged();
           } else {
-            setEditorCard(null);
-            setEditorOpen(true);
+            openEditorWithStaged();
           }
         }
       })();
@@ -2205,7 +2284,7 @@ function Shell() {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [view]);
+  }, [openEditorWithStaged, openLoraEditorWithStaged, view]);
 
   // ---------------------------------------------------------------- lang
 
@@ -2519,10 +2598,10 @@ function Shell() {
           toggleSelectMode();
         }}
         draftView={
-          shelfDrafts && activeDraft
+          shelfDrafts && activeDraftCount > 0
             ? {
                 active: draftsView,
-                count: 1,
+                count: activeDraftCount,
                 onToggle: () => setDraftsView((v) => !v),
               }
             : null
@@ -2553,21 +2632,19 @@ function Shell() {
           style={{ overflowAnchor: "none" }}
           className="scroll-hidden scroll-rail-host relative h-full overflow-y-auto"
         >
-        {draftsView && mode === "prompt" && promptDraft ? (
+        {draftsView && activeDraftCount > 0 && mode === "prompt" ? (
           <DraftShelf
             mode="prompt"
-            draft={promptDraft}
             cardStyle={cardStyle}
-            onOpen={openEditorNew}
-            onDiscard={discardActiveDraft}
+            onOpen={openPromptDraft}
+            onDiscard={discardDraftById}
           />
-        ) : draftsView && mode === "lora" && loraDraft ? (
+        ) : draftsView && activeDraftCount > 0 && mode === "lora" ? (
           <DraftShelf
             mode="lora"
-            draft={loraDraft}
             cardStyle={cardStyle}
-            onOpen={openLoraEditorNew}
-            onDiscard={discardActiveDraft}
+            onOpen={openLoraDraft}
+            onDiscard={discardDraftById}
           />
         ) : loading && activeCards.length === 0 ? (
           <BootLoader />
@@ -2841,6 +2918,9 @@ function Shell() {
 
       {loraEditorOpen && (
         <LoraShelfEditor
+          key={`lora-editor-${loraEditorSession}`}
+          draftId={loraDraftId}
+          onNewDraft={startNewLoraDraft}
           staged={loraStaged}
           onStaged={setLoraStaged}
           groupId={loraGroupId}
@@ -2857,7 +2937,10 @@ function Shell() {
 
       {editorOpen && (
         <Editor
+          key={`editor-${editorSession}`}
           card={editorCard}
+          draftId={editorDraftId}
+          onNewDraft={startNewEditorDraft}
           staged={staged}
           onStaged={setStaged}
           settings={settings}

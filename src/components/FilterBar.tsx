@@ -158,7 +158,7 @@ export function FilterBar({
 
       <span className="shrink-0 pl-1 text-[12px] text-faint">
         {draftView?.active
-          ? t("draft.count", { n: draftView.count })
+          ? count(draftView.count, "draft")
           : count(shown, lora ? "lora" : "prompt")}
       </span>
     </div>

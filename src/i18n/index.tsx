@@ -10,7 +10,7 @@ interface I18nValue {
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (key: DictKey, vars?: Record<string, string | number>) => string;
-  count: (n: number, kind?: "prompt" | "lora") => string;
+  count: (n: number, kind?: "prompt" | "lora" | "draft") => string;
   formatDate: (iso: string) => string;
 }
 
@@ -69,9 +69,15 @@ export function I18nProvider({ lang, setLang, children }: { lang: Lang; setLang:
   );
 
   const count = useCallback(
-    (n: number, kind: "prompt" | "lora" = "prompt") => {
+    (n: number, kind: "prompt" | "lora" | "draft" = "prompt") => {
       if (n === 0) {
-        return DICTS[lang][kind === "lora" ? "grid.count.lora.zero" : "grid.count.zero"];
+        return DICTS[lang][
+          kind === "lora"
+            ? "grid.count.lora.zero"
+            : kind === "draft"
+              ? "grid.count.draft.zero"
+              : "grid.count.zero"
+        ];
       }
       if (kind === "lora") {
         const key: DictKey =
@@ -80,6 +86,15 @@ export function I18nProvider({ lang, setLang, children }: { lang: Lang; setLang:
             : n === 1
               ? "plurals.loras.one"
               : "plurals.loras.other";
+        return DICTS[lang]["grid.count"].replace("{n}", String(n)).replace("{form}", DICTS[lang][key]);
+      }
+      if (kind === "draft") {
+        const key: DictKey =
+          lang === "ru"
+            ? `plurals.ru.draft.${ruPluralForm(n)}`
+            : n === 1
+              ? "plurals.drafts.one"
+              : "plurals.drafts.other";
         return DICTS[lang]["grid.count"].replace("{n}", String(n)).replace("{form}", DICTS[lang][key]);
       }
       const key: DictKey =

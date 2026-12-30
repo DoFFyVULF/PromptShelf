@@ -3,7 +3,7 @@ import { ImageDown, Loader2, Plus, X } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
-import { readLoraDraft, useDraftAutosave, type LoraDraftData } from "../lib/drafts";
+import { readLoraDrafts, useDraftAutosave, type LoraDraftData } from "../lib/drafts";
 import type { LoraDetail as LoraDetailData, StagedImage, TagCount } from "../lib/types";
 import { useToast } from "./Toasts";
 import { Dialog, DialogCloseButton } from "./Dialog";
@@ -20,14 +20,21 @@ interface LoraEditorProps {
   suggestions: TagCount[];
   onClose: () => void;
   onSaved: (lora: LoraDetailData) => void;
+  /** Which saved draft to restore; null starts a fresh, blank new-lora form. */
+  draftId?: string | null;
+  /** Detach from the restored draft and start another blank one. */
+  onNewDraft?: () => void;
 }
 
-export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClose, onSaved }: LoraEditorProps) {
+export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClose, onSaved, draftId = null, onNewDraft }: LoraEditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
 
-  // Read the saved draft once on mount; the new-lora form starts from it.
-  const [bootDraft] = useState(() => readLoraDraft());
+  // Read the requested draft once on mount; the new-lora form starts from it.
+  const [bootDraft] = useState(() => {
+    if (!draftId) return null;
+    return readLoraDrafts().find((d) => d.id === draftId) ?? null;
+  });
   const restored = bootDraft?.data;
 
   const [name, setName] = useState(restored?.name ?? "");
@@ -184,7 +191,14 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
     flush: flushDraft,
     clear: clearDraft,
     finalize: finalizeDraft,
-  } = useDraftAutosave<LoraDraftData>("lora", draftPayload, restored ?? null, true);
+  } = useDraftAutosave<LoraDraftData>(
+    "lora",
+    draftPayload,
+    restored ?? null,
+    true,
+    420,
+    bootDraft?.id ?? null
+  );
 
   const handleClose = useCallback(() => {
     const hasDraft = draftPayload !== null;
@@ -214,6 +228,16 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
     setDraftRestored(false);
     toast(t("draft.discardedToast"), "info");
   }, [clearDraft, commitStaged, t, toast]);
+
+  // Park this draft before detaching, so a failed write keeps the editor open.
+  const handleNewDraft = useCallback(() => {
+    if (!onNewDraft) return;
+    if (draftPayload !== null && !flushDraft()) {
+      toast(t("draft.saveError"), "error");
+      return;
+    }
+    onNewDraft();
+  }, [draftPayload, flushDraft, onNewDraft, t, toast]);
 
   const save = useCallback(async () => {
     const trimmedName = name.trim();
@@ -266,7 +290,13 @@ export function LoraShelfEditor({ staged, onStaged, groupId, suggestions, onClos
         <DialogCloseButton onClose={handleClose} label={t("action.close")} />
       </div>
 
-      {draftRestored && <DraftBar onDiscard={discardDraft} className="mx-7 mt-1" />}
+      {draftRestored && (
+        <DraftBar
+          onDiscard={discardDraft}
+          onNew={onNewDraft ? handleNewDraft : undefined}
+          className="mx-7 mt-1"
+        />
+      )}
 
       <div className="max-h-[62vh] space-y-4 overflow-y-auto px-7 pt-2 pb-4">
         <section>

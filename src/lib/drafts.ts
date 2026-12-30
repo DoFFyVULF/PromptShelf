@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { ImageMetadata, LoraItem, MetaItem } from "./types";
 
 /**
  * In-progress "New card" / "New lora" forms, kept in localStorage until the
  * user saves or discards them. Nothing here touches the database: a draft is a
  * local safety net, so the payload stays small and every access is failure-safe
- * (storage can be full or disabled in a restricted webview).
+ * (storage can be full or disabled in a restricted webview). Each shelf keeps
+ * a list of drafts so a user can park several cards in progress at once.
  */
 export type DraftKind = "prompt" | "lora";
 
@@ -15,7 +16,16 @@ const DRAFT_KEYS: Record<DraftKind, string> = {
 };
 /** Same-window notification; the `storage` event covers the detached window. */
 const DRAFT_EVENT = "ps-draft-change";
-const DRAFT_VERSION = 1;
+const DRAFT_VERSION = 2;
+const LEGACY_VERSION = 1;
+/** Enough parallel drafts for real work without letting storage grow forever. */
+const MAX_DRAFTS = 40;
+
+let draftSeq = 0;
+function makeDraftId(): string {
+  draftSeq += 1;
+  return `d${Date.now().toString(36)}${draftSeq.toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
 
 export interface PromptDraftData {
   prompt: string;
@@ -46,6 +56,7 @@ export interface LoraDraftData {
 }
 
 export interface StoredDraft<T> {
+  id: string;
   data: T;
   savedAt: number;
 }
@@ -145,39 +156,81 @@ function parseLoraDraft(raw: unknown): LoraDraftData | null {
 
 // ------------------------------------------------------------------ storage
 
-function readDraft<T>(kind: DraftKind, parse: (raw: unknown) => T | null): StoredDraft<T> | null {
+type AnyStoredDraft = StoredDraft<PromptDraftData> | StoredDraft<LoraDraftData>;
+
+function parseStoredDraft<T>(
+  raw: unknown,
+  parse: (item: unknown) => T | null
+): StoredDraft<T> | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const data = parse(r.data);
+  if (!data) return null;
+  const id = typeof r.id === "string" && r.id ? r.id : makeDraftId();
+  return { id, savedAt: typeof r.savedAt === "number" ? r.savedAt : 0, data };
+}
+
+function readDraftRaw(kind: DraftKind): string | null {
   try {
-    const raw = window.localStorage.getItem(DRAFT_KEYS[kind]);
-    if (!raw) return null;
-    const envelope = JSON.parse(raw) as { v?: unknown; savedAt?: unknown; data?: unknown } | null;
-    if (!envelope || envelope.v !== DRAFT_VERSION) return null;
-    const data = parse(envelope.data);
-    if (!data) return null;
-    return { data, savedAt: typeof envelope.savedAt === "number" ? envelope.savedAt : 0 };
+    return window.localStorage.getItem(DRAFT_KEYS[kind]);
   } catch {
     return null;
   }
 }
 
-export function readPromptDraft(): StoredDraft<PromptDraftData> | null {
-  return readDraft("prompt", parsePromptDraft);
-}
-
-export function readLoraDraft(): StoredDraft<LoraDraftData> | null {
-  return readDraft("lora", parseLoraDraft);
-}
-
-export function hasStoredDraft(kind: DraftKind): boolean {
+function parseDraftList<T>(raw: string | null, parse: (raw: unknown) => T | null): StoredDraft<T>[] {
+  if (!raw) return [];
   try {
-    return window.localStorage.getItem(DRAFT_KEYS[kind]) !== null;
+    const envelope = JSON.parse(raw) as {
+      v?: unknown;
+      savedAt?: unknown;
+      data?: unknown;
+      drafts?: unknown;
+    } | null;
+    if (!envelope) return [];
+    // Old single-draft envelopes read as a one-item list; the next write
+    // persists the v2 collection.
+    if (envelope.v === LEGACY_VERSION) {
+      const data = parse(envelope.data);
+      if (!data) return [];
+      const savedAt = typeof envelope.savedAt === "number" ? envelope.savedAt : 0;
+      return [{ id: `legacy-${savedAt}`, savedAt, data }];
+    }
+    if (envelope.v !== DRAFT_VERSION || !Array.isArray(envelope.drafts)) return [];
+    const seen = new Set<string>();
+    const out: StoredDraft<T>[] = [];
+    for (const item of envelope.drafts) {
+      const draft = parseStoredDraft(item, parse);
+      if (!draft || seen.has(draft.id)) continue;
+      seen.add(draft.id);
+      out.push(draft);
+    }
+    out.sort((a, b) => b.savedAt - a.savedAt);
+    return out;
   } catch {
-    return false;
+    return [];
   }
 }
 
-/** Drop one shelf's draft (used by the drafts view's discard action). */
-export function clearStoredDraft(kind: DraftKind): void {
-  removeStoredDraft(kind);
+function readDraftList<T>(kind: DraftKind, parse: (raw: unknown) => T | null): StoredDraft<T>[] {
+  return parseDraftList(readDraftRaw(kind), parse);
+}
+
+export function readPromptDrafts(): StoredDraft<PromptDraftData>[] {
+  return readDraftList("prompt", parsePromptDraft);
+}
+
+export function readLoraDrafts(): StoredDraft<LoraDraftData>[] {
+  return readDraftList("lora", parseLoraDraft);
+}
+
+function readAnyDraft(kind: DraftKind): AnyStoredDraft[] {
+  return kind === "prompt" ? readPromptDrafts() : readLoraDrafts();
+}
+
+/** Drop one draft by id (used by the drafts shelf's discard action). */
+export function deleteStoredDraft(kind: DraftKind, id: string): void {
+  removeStoredDraft(kind, id);
 }
 
 function emitDraftChange() {
@@ -188,11 +241,26 @@ function emitDraftChange() {
   }
 }
 
-function writeStoredDraft<T>(kind: DraftKind, data: T): boolean {
+/**
+ * Insert or update one draft at the top of the list, bumping `savedAt` so the
+ * most recent work floats up. Returns false when storage rejects the write
+ * (quota, private mode, or the per-shelf cap) so the editor can surface a save
+ * error.
+ */
+function writeStoredDraft(
+  kind: DraftKind,
+  id: string,
+  data: PromptDraftData | LoraDraftData
+): boolean {
   try {
+    const current = readAnyDraft(kind);
+    const exists = current.some((d) => d.id === id);
+    if (!exists && current.length >= MAX_DRAFTS) return false;
+    const rest = current.filter((d) => d.id !== id);
+    const next = [{ id, savedAt: Date.now(), data }, ...rest] as AnyStoredDraft[];
     window.localStorage.setItem(
       DRAFT_KEYS[kind],
-      JSON.stringify({ v: DRAFT_VERSION, savedAt: Date.now(), data })
+      JSON.stringify({ v: DRAFT_VERSION, drafts: next })
     );
     emitDraftChange();
     return true;
@@ -201,51 +269,24 @@ function writeStoredDraft<T>(kind: DraftKind, data: T): boolean {
   }
 }
 
-function removeStoredDraft(kind: DraftKind) {
+function removeStoredDraft(kind: DraftKind, id: string | null) {
+  if (!id) return;
   try {
-    if (window.localStorage.getItem(DRAFT_KEYS[kind]) === null) return;
-    window.localStorage.removeItem(DRAFT_KEYS[kind]);
+    const current = readAnyDraft(kind);
+    const next = current.filter((d) => d.id !== id);
+    if (next.length === current.length) return;
+    if (next.length === 0) {
+      window.localStorage.removeItem(DRAFT_KEYS[kind]);
+    } else {
+      window.localStorage.setItem(
+        DRAFT_KEYS[kind],
+        JSON.stringify({ v: DRAFT_VERSION, drafts: next })
+      );
+    }
     emitDraftChange();
   } catch {
     /* ignore */
   }
-}
-
-/** Presence of a draft behind the New button's little dot. */
-export function useDraftPresence(kind: DraftKind): boolean {
-  const getSnapshot = useCallback(() => hasStoredDraft(kind), [kind]);
-  return useSyncExternalStore(subscribeDrafts, getSnapshot, () => false);
-}
-
-/**
- * The parsed draft for one shelf, kept live while an editor autosaves or
- * clears it. One draft exists per shelf, so the card is small enough to re-read
- * on every change event.
- */
-function useStoredDraft<T>(
-  kind: DraftKind,
-  read: () => StoredDraft<T> | null
-): StoredDraft<T> | null {
-  const [snapshot, setSnapshot] = useState<StoredDraft<T> | null>(() => read());
-  useEffect(() => {
-    const sync = () => setSnapshot(read());
-    sync();
-    window.addEventListener(DRAFT_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(DRAFT_EVENT, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, [kind, read]);
-  return snapshot;
-}
-
-export function usePromptDraft(): StoredDraft<PromptDraftData> | null {
-  return useStoredDraft("prompt", readPromptDraft);
-}
-
-export function useLoraDraft(): StoredDraft<LoraDraftData> | null {
-  return useStoredDraft("lora", readLoraDraft);
 }
 
 function subscribeDrafts(onChange: () => void): () => void {
@@ -255,6 +296,59 @@ function subscribeDrafts(onChange: () => void): () => void {
     window.removeEventListener(DRAFT_EVENT, onChange);
     window.removeEventListener("storage", onChange);
   };
+}
+
+// Counting only changes when a draft is added or removed, so the parsed count
+// is cached against the raw stored string. This keeps the main shelf from
+// re-rendering on every autosave while an editor is open.
+const draftCountCache: Record<DraftKind, { raw: string | null; count: number }> = {
+  prompt: { raw: null, count: 0 },
+  lora: { raw: null, count: 0 },
+};
+
+function readDraftCount(kind: DraftKind): number {
+  const raw = readDraftRaw(kind);
+  const cached = draftCountCache[kind];
+  if (cached.raw === raw) return cached.count;
+  const list =
+    kind === "prompt"
+      ? parseDraftList(raw, parsePromptDraft)
+      : parseDraftList(raw, parseLoraDraft);
+  draftCountCache[kind] = { raw, count: list.length };
+  return list.length;
+}
+
+/** Number of saved drafts on one shelf, updated only when the set changes. */
+export function useDraftCount(kind: DraftKind): number {
+  const getSnapshot = useCallback(() => readDraftCount(kind), [kind]);
+  return useSyncExternalStore(subscribeDrafts, getSnapshot, () => 0);
+}
+
+/** Presence of a draft behind the New button's little dot. */
+export function useDraftPresence(kind: DraftKind): boolean {
+  const getSnapshot = useCallback(() => readDraftCount(kind) > 0, [kind]);
+  return useSyncExternalStore(subscribeDrafts, getSnapshot, () => false);
+}
+
+/**
+ * The parsed drafts for one shelf, kept live while an editor autosaves or
+ * clears one. Newest first.
+ */
+function useStoredDrafts<T>(
+  kind: DraftKind,
+  parse: (raw: unknown) => T | null
+): StoredDraft<T>[] {
+  const getSnapshot = useCallback(() => readDraftRaw(kind), [kind]);
+  const raw = useSyncExternalStore(subscribeDrafts, getSnapshot, () => null);
+  return useMemo(() => parseDraftList(raw, parse), [raw, parse]);
+}
+
+export function usePromptDrafts(): StoredDraft<PromptDraftData>[] {
+  return useStoredDrafts("prompt", parsePromptDraft);
+}
+
+export function useLoraDrafts(): StoredDraft<LoraDraftData>[] {
+  return useStoredDrafts("lora", parseLoraDraft);
 }
 
 // ------------------------------------------------------------------ autosave
@@ -270,19 +364,23 @@ export interface DraftAutosave {
 
 /**
  * Debounced localStorage writer. `payload === null` means the form is empty,
- * so any previous draft is removed. `initialPayload` is the snapshot restored
- * on mount: when the form still matches it, nothing is rewritten.
+ * so the bound draft is removed. `initialPayload` / `initialId` describe the
+ * draft restored on mount: when the form still matches it, nothing is
+ * rewritten. Edits on a fresh form mint a new draft id on the first save, so
+ * pressing New never overwrites an older draft.
  */
 export function useDraftAutosave<T>(
   kind: DraftKind,
   payload: T | null,
   initialPayload: T | null,
   enabled = true,
-  delay = 420
+  delay = 420,
+  initialId: string | null = null
 ): DraftAutosave {
   const payloadRef = useRef(payload);
   payloadRef.current = payload;
   const lastRef = useRef(initialPayload === null ? "" : JSON.stringify(initialPayload));
+  const idRef = useRef<string | null>(initialId);
   const timerRef = useRef<number | null>(null);
   const finalizedRef = useRef(false);
   // Snapshot cleared by Discard. If the dialog closes before React commits the
@@ -303,18 +401,17 @@ export function useDraftAutosave<T>(
     (next: T | null): boolean => {
       if (hasClearedRef.current && next === clearedRef.current) return true;
       const json = next === null ? "" : JSON.stringify(next);
-      if (json === lastRef.current) {
-        // An empty form also clears a stale/corrupt key left by an old build.
-        if (next === null) removeStoredDraft(kind);
-        return true;
-      }
+      if (json === lastRef.current) return true;
       if (next === null) {
         hasClearedRef.current = false;
         lastRef.current = "";
-        removeStoredDraft(kind);
+        removeStoredDraft(kind, idRef.current);
+        idRef.current = null;
         return true;
       }
-      if (!writeStoredDraft(kind, next)) return false;
+      const id = idRef.current ?? makeDraftId();
+      if (!writeStoredDraft(kind, id, next as PromptDraftData | LoraDraftData)) return false;
+      idRef.current = id;
       hasClearedRef.current = false;
       lastRef.current = json;
       return true;
@@ -334,14 +431,16 @@ export function useDraftAutosave<T>(
     clearedRef.current = payloadRef.current;
     hasClearedRef.current = true;
     lastRef.current = "";
-    removeStoredDraft(kind);
+    removeStoredDraft(kind, idRef.current);
+    idRef.current = null;
   }, [clearTimer, kind]);
 
   const finalize = useCallback(() => {
     clearTimer();
     finalizedRef.current = true;
     lastRef.current = "";
-    removeStoredDraft(kind);
+    removeStoredDraft(kind, idRef.current);
+    idRef.current = null;
   }, [clearTimer, kind]);
 
   useEffect(() => {

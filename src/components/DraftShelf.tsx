@@ -5,24 +5,30 @@ import { useReducedMotion } from "motion/react";
 import { Clock, ImageOff, Images, Layers, NotebookPen, Star } from "lucide-react";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
-import type { LoraDraftData, PromptDraftData, StoredDraft } from "../lib/drafts";
+import {
+  useLoraDrafts,
+  usePromptDrafts,
+  type LoraDraftData,
+  type PromptDraftData,
+  type StoredDraft,
+} from "../lib/drafts";
 import type { CardStyle, Lang } from "../lib/types";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { GridImage } from "./GridImage";
 
 type DraftShelfProps = {
   cardStyle: CardStyle;
-  onOpen: () => void;
-  onDiscard: () => void;
+  onOpen: (id: string) => void;
+  onDiscard: (id: string) => void;
 } & (
-  | { mode: "prompt"; draft: StoredDraft<PromptDraftData> }
-  | { mode: "lora"; draft: StoredDraft<LoraDraftData> }
+  | { mode: "prompt"; drafts: StoredDraft<PromptDraftData>[] }
+  | { mode: "lora"; drafts: StoredDraft<LoraDraftData>[] }
 );
 
 // ------------------------------------------------------------------ previews
 
 const DEFAULT_RATIO = 4 / 3;
-const COVER_CACHE_MAX = 8;
+const COVER_CACHE_MAX = 16;
 
 interface CoverEntry {
   src: string;
@@ -70,12 +76,36 @@ function syncCover(pathsKey: string): CoverState {
   return { status: "loading", src: null, ratio: DEFAULT_RATIO };
 }
 
+// Decoding a 640px preview in the backend is not free; a shelf full of drafts
+// asks for one per card, so previews queue up behind a small concurrency cap.
+const PREVIEW_CONCURRENCY = 4;
+let previewRunning = 0;
+const previewQueue: Array<() => void> = [];
+
+function requestPreview(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      previewRunning += 1;
+      api
+        .previewImage(path)
+        .then(resolve, reject)
+        .finally(() => {
+          previewRunning -= 1;
+          previewQueue.shift()?.();
+        });
+    };
+    if (previewRunning < PREVIEW_CONCURRENCY) run();
+    else previewQueue.push(run);
+  });
+}
+
 /**
  * Draft images are temp paths, never base64 frames in localStorage. Rebuild
- * the cover lazily from the first readable file and keep a tiny LRU cache so
- * reopening the drafts view does not re-decode the same photo.
+ * the cover lazily from the first readable file once the card nears the
+ * viewport, and keep a small LRU cache so reopening the drafts view does not
+ * re-decode the same photo.
  */
-function useDraftCover(paths: string[]): CoverState {
+function useDraftCover(paths: string[], enabled: boolean): CoverState {
   const key = paths.slice(0, 4).join("\n");
   const [state, setState] = useState(() => ({ key, cover: syncCover(key) }));
 
@@ -84,12 +114,12 @@ function useDraftCover(paths: string[]): CoverState {
     const candidates = key ? key.split("\n") : [];
     const cached = syncCover(key);
     setState({ key, cover: cached });
-    if (cached.status !== "loading") return;
+    if (!enabled || cached.status !== "loading") return;
 
     void (async () => {
       for (const p of candidates) {
         try {
-          const src = await api.previewImage(p);
+          const src = await requestPreview(p);
           if (!alive) return;
           if (!src) continue;
           const ratio = await loadImageRatio(src);
@@ -108,7 +138,7 @@ function useDraftCover(paths: string[]): CoverState {
     return () => {
       alive = false;
     };
-  }, [key]);
+  }, [key, enabled]);
 
   return state.key === key ? state.cover : syncCover(key);
 }
@@ -144,14 +174,23 @@ interface Chip {
   tone: "default" | "trigger" | "meta";
 }
 
-// ------------------------------------------------------------------ view
+// ------------------------------------------------------------------ card
+
+type DraftCardProps = {
+  cardStyle: CardStyle;
+  onOpen: () => void;
+  onDiscard: () => void;
+} & (
+  | { mode: "prompt"; draft: StoredDraft<PromptDraftData> }
+  | { mode: "lora"; draft: StoredDraft<LoraDraftData> }
+);
 
 /**
- * The drafts-only shelf: one rich card in the active card language, built
- * from the same draft payload the editor restores. Saving or discarding the
- * draft removes the card and drops the shelf back into its normal view.
+ * One saved draft rendered in the active card language. Each card owns its
+ * preview, armed delete state and exit motion; the shelf animates the entrance
+ * for the whole batch with a gentle stagger.
  */
-export function DraftShelf(props: DraftShelfProps) {
+function DraftCard(props: DraftCardProps) {
   const { cardStyle, onOpen, onDiscard } = props;
   const { t, lang } = useI18n();
   const reduced = useReducedMotion() ?? false;
@@ -189,53 +228,46 @@ export function DraftShelf(props: DraftShelfProps) {
     images = d.images;
   }
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || inView) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setInView(true);
+        observer.disconnect();
+      },
+      { root: document.getElementById("shelf-scroll"), rootMargin: "240px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [inView]);
+
   const shownChips = chips.slice(0, 4);
   const extraChips = chips.length - shownChips.length;
-  const cover = useDraftCover(images);
+  const cover = useDraftCover(images, inView);
   const edited = props.draft.savedAt > 0
     ? t("draft.editedAt", { time: formatEdited(lang, props.draft.savedAt) })
     : "";
   const isPrompt = props.mode === "prompt";
 
-  const rootRef = useRef<HTMLDivElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const introRef = useRef<ReturnType<typeof createTimeline> | null>(null);
   const exitRef = useRef<ReturnType<typeof createTimeline> | null>(null);
-
-  useLayoutEffect(() => {
-    const header = headerRef.current;
-    const card = cardRef.current;
-    if (!header || !card) return;
-    if (reduced) {
-      utils.set(header, { opacity: 1, y: 0 });
-      utils.set(card, { opacity: 1, y: 0, scale: 1 });
-      return;
-    }
-    utils.set(header, { opacity: 0, y: 10 });
-    utils.set(card, { opacity: 0, y: 16, scale: 0.985 });
-    const tl = createTimeline({ defaults: { ease: "out(3)" } });
-    tl.add(header, { opacity: [0, 1], y: [10, 0], duration: 420 }, 0);
-    tl.add(card, { opacity: [0, 1], y: [16, 0], scale: [0.985, 1], duration: 560 }, 70);
-    introRef.current = tl;
-    return () => {
-      tl.revert();
-      if (introRef.current === tl) introRef.current = null;
-    };
-  }, [reduced]);
-
   useEffect(
     () => () => {
-      introRef.current?.revert();
       exitRef.current?.revert();
-      introRef.current = null;
       exitRef.current = null;
     },
     [],
   );
 
   // Discard is a two-step action: arm into a red "Are you sure?" pill, then
-  // fade the shelf beat before the draft disappears.
+  // let the card fold away before the draft disappears from the list.
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return;
@@ -255,7 +287,6 @@ export function DraftShelf(props: DraftShelfProps) {
       onDiscard();
       return;
     }
-    introRef.current?.complete();
     const tl = createTimeline({
       defaults: { ease: "in(2)" },
       onComplete: () => {
@@ -406,17 +437,23 @@ export function DraftShelf(props: DraftShelfProps) {
     </article>
   );
 
+  const exploreEmpty = cover.status === "empty";
   const exploreCard = (
-    <div className="relative w-full" style={{ aspectRatio: String(cover.ratio) }}>
+    <div
+      className="relative w-full"
+      style={exploreEmpty ? undefined : { aspectRatio: String(cover.ratio) }}
+    >
       <article
-        className="xpl-card draft-xpl group cursor-pointer"
+        className={`xpl-card draft-xpl group cursor-pointer${exploreEmpty ? " is-empty" : ""}`}
         onClick={onOpen}
         role="button"
         tabIndex={0}
         onKeyDown={onCardKeyDown}
         aria-label={tileLabel}
       >
-        <div className="absolute inset-0">{coverNode(true)}</div>
+        <div className={exploreEmpty ? "relative flex flex-1" : "absolute inset-0"}>
+          {coverNode(true)}
+        </div>
         <span aria-hidden className="xpl-scrim" />
         <div className="xpl-static-top">
           <span className="draft-pill">
@@ -472,7 +509,7 @@ export function DraftShelf(props: DraftShelfProps) {
             >
               <ConfirmDeleteButton
                 compact
-                tone="on-dark"
+                tone={exploreEmpty ? "surface" : "on-dark"}
                 armed={armed}
                 title={t("draft.discard")}
                 onClick={handleDelete}
@@ -485,7 +522,60 @@ export function DraftShelf(props: DraftShelfProps) {
   );
 
   return (
-    <div ref={rootRef} className="px-5 pt-5 pb-10">
+    <div
+      ref={rootRef}
+      data-draft-card
+      className={cardStyle === "explore" ? "min-w-0" : "h-full min-w-0"}
+    >
+      {cardStyle === "explore" ? exploreCard : classicCard}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ shelf
+
+/**
+ * The drafts-only shelf: every saved draft in the active card language. New
+ * always starts another draft, so this room never stands in the way of a
+ * fresh card. Saving or discarding removes that draft; the shelf falls back to
+ * the normal grid once the last one is gone.
+ */
+function DraftShelfView(props: DraftShelfProps) {
+  const { cardStyle, onOpen, onDiscard } = props;
+  const { t } = useI18n();
+  const reduced = useReducedMotion() ?? false;
+
+  const headerRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const grid = gridRef.current;
+    if (!header || !grid) return;
+    const cards = Array.from(grid.querySelectorAll<HTMLElement>("[data-draft-card]"));
+    if (reduced) {
+      utils.set(header, { opacity: 1, y: 0 });
+      if (cards.length > 0) utils.set(cards, { opacity: 1, y: 0, scale: 1 });
+      return;
+    }
+    utils.set(header, { opacity: 0, y: 10 });
+    if (cards.length > 0) utils.set(cards, { opacity: 0, y: 16, scale: 0.985 });
+    const tl = createTimeline({ defaults: { ease: "out(3)" } });
+    tl.add(header, { opacity: [0, 1], y: [10, 0], duration: 420 }, 0);
+    if (cards.length > 0) {
+      tl.add(
+        cards,
+        { opacity: [0, 1], y: [16, 0], scale: [0.985, 1], duration: 560, stagger: 55 },
+        70
+      );
+    }
+    return () => {
+      tl.revert();
+    };
+  }, [reduced]);
+
+  return (
+    <div className="px-5 pt-5 pb-10">
       <div ref={headerRef} className="mb-4 flex items-center gap-2.5 px-1">
         <span
           aria-hidden
@@ -502,13 +592,60 @@ export function DraftShelf(props: DraftShelfProps) {
       </div>
 
       <div
-        ref={cardRef}
+        ref={gridRef}
         className={`grid grid-cols-[repeat(auto-fill,minmax(236px,1fr))] gap-4 ${
           cardStyle === "explore" ? "items-start" : ""
         }`}
       >
-        {cardStyle === "explore" ? exploreCard : classicCard}
+        {props.mode === "prompt"
+          ? props.drafts.map((draft) => (
+              <DraftCard
+                key={draft.id}
+                mode="prompt"
+                draft={draft}
+                cardStyle={cardStyle}
+                onOpen={() => onOpen(draft.id)}
+                onDiscard={() => onDiscard(draft.id)}
+              />
+            ))
+          : props.drafts.map((draft) => (
+              <DraftCard
+                key={draft.id}
+                mode="lora"
+                draft={draft}
+                cardStyle={cardStyle}
+                onOpen={() => onOpen(draft.id)}
+                onDiscard={() => onDiscard(draft.id)}
+              />
+            ))}
       </div>
     </div>
   );
+}
+
+interface DraftShelfRoomProps {
+  cardStyle: CardStyle;
+  onOpen: (id: string) => void;
+  onDiscard: (id: string) => void;
+}
+
+function PromptDraftShelf(props: DraftShelfRoomProps) {
+  const drafts = usePromptDrafts();
+  if (drafts.length === 0) return null;
+  return <DraftShelfView mode="prompt" drafts={drafts} {...props} />;
+}
+
+function LoraDraftShelf(props: DraftShelfRoomProps) {
+  const drafts = useLoraDrafts();
+  if (drafts.length === 0) return null;
+  return <DraftShelfView mode="lora" drafts={drafts} {...props} />;
+}
+
+/**
+ * Subscribes to stored drafts only while the drafts room is on screen, so
+ * background autosaves never re-render the main shelf.
+ */
+export function DraftShelf(props: DraftShelfRoomProps & { mode: "prompt" | "lora" }) {
+  const { mode, ...room } = props;
+  return mode === "prompt" ? <PromptDraftShelf {...room} /> : <LoraDraftShelf {...room} />;
 }

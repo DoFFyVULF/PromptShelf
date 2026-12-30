@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { createTimeline, utils } from "animejs";
 import { useReducedMotion } from "motion/react";
-import { NotebookPen, Trash2 } from "lucide-react";
+import { NotebookPen, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 
 interface DraftBarProps {
   /** Clears the stored draft and resets the form; called after the exit motion. */
   onDiscard: () => void;
+  /** Keeps the restored draft and opens a fresh, blank one. */
+  onNew?: () => void;
   /** Margin utilities that line the bar up with the host dialog's padding. */
   className?: string;
 }
@@ -16,7 +18,7 @@ interface DraftBarProps {
  * while a draft is restored: Discard folds it away (Anime.js timeline) before
  * the host resets the form, so the content below never jumps.
  */
-export function DraftBar({ onDiscard, className = "" }: DraftBarProps) {
+export function DraftBar({ onDiscard, onNew, className = "" }: DraftBarProps) {
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -101,6 +103,16 @@ export function DraftBar({ onDiscard, className = "" }: DraftBarProps) {
           <p className="text-[13px] font-semibold tracking-[-0.01em] text-ink">{t("draft.restored")}</p>
           <p className="truncate text-[11.5px] text-muted">{t("draft.restoredHint")}</p>
         </div>
+        {onNew && (
+          <button
+            type="button"
+            onClick={onNew}
+            className="btn-ghost press h-8 shrink-0 cursor-pointer px-3 text-[12.5px]"
+          >
+            <Plus size={13} />
+            {t("draft.new")}
+          </button>
+        )}
         <button
           type="button"
           onClick={discard}
