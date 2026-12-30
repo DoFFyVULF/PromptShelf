@@ -3,6 +3,7 @@ import type { MotionValue } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Search, Plus, Settings2, CloudDownload } from "lucide-react";
 import { useI18n } from "../i18n";
+import { useDraftPresence } from "../lib/drafts";
 import { modKey } from "../lib/platform";
 import type { Mode, Sort, TagCount } from "../lib/types";
 import { ExploreMenu } from "./ExploreMenu";
@@ -191,6 +192,7 @@ export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, model
   const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const layout = reduce ? false : true;
+  const hasDraft = useDraftPresence(mode);
 
   // The drum is mounted for the whole life of the badge: it spins once when
   // the update appears and stays parked on the final Update slot; dismissing
@@ -374,11 +376,26 @@ export function TopBar({ mode, onToggleMode, query, onQuery, sort, onSort, model
         layout={layout}
         transition={LAYOUT_SPRING}
         whileTap={reduce ? undefined : { scale: 0.96 }}
-        className="btn-primary press-bg cursor-pointer"
+        className="btn-primary press-bg relative cursor-pointer"
         onClick={onNew}
+        aria-label={`${mode === "prompt" ? t("action.new") : t("action.newLora")}${hasDraft ? ` · ${t("draft.available")}` : ""}`}
+        title={hasDraft ? t("draft.available") : undefined}
       >
         <Plus size={16} strokeWidth={2.2} />
         <SwappableLabel show className="hidden lg:inline-block" reduce={reduce} text={mode === "prompt" ? t("action.new") : t("action.newLora")} />
+        <AnimatePresence>
+          {hasDraft && (
+            <motion.span
+              key="draft-dot"
+              aria-hidden
+              initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.4 }}
+              animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.4 }}
+              transition={reduce ? REDUCE_TWEEN : { type: "spring", stiffness: 480, damping: 26, mass: 0.6 }}
+              className="pointer-events-none absolute top-1 right-1.5 h-2 w-2 rounded-full bg-action ring-2 ring-canvas"
+            />
+          )}
+        </AnimatePresence>
       </motion.button>
     </header>
   );
