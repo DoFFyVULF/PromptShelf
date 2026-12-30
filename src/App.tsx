@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ImageDown } from "lucide-react";
 import { I18nProvider, useI18n, type DictKey } from "./i18n";
 import { api, setLibraryDir } from "./lib/api";
+import { closeDetachedExplore, initialView, isDetachedExplore } from "./lib/exploreWindow";
 import { isLoraKind, type DownloadTask } from "./lib/downloads";
 import { useDownloads } from "./lib/useDownloads";
 import { refreshLoraShelfIndex } from "./lib/loraShelfIndex";
@@ -292,9 +293,7 @@ function Shell() {
 
   // The Explore view is a separate room, not an overlay: it replaces the whole
   // shelf while it is open and keeps its own header, filters and scroll.
-  const [view, setView] = useState<"shelf" | "browse">(() =>
-    window.localStorage.getItem("ps-view") === "browse" ? "browse" : "shelf",
-  );
+  const [view, setView] = useState<"shelf" | "browse">(initialView);
   // The model card stacked over PromptShelf when a LoRA link is opened in-app.
   const [modelPreview, setModelPreview] = useState<ModelPreviewTarget | null>(
     null,
@@ -1788,8 +1787,11 @@ function Shell() {
   );
   const downloads = useDownloads(onDownloadCompleted);
 
-  // Persist the room across launches; the shelf is still the default.
+  // Persist the room across launches; the shelf is still the default. The
+  // detached Explore window is a separate room and must not rewrite the shelf's
+  // remembered view (localStorage is shared between the two webviews).
   useEffect(() => {
+    if (isDetachedExplore) return;
     window.localStorage.setItem("ps-view", view);
   }, [view]);
 
@@ -2358,6 +2360,10 @@ function Shell() {
         <CivitaiBrowser
           initialTag={browseTagFocus}
           onExit={() => {
+            if (isDetachedExplore) {
+              void closeDetachedExplore();
+              return;
+            }
             setBrowseTagFocus(null);
             setView("shelf");
             void loadLoras();
