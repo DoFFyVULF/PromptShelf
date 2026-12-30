@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ImageMetadata, LoraItem, MetaItem } from "./types";
 
 /**
@@ -175,6 +175,11 @@ export function hasStoredDraft(kind: DraftKind): boolean {
   }
 }
 
+/** Drop one shelf's draft (used by the drafts view's discard action). */
+export function clearStoredDraft(kind: DraftKind): void {
+  removeStoredDraft(kind);
+}
+
 function emitDraftChange() {
   try {
     window.dispatchEvent(new Event(DRAFT_EVENT));
@@ -210,6 +215,37 @@ function removeStoredDraft(kind: DraftKind) {
 export function useDraftPresence(kind: DraftKind): boolean {
   const getSnapshot = useCallback(() => hasStoredDraft(kind), [kind]);
   return useSyncExternalStore(subscribeDrafts, getSnapshot, () => false);
+}
+
+/**
+ * The parsed draft for one shelf, kept live while an editor autosaves or
+ * clears it. One draft exists per shelf, so the card is small enough to re-read
+ * on every change event.
+ */
+function useStoredDraft<T>(
+  kind: DraftKind,
+  read: () => StoredDraft<T> | null
+): StoredDraft<T> | null {
+  const [snapshot, setSnapshot] = useState<StoredDraft<T> | null>(() => read());
+  useEffect(() => {
+    const sync = () => setSnapshot(read());
+    sync();
+    window.addEventListener(DRAFT_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(DRAFT_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [kind, read]);
+  return snapshot;
+}
+
+export function usePromptDraft(): StoredDraft<PromptDraftData> | null {
+  return useStoredDraft("prompt", readPromptDraft);
+}
+
+export function useLoraDraft(): StoredDraft<LoraDraftData> | null {
+  return useStoredDraft("lora", readLoraDraft);
 }
 
 function subscribeDrafts(onChange: () => void): () => void {

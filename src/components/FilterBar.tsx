@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDown, Folder, ListChecks, Tag, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Folder, ListChecks, NotebookPen, Tag, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { groupColorStyle } from "../lib/groupStyle";
 import type { GroupInfo, TagCount } from "../lib/types";
@@ -23,6 +23,12 @@ interface FilterBarProps {
   scanChip?: ReactNode;
   /** Right-aligned controls before select mode (LoRA update checker). */
   updatesSlot?: ReactNode;
+  /** Draft shelf mode: toggles the drafts-only view, left of select mode. */
+  draftView?: {
+    active: boolean;
+    count: number;
+    onToggle: () => void;
+  } | null;
 }
 
 export function FilterBar({
@@ -39,7 +45,8 @@ export function FilterBar({
   onToggleSelectMode,
   lora,
   scanChip,
-  updatesSlot
+  updatesSlot,
+  draftView
 }: FilterBarProps) {
   const { t, count } = useI18n();
   const hasTagsFilter = selected.length > 0;
@@ -103,6 +110,30 @@ export function FilterBar({
 
       {updatesSlot}
 
+      {draftView && (
+        <button
+          type="button"
+          onClick={draftView.onToggle}
+          aria-pressed={draftView.active}
+          title={draftView.active ? t("draft.showShelf") : t("draft.show")}
+          className={`press flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
+            draftView.active
+              ? "bg-ink text-on-ink"
+              : "border border-hairline bg-card text-body hover:bg-parchment"
+          }`}
+        >
+          {draftView.active ? (
+            <ArrowLeft size={12.5} className="opacity-80" />
+          ) : (
+            <NotebookPen size={12.5} className="text-faint" />
+          )}
+          <span>{draftView.active ? t("draft.showShelf") : t("draft.show")}</span>
+          {!draftView.active && draftView.count > 0 && (
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-action" />
+          )}
+        </button>
+      )}
+
       {selectMode && (
         <button
           type="button"
@@ -125,7 +156,11 @@ export function FilterBar({
         <ListChecks size={13.5} />
       </button>
 
-      <span className="shrink-0 pl-1 text-[12px] text-faint">{count(shown, lora ? "lora" : "prompt")}</span>
+      <span className="shrink-0 pl-1 text-[12px] text-faint">
+        {draftView?.active
+          ? t("draft.count", { n: draftView.count })
+          : count(shown, lora ? "lora" : "prompt")}
+      </span>
     </div>
     {scanChip && (
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-16">

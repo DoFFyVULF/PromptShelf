@@ -456,6 +456,7 @@ pub fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
                 }
             }
             "smooth_scroll" => s.smooth_scroll = v == "true",
+            "shelf_drafts" => s.shelf_drafts = v == "true",
             "civitai_api_key" => s.civitai_api_key_set = !v.trim().is_empty(),
             "lora_previews" => {
                 if let Ok(n) = v.parse::<u32>() {
@@ -574,6 +575,9 @@ fn apply_settings_patch(conn: &Connection, patch: SettingsPatch) -> Result<AppSe
     }
     if let Some(v) = patch.smooth_scroll {
         put_setting(&conn, "smooth_scroll", if v { "true" } else { "false" })?;
+    }
+    if let Some(v) = patch.shelf_drafts {
+        put_setting(&conn, "shelf_drafts", if v { "true" } else { "false" })?;
     }
     if let Some(v) = patch.civitai_api_key {
         put_setting(&conn, "civitai_api_key", v.trim())?;

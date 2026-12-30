@@ -32,6 +32,8 @@ interface SettingsDialogProps {
   onCardStyle: (v: CardStyle) => void;
   smoothScroll: boolean;
   onSmoothScroll: (v: boolean) => void;
+  shelfDrafts: boolean;
+  onShelfDrafts: (v: boolean) => void;
   onClose: () => void;
   onSaved: (s: AppSettings) => void;
   onImported: () => void;
@@ -93,7 +95,7 @@ function FancyCheckbox({ checked, onChange, label, hint }: {
   );
 }
 
-export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection, onScanLoraFolder }: SettingsDialogProps) {
+export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onTheme, darkVariant, onDarkVariant, cardStyle, onCardStyle, smoothScroll, onSmoothScroll, shelfDrafts, onShelfDrafts, onClose, onSaved, onImported, updateVersion, onUpdateOpen, onUpdateDismissed, onUpdateFound, focusSection, onScanLoraFolder }: SettingsDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const reducedMotion = useReducedMotion();
@@ -150,8 +152,9 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
       dark_variant: darkVariant,
       card_style: cardStyle,
       smooth_scroll: smoothScroll,
+      shelf_drafts: shelfDrafts,
     }));
-  }, [theme, darkVariant, cardStyle, smoothScroll]);
+  }, [theme, darkVariant, cardStyle, smoothScroll, shelfDrafts]);
 
   // Deep links into one section (the card's translation setup bubble, the
   // Civitai account dialog's "add key" CTA): scroll the row into view once
@@ -196,6 +199,7 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
           card_style: next.card_style,
           card_size: getCardSize(),
           smooth_scroll: next.smooth_scroll ?? false,
+          shelf_drafts: next.shelf_drafts ?? false,
           ...(apiKey !== undefined ? { civitai_api_key: apiKey } : {}),
           lora_previews: next.lora_previews,
           update_auto_check: next.update_auto_check,
@@ -605,7 +609,16 @@ export function SettingsDialog({ open, settings, paths, lang, onLang, theme, onT
               )}
             </AnimatePresence>
 
-            <div className="overflow-hidden rounded-xl border border-hairline bg-card">
+            <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-hairline bg-card">
+              <FancyCheckbox
+                checked={shelfDrafts}
+                onChange={(v) => {
+                  setDraft((d) => ({ ...d, shelf_drafts: v }));
+                  onShelfDrafts(v);
+                }}
+                label={t("settings.shelfDrafts")}
+                hint={t("settings.shelfDrafts.hint")}
+              />
               <FancyCheckbox
                 checked={smoothScroll}
                 onChange={(v) => {

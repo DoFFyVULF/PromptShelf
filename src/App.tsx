@@ -51,6 +51,7 @@ import { CardDetail } from "./components/CardDetail";
 import { LoraDetail } from "./components/LoraDetail";
 import { LoraShelfEditor } from "./components/LoraShelfEditor";
 import { Editor } from "./components/Editor";
+import { DraftShelf } from "./components/DraftShelf";
 import { ImportDialog } from "./components/ImportDialog";
 import {
   ImportReceipts,
@@ -94,6 +95,7 @@ import {
 } from "./lib/theme";
 import { shortcutKey } from "./lib/platform";
 import { flushCardSize, initCardSize, setCardSizePersister } from "./lib/cardSize";
+import { clearStoredDraft, useLoraDraft, usePromptDraft } from "./lib/drafts";
 import { useUpdateCheck } from "./lib/useUpdateCheck";
 import {
   jumpScroll,
@@ -368,6 +370,35 @@ function Shell() {
   const setModels = mode === "prompt" ? setPromptModels : setLoraModels;
   const modelOptions = mode === "prompt" ? cardModelOptions : loraModelOptions;
 
+  // Local "New card / New lora" drafts. In the optional shelf layout the
+  // FilterBar gains a Show drafts button while the active shelf has one; the
+  // shelf then swaps to a drafts-only view instead of the normal grid.
+  const [shelfDrafts, setShelfDrafts] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("ps-shelf-drafts") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [draftsView, setDraftsView] = useState(false);
+  const promptDraft = usePromptDraft();
+  const loraDraft = useLoraDraft();
+  const activeDraft = mode === "prompt" ? promptDraft : loraDraft;
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("ps-shelf-drafts", shelfDrafts ? "1" : "0");
+    } catch {
+      /* storage may be unavailable in a restricted webview */
+    }
+  }, [shelfDrafts]);
+
+  // Saving or discarding the draft empties the drafts view; turning the shelf
+  // option off collapses it as well.
+  useEffect(() => {
+    if (draftsView && (!shelfDrafts || !activeDraft)) setDraftsView(false);
+  }, [draftsView, shelfDrafts, activeDraft]);
+
   const [loras, setLoras] = useState<LoraSummary[]>([]);
   const [loraTags, setLoraTags] = useState<TagCount[]>([]);
 
@@ -452,6 +483,10 @@ function Shell() {
   // Lenis drives the shelf scroller while the toggle is on; it detaches while
   // Explore is on screen so the two feeds never share an instance.
   useSmoothScroll(scrollRef, view === "shelf");
+  // The drafts room opens at its top instead of inheriting the shelf offset.
+  useEffect(() => {
+    if (draftsView) scrollToTop(scrollRef.current);
+  }, [draftsView]);
   // the shelf's unpinned ordering, kept as the home slot of every card and lora
   const cardOrderRef = useRef<ShelfOrder>(new Map());
   const loraOrderRef = useRef<ShelfOrder>(new Map());
@@ -556,6 +591,9 @@ function Shell() {
       window.localStorage.setItem("ps-theme", s.theme);
       window.localStorage.setItem("ps-dark-variant", s.dark_variant ?? "classic");
       window.localStorage.setItem("ps-card-style", s.card_style === "explore" ? "explore" : "classic");
+      const shelfDraftsOn = Boolean(s.shelf_drafts);
+      setShelfDrafts(shelfDraftsOn);
+      window.localStorage.setItem("ps-shelf-drafts", shelfDraftsOn ? "1" : "0");
       initCardSize(s.card_size);
       setSmoothScrollEnabled(Boolean(s.smooth_scroll));
     } catch {
@@ -879,6 +917,7 @@ function Shell() {
     setLoraDetailId(null);
     setLoraDetail(null);
     setFamilyOpenId(null);
+    setDraftsView(false);
   }, [mode]);
 
   useEffect(() => {
@@ -1277,6 +1316,16 @@ function Shell() {
   const openLoraEditorNew = useCallback(() => {
     setLoraEditorOpen(true);
   }, []);
+
+  const discardActiveDraft = useCallback(() => {
+    const draft = mode === "prompt" ? promptDraft : loraDraft;
+    if (!draft) return;
+    clearStoredDraft(mode);
+    for (const p of draft.data.images) {
+      void api.discardTemp(p).catch(() => undefined);
+    }
+    toast(t("draft.discardedToast"), "info");
+  }, [mode, promptDraft, loraDraft, t, toast]);
 
   const pasteLoraGlobally = useCallback(async () => {
     try {
@@ -2235,6 +2284,17 @@ function Shell() {
       .catch(() => undefined);
   }, []);
 
+  // Draft shelf layout flips live too: turning it off returns a drafts view
+  // to the normal shelf behind the dialog.
+  const switchShelfDrafts = useCallback((v: boolean) => {
+    setShelfDrafts(v);
+    if (!v) setDraftsView(false);
+    void api
+      .setSettings({ shelf_drafts: v })
+      .then((s) => setSettings(s))
+      .catch(() => undefined);
+  }, []);
+
   const changeDownloadSubfolder = useCallback(
     async (baseDir: string, subpath: string) => {
       const nextMap: Record<string, string> = {
@@ -2296,6 +2356,8 @@ function Shell() {
       onCardStyle={switchCardStyle}
       smoothScroll={smoothScroll}
       onSmoothScroll={switchSmoothScroll}
+      shelfDrafts={shelfDrafts}
+      onShelfDrafts={switchShelfDrafts}
       onClose={() => {
         setSettingsOpen(false);
         setSettingsFocus(null);
@@ -2399,15 +2461,27 @@ function Shell() {
         mode={mode}
         onToggleMode={toggleMode}
         query={query}
-        onQuery={setQuery}
+        onQuery={(q) => {
+          setDraftsView(false);
+          setQuery(q);
+        }}
         sort={sort}
-        onSort={setSort}
+        onSort={(s) => {
+          setDraftsView(false);
+          setSort(s);
+        }}
         models={models}
         modelOptions={modelOptions}
-        onModelsChange={setModels}
+        onModelsChange={(m) => {
+          setDraftsView(false);
+          setModels(m);
+        }}
         onNew={mode === "prompt" ? openEditorNew : openLoraEditorNew}
         onImportCivitai={() => setImportOpen(true)}
-        onBrowse={() => setView("browse")}
+        onBrowse={() => {
+          setDraftsView(false);
+          setView("browse");
+        }}
         onSettings={() => setSettingsOpen(true)}
         updateAvailable={update.available !== null}
         onUpdateOpen={() => setUpdateOpen(true)}
@@ -2424,14 +2498,35 @@ function Shell() {
             prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag],
           )
         }
-        onClear={clearFilters}
+        onClear={() => {
+          setDraftsView(false);
+          clearFilters();
+        }}
         shown={activeCards.length}
         filtering={anyFilter}
         group={currentGroup}
-        onOpenGroups={() => setGroupsOpen((v) => !v)}
-        onOpenTags={toggleTags}
+        onOpenGroups={() => {
+          setDraftsView(false);
+          setGroupsOpen((v) => !v);
+        }}
+        onOpenTags={() => {
+          setDraftsView(false);
+          toggleTags();
+        }}
         selectMode={selectMode}
-        onToggleSelectMode={toggleSelectMode}
+        onToggleSelectMode={() => {
+          setDraftsView(false);
+          toggleSelectMode();
+        }}
+        draftView={
+          shelfDrafts && activeDraft
+            ? {
+                active: draftsView,
+                count: 1,
+                onToggle: () => setDraftsView((v) => !v),
+              }
+            : null
+        }
         lora={mode === "lora"}
         scanChip={
           mode === "lora" ? (
@@ -2458,7 +2553,23 @@ function Shell() {
           style={{ overflowAnchor: "none" }}
           className="scroll-hidden scroll-rail-host relative h-full overflow-y-auto"
         >
-        {loading && activeCards.length === 0 ? (
+        {draftsView && mode === "prompt" && promptDraft ? (
+          <DraftShelf
+            mode="prompt"
+            draft={promptDraft}
+            cardStyle={cardStyle}
+            onOpen={openEditorNew}
+            onDiscard={discardActiveDraft}
+          />
+        ) : draftsView && mode === "lora" && loraDraft ? (
+          <DraftShelf
+            mode="lora"
+            draft={loraDraft}
+            cardStyle={cardStyle}
+            onOpen={openLoraEditorNew}
+            onDiscard={discardActiveDraft}
+          />
+        ) : loading && activeCards.length === 0 ? (
           <BootLoader />
         ) : loadError && activeCards.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 pb-16">

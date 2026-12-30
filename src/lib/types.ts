@@ -202,6 +202,8 @@ export interface AppSettings {
   card_size: number;
   /** Inertial wheel scrolling for the main feeds (off → native scroll). */
   smooth_scroll: boolean;
+  /** Show unsaved drafts on the shelf behind a "Show drafts" filter button. */
+  shelf_drafts: boolean;
   /** Whether a CivitAI key is stored — the key itself stays in the backend. */
   civitai_api_key_set: boolean;
   /** Preview images imported per lora model page (0 = all available). */
@@ -230,6 +232,7 @@ export interface SettingsPatch {
   card_style?: CardStyle;
   card_size?: number;
   smooth_scroll?: boolean;
+  shelf_drafts?: boolean;
   civitai_api_key?: string | null;
   lora_previews?: number;
   update_auto_check?: boolean;

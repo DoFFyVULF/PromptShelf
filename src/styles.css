@@ -2871,6 +2871,48 @@ kbd.kbd {
   border-radius: 12px;
 }
 
+/* ------------------------------------------------------------------ draft shelf
+
+   The drafts-only shelf: one editable draft in the active card language. The
+   pill borrows Action Blue as a quiet state label (tinted glass, never a
+   filled action); Explore keeps its caption visible at rest because a single
+   draft should read without a hover. */
+
+.draft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--color-action) 20%, transparent);
+  background: color-mix(in oklab, var(--color-card) 86%, transparent);
+  color: var(--color-action);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  box-shadow: var(--shadow-chip);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.dark .draft-pill {
+  background: color-mix(in oklab, var(--color-card) 82%, transparent);
+}
+.draft-xpl .xpl-static-top {
+  right: 10px;
+}
+.draft-xpl .xpl-scrim {
+  opacity: 1;
+}
+.draft-xpl .xpl-reveal {
+  opacity: 1;
+  transform: none;
+}
+.draft-xpl .xpl-bottom {
+  gap: 8px;
+}
+
 /* In-shelf marker: settles in softly as the shelf index reaches a row. */
 @keyframes shelf-mark-in {
   from {

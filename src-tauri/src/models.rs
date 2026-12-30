@@ -450,6 +450,8 @@ pub struct AppSettings {
     pub card_size: u32,
     /// Inertial wheel scrolling for the main feeds (off → native scroll).
     pub smooth_scroll: bool,
+    /// Show unsaved drafts on the shelf behind a "Show drafts" filter button.
+    pub shelf_drafts: bool,
     /// Whether a CivitAI API key is stored. The key itself never leaves the
     /// backend: it is written through [`SettingsPatch`] and read directly from
     /// SQLite by the HTTP clients.
@@ -485,6 +487,7 @@ pub struct SettingsPatch {
     pub card_style: Option<String>,
     pub card_size: Option<u32>,
     pub smooth_scroll: Option<bool>,
+    pub shelf_drafts: Option<bool>,
     pub civitai_api_key: Option<String>,
     pub lora_previews: Option<u32>,
     pub update_auto_check: Option<bool>,
@@ -643,6 +646,7 @@ pub fn app_settings_default() -> AppSettings {
         card_style: "classic".to_string(),
         card_size: CARD_SIZE_DEFAULT,
         smooth_scroll: false,
+        shelf_drafts: false,
         civitai_api_key_set: false,
         lora_previews: 1,
         update_auto_check: true,
