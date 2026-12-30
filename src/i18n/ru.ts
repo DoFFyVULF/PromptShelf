@@ -175,6 +175,15 @@ export const ru: Record<DictKey, string> = {
   "empty.noResults": "Ничего не найдено",
   "empty.noResultsSub": "Попробуйте другой запрос или сбросьте фильтры",
 
+  "draft.restored": "Черновик восстановлен",
+  "draft.restoredHint": "Продолжите с того места, где остановились — он хранится на этом устройстве",
+  "draft.discard": "Сбросить",
+  "draft.footerHint": "Несохранённые изменения останутся черновиком",
+  "draft.savedToast": "Черновик сохранён",
+  "draft.discardedToast": "Черновик удалён",
+  "draft.saveError": "Не удалось сохранить черновик",
+  "draft.available": "Есть несохранённый черновик",
+
   "editor.new.title": "Новая карточка",
   "editor.edit.title": "Изменение карточки",
   "editor.prompt": "Промпт",
