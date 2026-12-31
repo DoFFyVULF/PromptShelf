@@ -27,6 +27,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  SquareArrowOutUpRight,
   Star,
   X,
   Zap
@@ -71,6 +72,10 @@ interface LoraDetailProps {
    *  from the page itself even though the header offer was dismissed. */
   groupOffer?: FamilyOffer | null;
   onGroupFamily?: (id: string) => void;
+  /** Opens this lora in its own window; omitted when already detached. */
+  onOpenInWindow?: () => void;
+  /** Fills the window edge-to-edge instead of floating over the shelf. */
+  detached?: boolean;
 }
 
 /** "Strength: 1.5" → label + value; free-form tips stay prose. */
@@ -451,7 +456,9 @@ export function LoraDetail({
   onOpenModelInApp,
   onSelectTag,
   groupOffer,
-  onGroupFamily
+  onGroupFamily,
+  onOpenInWindow,
+  detached = false
 }: LoraDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
@@ -748,8 +755,16 @@ export function LoraDetail({
   const hasTriggers = lora.trigger_words.length > 0;
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-5">
-      <div className="anim-fade absolute inset-0 bg-zinc-950/40" onClick={onClose} aria-hidden />
+    <div
+      className={
+        detached
+          ? "h-full w-full"
+          : "fixed inset-0 z-[90] flex items-center justify-center p-5"
+      }
+    >
+      {!detached && (
+        <div className="anim-fade absolute inset-0 bg-zinc-950/40" onClick={onClose} aria-hidden />
+      )}
 
       {hasPrev && (
         <button
@@ -775,9 +790,9 @@ export function LoraDetail({
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
-        style={{ width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
-        className={`anim-panel detail-panel relative grid grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] overflow-hidden rounded-panel shadow-panel ${
+        aria-modal={detached ? undefined : true}
+        style={detached ? undefined : { width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
+        className={`${detached ? "anim-fade is-detached h-full w-full" : "anim-panel rounded-panel shadow-panel"} detail-panel relative grid grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] overflow-hidden ${
           pinned ? "is-pinned" : ""
         }`}
       >
@@ -914,9 +929,22 @@ export function LoraDetail({
                 <span className="text-[11.5px] text-faint">{formatDate(lora.created_at)}</span>
               </div>
             </div>
-            <button type="button" className="btn-icon press -mr-2 shrink-0 cursor-pointer" aria-label={t("action.close")} onClick={onClose}>
-              <X size={18} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {onOpenInWindow && !detached && (
+                <button
+                  type="button"
+                  className="btn-icon press cursor-pointer"
+                  aria-label={t("detail.openInWindow")}
+                  title={t("detail.openInWindow")}
+                  onClick={onOpenInWindow}
+                >
+                  <SquareArrowOutUpRight size={15.5} strokeWidth={2} />
+                </button>
+              )}
+              <button type="button" className="btn-icon press -mr-2 shrink-0 cursor-pointer" aria-label={t("action.close")} onClick={onClose}>
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-7 pb-2">

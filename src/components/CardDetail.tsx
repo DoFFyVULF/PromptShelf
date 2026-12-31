@@ -21,7 +21,8 @@ import {
   Workflow,
   ArrowUpRight,
   List,
-  ListTree
+  ListTree,
+  SquareArrowOutUpRight
 } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
@@ -133,9 +134,13 @@ interface CardDetailProps {
   onDeleted: () => void;
   /** A tag chip was clicked: close the card and search the shelf by it. */
   onSelectTag?: (tag: string) => void;
+  /** Opens this card in its own window; omitted when already detached. */
+  onOpenInWindow?: () => void;
+  /** Fills the window edge-to-edge instead of floating over the shelf. */
+  detached?: boolean;
 }
 
-export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, onOpenModelInApp, suspended = false, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag }: CardDetailProps) {
+export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxChange, promptOverride, onPromptOverride, translateLang, onOpenSettings, suggestions, onImportLora, onOpenModelInApp, suspended = false, hasPrev, hasNext, onPrev, onNext, onClose, onChanged, onDeleted, onSelectTag, onOpenInWindow, detached = false }: CardDetailProps) {
   const { t, formatDate } = useI18n();
   const { toast } = useToast();
   const [mainIdx, setMainIdx] = useState(0);
@@ -595,9 +600,15 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   return (
     <div
       aria-hidden={suspended || undefined}
-      className="fixed inset-0 z-[90] flex items-center justify-center p-5"
+      className={
+        detached
+          ? "h-full w-full"
+          : "fixed inset-0 z-[90] flex items-center justify-center p-5"
+      }
     >
-      <div className="anim-fade absolute inset-0 bg-zinc-950/40" onClick={onClose} aria-hidden />
+      {!detached && (
+        <div className="anim-fade absolute inset-0 bg-zinc-950/40" onClick={onClose} aria-hidden />
+      )}
 
       {hasPrev && (
         <button
@@ -623,9 +634,9 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
-        style={{ width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
-        className={`anim-panel detail-panel relative grid grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] overflow-hidden rounded-panel shadow-panel ${
+        aria-modal={detached ? undefined : true}
+        style={detached ? undefined : { width: "min(1120px, 94vw)", height: "min(760px, 88vh)" }}
+        className={`${detached ? "anim-fade is-detached h-full w-full" : "anim-panel rounded-panel shadow-panel"} detail-panel relative grid grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] overflow-hidden ${
           pinned ? "is-pinned" : ""
         }`}
       >
@@ -739,6 +750,17 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
               </div>
             </div>
             <div className="flex items-center gap-1">
+              {onOpenInWindow && !detached && (
+                <button
+                  type="button"
+                  className="btn-icon press cursor-pointer"
+                  aria-label={t("detail.openInWindow")}
+                  title={t("detail.openInWindow")}
+                  onClick={onOpenInWindow}
+                >
+                  <SquareArrowOutUpRight size={15.5} strokeWidth={2} />
+                </button>
+              )}
               <button type="button" className="btn-icon press -mr-2 cursor-pointer" aria-label={t("action.close")} onClick={onClose}>
                 <X size={18} />
               </button>

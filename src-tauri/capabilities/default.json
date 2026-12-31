@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "PromptShelf main and detached Explore windows capabilities",
-  "windows": ["main", "explore"],
+  "description": "PromptShelf main, detached Explore and detached detail windows capabilities",
+  "windows": ["main", "explore", "detail-*"],
   "permissions": [
     "core:default",
     "core:webview:allow-create-webview-window",

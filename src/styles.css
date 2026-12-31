@@ -1480,6 +1480,10 @@ html.dark-gallery {
 .detail-panel.is-pinned {
   box-shadow: var(--shadow-panel), 0 0 0 1px color-mix(in oklab, var(--color-gold-edge) 72%, transparent);
 }
+/* A detached detail fills its own window, so only the gilded hairline remains. */
+.detail-panel.is-detached.is-pinned {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-gold-edge) 72%, transparent);
+}
 .detail-panel.is-pinned::before {
   content: "";
   position: absolute;

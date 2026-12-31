@@ -148,6 +148,8 @@ export const en = {
   "card.unpin": "Unpin",
   "detail.noPrompt": "No prompt saved — add one whenever you like.",
   "detail.pinned": "Pinned",
+  "detail.openInWindow": "Open in new window",
+  "detail.notFound": "This item is no longer available.",
 
   "dup.title": "Duplicate prompt",
   "dup.lora.title": "Duplicate LoRA",

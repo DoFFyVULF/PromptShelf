@@ -4,6 +4,13 @@ import { ImageDown } from "lucide-react";
 import { I18nProvider, useI18n, type DictKey } from "./i18n";
 import { api, setLibraryDir } from "./lib/api";
 import { closeDetachedExplore, initialView, isDetachedExplore } from "./lib/exploreWindow";
+import {
+  detailTitle,
+  openCardDetailWindow,
+  openLoraDetailWindow,
+  parseDetachedDetailTarget,
+} from "./lib/detailWindow";
+import { DetachedDetail } from "./components/DetachedDetail";
 import { notifyShelfChanged, onShelfChanged } from "./lib/shelfSync";
 import { isLoraKind, type DownloadTask } from "./lib/downloads";
 import { useDownloads } from "./lib/useDownloads";
@@ -2912,6 +2919,12 @@ function Shell() {
           onChanged={onDetailChanged}
           onDeleted={() => void handleDeleteCard()}
           onSelectTag={searchCardsByTag}
+          onOpenInWindow={() => {
+            void openCardDetailWindow(
+              detail.id,
+              detailTitle(detail.prompt, t("card.noPrompt")),
+            ).catch(() => toast(t("toast.error"), "error"));
+          }}
         />
       )}
 
@@ -2936,6 +2949,12 @@ function Shell() {
           onSelectTag={searchLorasByTag}
           groupOffer={detailFamilyOffer}
           onGroupFamily={groupFamilyFromDetail}
+          onOpenInWindow={() => {
+            void openLoraDetailWindow(
+              loraDetail.id,
+              loraDetail.name.trim() || t("app.name"),
+            ).catch(() => toast(t("toast.error"), "error"));
+          }}
         />
       )}
 
@@ -3177,10 +3196,12 @@ export default function App() {
     const stored = window.localStorage.getItem("ps-lang");
     return stored === "ru" ? "ru" : "en";
   });
+  // Detached card/LoRA detail windows skip the shelf shell entirely.
+  const [detachedTarget] = useState(parseDetachedDetailTarget);
 
   return (
     <I18nProvider lang={lang} setLang={setLang}>
-      <Shell />
+      {detachedTarget ? <DetachedDetail target={detachedTarget} /> : <Shell />}
     </I18nProvider>
   );
 }
