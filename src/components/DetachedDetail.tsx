@@ -120,6 +120,14 @@ export function DetachedDetail({ target }: { target: DetachedDetailTarget }) {
   );
 }
 
+function DetachedLoading() {
+  return (
+    <div className="h-full w-full bg-canvas">
+      <BootLoader />
+    </div>
+  );
+}
+
 function DetachedMissing() {
   const { t } = useI18n();
   return (
@@ -269,7 +277,8 @@ function DetachedCard({ id, translateLang }: { id: string; translateLang: string
     [t, toast],
   );
 
-  if (missing || !card) return <DetachedMissing />;
+  if (missing) return <DetachedMissing />;
+  if (!card) return <DetachedLoading />;
 
   return (
     <div className="h-full w-full">
@@ -372,7 +381,8 @@ function DetachedLora({ id }: { id: string }) {
     [t, toast],
   );
 
-  if (missing || !lora) return <DetachedMissing />;
+  if (missing) return <DetachedMissing />;
+  if (!lora) return <DetachedLoading />;
 
   return (
     <div className="h-full w-full">
