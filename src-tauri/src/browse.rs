@@ -14,7 +14,7 @@ use crate::models::{MetaItem, WorkflowNode};
 use chrono::{DateTime, Duration, Months, SecondsFormat, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
@@ -300,6 +300,10 @@ pub struct ImageQuery {
     /// API cannot apply it server-side (`withMeta` only embeds the object),
     /// so `images_page` filters on the returned meta instead.
     pub meta_only: Option<bool>,
+    /// "Hide already saved" modifier: drop images whose `civitai:images:<id>`
+    /// origin already lives in the local library. Applied locally against an
+    /// indexed id set and filled across feed pages so the wall stays dense.
+    pub hide_saved: Option<bool>,
     pub domain: Option<String>,
 }
 
@@ -1735,7 +1739,50 @@ fn search_image_from_value(v: &Value) -> Option<BrowseImage> {
     image_from_value(&item)
 }
 
-fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+/// Feed pages fetched to refill a locally thinned page ("Metadata only" /
+/// "Hide already saved") before handing control back to infinite scroll.
+const MAX_FILL_PAGES: usize = 6;
+
+/// Indexed lookup of the CivitAI image ids already saved on the prompt shelf.
+/// Every image imported through Explore or the import dialog carries an
+/// `civitai:images:<id>` source key. The range predicate keeps the partial
+/// `idx_cards_source_key` index usable (LIKE would scan the table).
+fn saved_image_ids(dir: &Path) -> Result<HashSet<i64>, String> {
+    let conn = crate::store::open(dir)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT source_key FROM cards \
+             WHERE source_key >= 'civitai:images:' AND source_key < 'civitai:images;'",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    let mut ids = HashSet::new();
+    for key in rows.flatten() {
+        if let Some(id) = key
+            .strip_prefix("civitai:images:")
+            .and_then(|s| s.parse::<i64>().ok())
+        {
+            if id > 0 {
+                ids.insert(id);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+fn is_saved_image(item: &Value, saved: &HashSet<i64>) -> bool {
+    item.get("id")
+        .and_then(Value::as_i64)
+        .is_some_and(|id| saved.contains(&id))
+}
+
+fn semantic_images_once(
+    dir: &Path,
+    q: &ImageQuery,
+    saved: &HashSet<i64>,
+) -> Result<BrowseImagePage, String> {
     let domain = q.domain.as_deref();
     let input = json!({ "json": semantic_search_payload(q) });
     let path = format!(
@@ -1753,6 +1800,7 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
         return Err("CIVITAI_NETWORK: unexpected search response".to_string());
     }
     let meta_only = q.meta_only.unwrap_or(false);
+    let hide_saved = q.hide_saved.unwrap_or(false);
     let mut items: Vec<Value> = result
         .get("items")
         .and_then(Value::as_array)
@@ -1765,6 +1813,7 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
                     .get("hasMeta")
                     .and_then(Value::as_bool)
                     .unwrap_or_else(|| has_metadata(item)))
+            && (!hide_saved || !is_saved_image(item, saved))
     });
     sort_semantic_items(&mut items, q.sort.as_deref());
 
@@ -1819,6 +1868,52 @@ fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, S
     })
 }
 
+fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
+    let hide_saved = q.hide_saved.unwrap_or(false);
+    let meta_only = q.meta_only.unwrap_or(false);
+    if !hide_saved && !meta_only {
+        return semantic_images_once(dir, q, &HashSet::new());
+    }
+    let saved = if hide_saved {
+        saved_image_ids(dir).unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+    let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100) as usize;
+    let target = (limit / 2).max(1);
+    let mut query = q.clone();
+    let mut combined: Vec<BrowseImage> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    let mut next_cursor: Option<String> = None;
+    for attempt in 0..MAX_FILL_PAGES {
+        let page = semantic_images_once(dir, &query, &saved)?;
+        let BrowseImagePage {
+            items,
+            next_cursor: page_cursor,
+        } = page;
+        for image in items {
+            if seen.insert(image.id) {
+                combined.push(image);
+            }
+        }
+        next_cursor = page_cursor;
+        if next_cursor.is_none() || combined.len() >= target || attempt + 1 >= MAX_FILL_PAGES {
+            break;
+        }
+        let Some(cursor) = next_cursor.clone() else {
+            break;
+        };
+        if query.cursor.as_deref() == Some(cursor.as_str()) {
+            break;
+        }
+        query.cursor = Some(cursor);
+    }
+    Ok(BrowseImagePage {
+        items: combined,
+        next_cursor,
+    })
+}
+
 /// `modelVersionId` is the public image feed's filter for one version's
 /// gallery; it is a numeric id, so it needs no escaping.
 fn model_version_filter(params: &mut Vec<String>, id: Option<i64>) {
@@ -1841,6 +1936,12 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     // full page and let the local filter thin it down; the cursor still
     // advances past everything fetched.
     let meta_only = q.meta_only.unwrap_or(false);
+    let hide_saved = q.hide_saved.unwrap_or(false);
+    let saved = if hide_saved {
+        saved_image_ids(dir).unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
     let api_limit = if meta_only { 100 } else { limit };
     let mut params = vec![format!("limit={api_limit}"), "withMeta=true".to_string()];
     param(&mut params, "sort", q.sort.as_deref());
@@ -1872,22 +1973,55 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     }
     param(&mut params, "username", q.username.as_deref());
     model_version_filter(&mut params, q.model_version_id);
-    param(&mut params, "cursor", q.cursor.as_deref());
-    let path = format!("/api/v1/images?{}", params.join("&"));
-    let v = get_json(&agent(domain), domain, &path, &api_key(dir))?;
-    let items = v
-        .get("items")
-        .and_then(|x| x.as_array())
-        .map(|a| {
-            a.iter()
-                .filter(|item| !meta_only || has_metadata(item))
-                .filter_map(image_from_value)
-                .collect()
-        })
-        .unwrap_or_default();
+
+    // A locally thinned page can come back sparse (or empty) when many saved
+    // rows sit on top of the feed. Keep walking cursors only while the page is
+    // thin, capped so a pathological filter cannot spam Civitai.
+    let thinned = meta_only || hide_saved;
+    let target = (limit as usize / 2).max(1);
+    let max_attempts = if thinned { MAX_FILL_PAGES } else { 1 };
+    let agent = agent(domain);
+    let key = api_key(dir);
+    let mut cursor = q.cursor.clone();
+    let mut next_cursor: Option<String> = None;
+    let mut out: Vec<BrowseImage> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    for attempt in 0..max_attempts {
+        let mut page_params = params.clone();
+        param(&mut page_params, "cursor", cursor.as_deref());
+        let path = format!("/api/v1/images?{}", page_params.join("&"));
+        let v = get_json(&agent, domain, &path, &key)?;
+        if let Some(raw) = v.get("items").and_then(|x| x.as_array()) {
+            for item in raw {
+                if meta_only && !has_metadata(item) {
+                    continue;
+                }
+                let Some(image) = image_from_value(item) else {
+                    continue;
+                };
+                if hide_saved && saved.contains(&image.id) {
+                    continue;
+                }
+                if seen.insert(image.id) {
+                    out.push(image);
+                }
+            }
+        }
+        next_cursor = v.pointer("/metadata/nextCursor").and_then(scalar);
+        if next_cursor.is_none() || out.len() >= target || attempt + 1 >= max_attempts {
+            break;
+        }
+        let Some(next) = next_cursor.clone() else {
+            break;
+        };
+        if cursor.as_deref() == Some(next.as_str()) {
+            break;
+        }
+        cursor = Some(next);
+    }
     Ok(BrowseImagePage {
-        items,
-        next_cursor: v.pointer("/metadata/nextCursor").and_then(scalar),
+        items: out,
+        next_cursor,
     })
 }
 
@@ -3663,6 +3797,51 @@ mod tests {
         assert!(!has_metadata(&json!({ "id": 5 })));
         assert!(!has_metadata(&json!({ "meta": {} })));
         assert!(!has_metadata(&json!({ "meta": { "id": 5, "meta": {} } })));
+    }
+
+    #[test]
+    fn image_query_accepts_hide_saved_flag() {
+        let q: ImageQuery =
+            serde_json::from_value(json!({ "hide_saved": true, "limit": 36 })).unwrap();
+        assert_eq!(q.hide_saved, Some(true));
+        let plain: ImageQuery = serde_json::from_value(json!({ "limit": 36 })).unwrap();
+        assert_eq!(plain.hide_saved, None);
+    }
+
+    #[test]
+    fn saved_image_ids_reads_only_civitai_image_origins() {
+        let dir = std::env::temp_dir().join(format!(
+            "promptshelf-browse-saved-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::store::open(&dir).unwrap();
+        for (id, key) in [
+            ("a", Some("civitai:images:111")),
+            ("b", Some("civitai:images:222")),
+            ("c", Some("civitai:posts:333")),
+            ("d", Some("civitai:model:4:5")),
+            ("e", Some("civitai:images:notanumber")),
+            ("f", None),
+            ("g", Some("civitai:images:0")),
+        ] {
+            conn.execute(
+                "INSERT INTO cards (id, created_at, updated_at, source_key) VALUES (?1, 'now', 'now', ?2)",
+                rusqlite::params![id, key],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let ids = saved_image_ids(&dir).unwrap();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&111));
+        assert!(ids.contains(&222));
+        assert!(is_saved_image(&json!({ "id": 111 }), &ids));
+        assert!(!is_saved_image(&json!({ "id": 333 }), &ids));
+        assert!(!is_saved_image(&json!({ "id": 111 }), &HashSet::new()));
+        assert!(!is_saved_image(&json!({}), &ids));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Live check: semantic search with a stored API key returns the
