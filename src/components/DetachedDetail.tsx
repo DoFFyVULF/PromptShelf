@@ -8,11 +8,18 @@ import {
 import { refreshLoraShelfIndex } from "../lib/loraShelfIndex";
 import { useLoraUpdatesSync } from "../lib/loraUpdates";
 import { notifyShelfChanged, onShelfChanged } from "../lib/shelfSync";
-import { applyTheme } from "../lib/theme";
+import {
+  applyTheme,
+  darkVariantFromStorage,
+  onSystemThemeChange,
+  themeFromStorage,
+} from "../lib/theme";
 import type {
   CardDetail as CardDetailData,
+  DarkVariant,
   LoraDetail as LoraDetailData,
   TagCount,
+  Theme,
 } from "../lib/types";
 import { BootLoader } from "./BootLoader";
 import { CardDetail } from "./CardDetail";
@@ -27,9 +34,13 @@ const NOOP = () => undefined;
  * fetched, so the window opens fast and stays independent of the main shelf.
  */
 export function DetachedDetail({ target }: { target: DetachedDetailTarget }) {
-  const { t, setLang } = useI18n();
+  const { setLang } = useI18n();
   const [ready, setReady] = useState(false);
   const [translateLang, setTranslateLang] = useState("");
+  const [prefs, setPrefs] = useState<{ theme: Theme; darkVariant: DarkVariant }>(() => ({
+    theme: themeFromStorage(),
+    darkVariant: darkVariantFromStorage(),
+  }));
 
   useEffect(() => {
     let alive = true;
@@ -43,7 +54,10 @@ export function DetachedDetail({ target }: { target: DetachedDetailTarget }) {
         } catch {
           /* storage unavailable */
         }
-        applyTheme(settings.theme, settings.dark_variant ?? "classic");
+        const theme = settings.theme;
+        const darkVariant = settings.dark_variant ?? "classic";
+        setPrefs({ theme, darkVariant });
+        applyTheme(theme, darkVariant);
         setTranslateLang(settings.translate_lang ?? "");
       })
       .catch(() => undefined)
@@ -53,6 +67,31 @@ export function DetachedDetail({ target }: { target: DetachedDetailTarget }) {
     return () => {
       alive = false;
     };
+  }, [setLang]);
+
+  useEffect(() => {
+    applyTheme(prefs.theme, prefs.darkVariant);
+  }, [prefs]);
+
+  useEffect(() => {
+    if (prefs.theme !== "system") return;
+    return onSystemThemeChange(() => applyTheme("system", prefs.darkVariant));
+  }, [prefs]);
+
+  // Settings changed in the shelf window (theme, dark variant, language) reach
+  // this window through the localStorage mirror.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === "ps-theme" || e.key === "ps-dark-variant") {
+        setPrefs({ theme: themeFromStorage(), darkVariant: darkVariantFromStorage() });
+      }
+      if (e.key === null || e.key === "ps-lang") {
+        const stored = window.localStorage.getItem("ps-lang");
+        if (stored === "en" || stored === "ru") setLang(stored);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [setLang]);
 
   // The detail panels handle their own Esc (menus / edit mode / zoom) and mark
@@ -172,19 +211,30 @@ function DetachedCard({ id, translateLang }: { id: string; translateLang: string
 
   const importLora = useCallback(
     (url: string) => {
+      const target = url.trim();
+      if (!target) return;
       void (async () => {
         let staged: string[] = [];
         try {
-          const res = await api.civitaiLoraImport(url);
-          staged = res.images.map((img) => img.temp_path);
-          const sk = res.source_key ?? null;
-          if (sk) {
-            const hits = await api.checkLoraDuplicates({ source_key: sk });
+          const preKey = await api.civitaiLoraSourceKey(target).catch(() => null);
+          if (preKey) {
+            const hits = await api.checkLoraDuplicates({ source_key: preKey });
             if (hits.length > 0) {
-              for (const p of staged) void api.discardTemp(p).catch(() => undefined);
               toast(t("dup.lora.title"), "info");
               return;
             }
+          }
+          const res = await api.civitaiLoraImport(target);
+          staged = res.images.map((img) => img.temp_path);
+          const sk = res.source_key ?? preKey ?? null;
+          const hits = await api.checkLoraDuplicates({
+            prompt: res.name,
+            source_key: sk,
+          });
+          if (hits.length > 0) {
+            for (const p of staged) void api.discardTemp(p).catch(() => undefined);
+            toast(t("dup.lora.title"), "info");
+            return;
           }
           await api.createLora({
             name: res.name,
@@ -200,9 +250,9 @@ function DetachedCard({ id, translateLang }: { id: string; translateLang: string
             source_key: sk,
           });
           staged = [];
-          refreshLoraShelfIndex();
+          void refreshLoraShelfIndex();
           notifyShelfChanged("loras");
-          toast(t("toast.importStarted"));
+          toast(t("browse.toast.addedLora"));
         } catch {
           for (const p of staged) void api.discardTemp(p).catch(() => undefined);
           toast(t("toast.error"), "error");
@@ -305,6 +355,7 @@ function DetachedLora({ id }: { id: string }) {
 
   const onChanged = useCallback((fresh: LoraDetailData) => {
     setLora(fresh);
+    void refreshLoraShelfIndex();
     notifyShelfChanged("loras");
     void api.listLoraTags().then(setSuggestions).catch(() => undefined);
   }, []);
