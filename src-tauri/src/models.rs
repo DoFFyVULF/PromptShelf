@@ -50,6 +50,7 @@ pub struct CardDetail {
     pub negative_prompt: String,
     pub note: Option<String>,
     pub rating: i64,
+    pub pinned: bool,
     pub created_at: String,
     pub updated_at: String,
     pub tags: Vec<String>,
@@ -272,6 +273,7 @@ pub struct LoraDetail {
     pub primary_tag: Option<String>,
     pub note: Option<String>,
     pub rating: i64,
+    pub pinned: bool,
     pub created_at: String,
     pub updated_at: String,
     /// Web link behind `source_key` ("civitai:model:<id>" → model page); "" for

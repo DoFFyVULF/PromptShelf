@@ -368,7 +368,7 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
         .query_row(
             "SELECT id, name, base_model, published_at, usage_tips, trigger_words, description,
                     primary_tag, note, rating, created_at, updated_at, group_id, source_key, file_path,
-                    version_name
+                    version_name, pinned
              FROM loras WHERE id = ?1",
             params![id],
             |r| {
@@ -388,6 +388,7 @@ pub fn get_lora_inner(dir: &Path, id: &str) -> Result<LoraDetail, String> {
                     primary_tag: r.get(7)?,
                     note: r.get(8)?,
                     rating: r.get(9)?,
+                    pinned: r.get::<_, i64>(16)? != 0,
                     created_at: r.get(10)?,
                     updated_at: r.get(11)?,
                     source_url: lora_source_url(&source_key),

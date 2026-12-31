@@ -62,6 +62,7 @@ export interface CardDetail {
   negative_prompt: string;
   note: string | null;
   rating: number;
+  pinned: boolean;
   created_at: string;
   updated_at: string;
   tags: string[];
@@ -345,6 +346,7 @@ export interface LoraDetail {
   primary_tag: string | null;
   note: string | null;
   rating: number;
+  pinned: boolean;
   created_at: string;
   updated_at: string;
   /** CivitAI model page link behind the import origin ("" → manual lora). */

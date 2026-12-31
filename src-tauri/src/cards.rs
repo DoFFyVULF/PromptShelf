@@ -414,7 +414,7 @@ pub fn get_card_inner(dir: &Path, id: &str) -> Result<CardDetail, String> {
 
     let mut card = conn
         .query_row(
-            "SELECT id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, base_model, meta_json, variants_json, source_key, workflow_summary FROM cards WHERE id = ?1",
+            "SELECT id, prompt, negative_prompt, note, rating, created_at, updated_at, loras, group_id, author, checkpoint, base_model, meta_json, variants_json, source_key, workflow_summary, pinned FROM cards WHERE id = ?1",
             params![id],
             |r| {
                 let loras_raw: String = r.get(7)?;
@@ -429,6 +429,7 @@ pub fn get_card_inner(dir: &Path, id: &str) -> Result<CardDetail, String> {
                     negative_prompt: r.get(2)?,
                     note: r.get(3)?,
                     rating: r.get(4)?,
+                    pinned: r.get::<_, i64>(16)? != 0,
                     created_at: r.get(5)?,
                     updated_at: r.get(6)?,
                     loras: parse_loras(&loras_raw),
