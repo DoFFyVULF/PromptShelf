@@ -1,5 +1,6 @@
 mod account;
 mod browse;
+mod card_file;
 mod cards;
 mod civitai;
 mod comfyui;
@@ -57,6 +58,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            card_file::export_card_png,
             cards::list_cards,
             cards::get_card,
             cards::create_card,

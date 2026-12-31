@@ -602,11 +602,55 @@ pub struct CivitaiImport {
     pub source_key: Option<String>,
 }
 
+/// Lossless PromptShelf card payload embedded in an exported PNG
+/// (`promptshelf` text chunk). Dropping the PNG back into PromptShelf restores
+/// the whole card, including fields no generator metadata format carries
+/// (note, tags, rating, prompt variants, workflow summary).
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PromptCardFile {
+    #[serde(default = "prompt_card_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub variants: Vec<String>,
+    #[serde(default)]
+    pub negative_prompt: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub rating: i64,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub loras: Vec<Lora>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    #[serde(default)]
+    pub base_model: String,
+    #[serde(default)]
+    pub meta: Vec<MetaItem>,
+    #[serde(default)]
+    pub workflow: Option<WorkflowInfo>,
+    /// Origin fingerprint (e.g. `civitai:images:12`) so a restored card keeps
+    /// its source link; local paths and ids are never included.
+    #[serde(default)]
+    pub source_key: Option<String>,
+    #[serde(default)]
+    pub exported_at: String,
+}
+
+pub fn prompt_card_version() -> u32 {
+    1
+}
+
 /// Generation metadata recognized in an image file (PNG tEXt/iTXt/zTXt, EXIF
 /// UserComment, JPEG COM, WebP XMP/EXIF): what the card editor can prefill.
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct ImageMetadata {
-    /// Where the data came from: "ComfyUI" or "A1111".
+    /// Where the data came from: "ComfyUI", "A1111" or "PromptShelf".
     pub engine: String,
     pub prompt: String,
     pub negative_prompt: String,
@@ -614,6 +658,26 @@ pub struct ImageMetadata {
     pub base_model: String,
     pub loras: Vec<Lora>,
     pub meta: Vec<MetaItem>,
+    /// Full card payload when the file was exported by PromptShelf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promptshelf: Option<PromptCardFile>,
+    /// ComfyUI graph JSON embedded next to a PromptShelf payload, kept so the
+    /// workflow file can be re-created when the card is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_graph: Option<String>,
+}
+
+/// Result of exporting one card as a portable PNG.
+#[derive(Serialize, Clone)]
+pub struct ExportCardResult {
+    pub path: String,
+    /// The card carries a ComfyUI workflow summary.
+    pub workflow_expected: bool,
+    /// The full graph made it into the PNG.
+    pub workflow_embedded: bool,
+    /// Why the graph is missing even though the card has a workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_error: Option<String>,
 }
 
 /// Duplicate warning lookup input: check by origin key when provided,

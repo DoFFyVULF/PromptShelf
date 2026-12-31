@@ -12,7 +12,7 @@
 //! editor's “recognized” preview; it never touches the library.
 
 use crate::civitai::parse_lora_tags;
-use crate::models::{ImageMetadata, Lora, MetaItem};
+use crate::models::{ImageMetadata, Lora, MetaItem, PromptCardFile};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -34,6 +34,11 @@ pub fn read_metadata_file(path: &Path) -> Option<ImageMetadata> {
 /// Same as `read_metadata_file` for bytes already in memory.
 pub fn parse_image_metadata(bytes: &[u8]) -> Option<ImageMetadata> {
     let raw = extract_raw(bytes);
+    // A PromptShelf-exported PNG restores losslessly from its private payload;
+    // read it before any generic generator-metadata parsing.
+    if let Some(m) = prompt_card_metadata(&raw.text) {
+        return Some(m);
+    }
     let mut extra: Vec<String> = Vec::new();
     let mut cursor = std::io::Cursor::new(bytes);
     if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) {
@@ -62,14 +67,14 @@ pub fn read_image_metadata(path: String) -> Result<Option<ImageMetadata>, String
 // ---------------------------------------------------------------- raw containers
 
 #[derive(Default)]
-struct RawMeta {
+pub(crate) struct RawMeta {
     /// Lowercased chunk keyword → text (PNG tEXt/iTXt/zTXt, WebP tEXt).
-    text: HashMap<String, String>,
+    pub(crate) text: HashMap<String, String>,
     comments: Vec<String>,
     xmp: Option<String>,
 }
 
-fn extract_raw(bytes: &[u8]) -> RawMeta {
+pub(crate) fn extract_raw(bytes: &[u8]) -> RawMeta {
     let mut raw = RawMeta::default();
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         parse_png(bytes, &mut raw);
@@ -153,12 +158,56 @@ fn parse_png(bytes: &[u8], raw: &mut RawMeta) {
                         }
                     }
                 }
-                b"IDAT" => break,
+                // Text chunks may legitimately follow the pixel data; keep
+                // scanning until IEND instead of stopping at the first IDAT.
+                b"IEND" => break,
                 _ => {}
             }
         }
         i = end + 4;
     }
+}
+
+fn prompt_card_metadata(texts: &HashMap<String, String>) -> Option<ImageMetadata> {
+    let raw = texts.get("promptshelf")?.trim_matches('\0').trim();
+    let payload: PromptCardFile = serde_json::from_str(raw).ok()?;
+    // The ComfyUI graph travels in `workflow` (UI graph) or `prompt` (API
+    // graph); keep whichever JSON object is present for restoring the file.
+    let workflow_graph = ["workflow", "prompt"]
+        .iter()
+        .find_map(|key| {
+            let value = texts.get(*key)?.trim_matches('\0').trim();
+            serde_json::from_str::<Value>(value)
+                .ok()
+                .filter(Value::is_object)
+                .map(|_| value.to_string())
+        });
+    Some(ImageMetadata {
+        engine: "PromptShelf".to_string(),
+        prompt: payload.prompt.clone(),
+        negative_prompt: payload.negative_prompt.clone(),
+        checkpoint: payload.checkpoint.clone().unwrap_or_default(),
+        base_model: payload.base_model.clone(),
+        loras: payload.loras.clone(),
+        meta: payload.meta.clone(),
+        promptshelf: Some(payload),
+        workflow_graph,
+    })
+}
+
+/// Extract the embedded ComfyUI graph JSON from an image file, if any.
+/// Used when a restored card with a workflow summary is saved: the dropped
+/// PNG carries the graph, so the library can write its `Workflows/*.json`.
+pub(crate) fn read_workflow_graph_file(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let raw = extract_raw(&bytes);
+    ["workflow", "prompt"].iter().find_map(|key| {
+        let value = raw.text.get(*key)?.trim_matches('\0').trim();
+        serde_json::from_str::<Value>(value)
+            .ok()
+            .filter(Value::is_object)
+            .map(|_| value.to_string())
+    })
 }
 
 fn parse_jpeg(bytes: &[u8], raw: &mut RawMeta) {
@@ -374,7 +423,7 @@ fn metadata_from_parts(texts: &HashMap<String, String>, extra: &[String]) -> Opt
     // `sd-metadata`, generic comments) may carry JSON or parameters too.
     let mut rest: Vec<(&String, &String)> = texts
         .iter()
-        .filter(|(k, _)| !matches!(k.as_str(), "prompt" | "parameters" | "workflow"))
+        .filter(|(k, _)| !matches!(k.as_str(), "prompt" | "parameters" | "workflow" | "promptshelf"))
         .collect();
     rest.sort_by_key(|(k, _)| k.as_str());
     for (_, blob) in rest {
@@ -658,6 +707,8 @@ fn parse_a1111(blob: &str, strict: bool) -> Option<ImageMetadata> {
         base_model,
         loras,
         meta,
+        promptshelf: None,
+        workflow_graph: None,
     })
 }
 
@@ -801,6 +852,8 @@ fn parse_json_fields(obj: &serde_json::Map<String, Value>) -> Option<ImageMetada
         base_model,
         loras,
         meta,
+        promptshelf: None,
+        workflow_graph: None,
     })
 }
 
@@ -1670,6 +1723,8 @@ fn parse_comfy_api(
         base_model,
         loras,
         meta,
+        promptshelf: None,
+        workflow_graph: None,
     })
 }
 
@@ -1883,6 +1938,8 @@ fn parse_comfy_workflow_value(root: &Value) -> Option<ImageMetadata> {
         base_model,
         loras,
         meta,
+        promptshelf: None,
+        workflow_graph: None,
     })
 }
 

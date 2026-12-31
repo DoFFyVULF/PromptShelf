@@ -1759,9 +1759,62 @@ fn workflow_image_id(
         .map(|id| id.to_string())
 }
 
+/// Safe file-name base for a workflow JSON. Titles can arrive from a restored
+/// PNG payload, so strip path separators and reserved file-name characters.
+fn workflow_file_base(info: &WorkflowInfo) -> String {
+    let image_id = info.image_id.trim();
+    let image_id = if image_id.is_empty() { "unknown" } else { image_id };
+    let fallback = format!("workflow-{image_id}");
+    let title = info.title.trim().trim_end_matches(".json");
+    let mut out = String::new();
+    for ch in title.chars() {
+        if out.len() >= 80 {
+            break;
+        }
+        let bad = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || ch.is_control();
+        out.push(if bad { ' ' } else { ch });
+    }
+    let out = out.trim().trim_matches('.').trim().to_string();
+    if out.is_empty() {
+        fallback
+    } else {
+        out
+    }
+}
+
+/// Write a ComfyUI graph into `<library>/Workflows/<title>.json`. Same card +
+/// same graph → the existing file is reused instead of stacking " (2)" copies.
+pub(crate) fn write_workflow_json(
+    dir: &Path,
+    info: &WorkflowInfo,
+    json: &str,
+) -> Result<String, String> {
+    let value: Value =
+        serde_json::from_str(json).map_err(|e| format!("bad workflow JSON: {e}"))?;
+    if !value.is_object() {
+        return Err("CIVITAI_NO_WORKFLOW".to_string());
+    }
+    let pretty = serde_json::to_string_pretty(&value).map_err(es)?;
+    let out_dir = dir.join("Workflows");
+    std::fs::create_dir_all(&out_dir).map_err(es)?;
+    let base = workflow_file_base(info);
+    let mut path = out_dir.join(format!("{base}.json"));
+    let mut n = 2u32;
+    while path.exists() {
+        if std::fs::read_to_string(&path).map(|s| s == pretty).unwrap_or(false) {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        path = out_dir.join(format!("{base} ({n}).json"));
+        n += 1;
+    }
+    std::fs::write(&path, pretty).map_err(es)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Re-fetches the full ComfyUI graph from CivitAI and writes it into the
 /// library's `Workflows` folder. The DB only ever holds the compact summary.
-fn save_workflow(dir: &Path, card_id: &str) -> Result<String, String> {
+pub(crate) fn save_workflow(dir: &Path, card_id: &str) -> Result<String, String> {
     let conn = crate::store::open(dir)?;
     let row: Option<(String, Option<String>)> = conn
         .query_row(
@@ -1791,28 +1844,9 @@ fn save_workflow(dir: &Path, card_id: &str) -> Result<String, String> {
         .ok_or_else(|| "CIVITAI_NO_WORKFLOW".to_string())?;
     let json = serde_json::to_string_pretty(&graph).map_err(es)?;
 
-    let out_dir = dir.join("Workflows");
-    std::fs::create_dir_all(&out_dir).map_err(es)?;
-    let base = if info.title.trim().is_empty() {
-        format!("workflow-{image_id}")
-    } else {
-        info.title.trim().to_string()
-    };
-    // Same card + same graph → the file is already there, hand the path back
-    // instead of stacking " (2)" copies on every click.
-    let mut path = out_dir.join(format!("{base}.json"));
-    let mut n = 2u32;
-    while path.exists() {
-        if std::fs::read_to_string(&path).map(|s| s == json).unwrap_or(false) {
-            record_saved_file(dir, card_id, &mut info, &path);
-            return Ok(path.to_string_lossy().into_owned());
-        }
-        path = out_dir.join(format!("{base} ({n}).json"));
-        n += 1;
-    }
-    std::fs::write(&path, json).map_err(es)?;
-    record_saved_file(dir, card_id, &mut info, &path);
-    Ok(path.to_string_lossy().into_owned())
+    let path = write_workflow_json(dir, &info, &json)?;
+    record_saved_file(dir, card_id, &mut info, Path::new(&path));
+    Ok(path)
 }
 
 /// Remember the saved JSON path on the card so the detail panel can offer

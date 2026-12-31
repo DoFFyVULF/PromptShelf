@@ -534,7 +534,30 @@ pub fn create_card_inner(dir: &Path, input: NewCardInput) -> Result<CardDetail, 
     let base_model = input.base_model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_default();
     let meta = meta_json(&input.meta);
     let variants = variants_json(&input.variants);
-    let workflow = workflow_json(&input.workflow);
+    // A card restored from an exported PNG carries both the workflow summary
+    // and the graph inside the staged image. Re-create the Workflows/*.json
+    // file before the temp source is removed.
+    let mut workflow_info = input.workflow.clone();
+    if let Some(info) = workflow_info.as_mut() {
+        let missing = info
+            .saved_file
+            .as_deref()
+            .map(|p| !Path::new(p).exists())
+            .unwrap_or(true);
+        if missing {
+            info.saved_file = None;
+            for p in &input.images {
+                let Some(graph) = crate::image_meta::read_workflow_graph_file(Path::new(p)) else {
+                    continue;
+                };
+                if let Ok(saved) = crate::civitai::write_workflow_json(dir, info, &graph) {
+                    info.saved_file = Some(saved);
+                }
+                break;
+            }
+        }
+    }
+    let workflow = workflow_json(&workflow_info);
     let source_key = input.source_key.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
     let text_hash = dedup::text_fingerprint(&prompt);
 
