@@ -65,42 +65,38 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "PromptShelf ${{ github.ref_name }}"
           releaseBody: |
-            **What's new in v0.3.7**
+            **What's new in v0.3.8**
 
-            **LoRAs know when they're out of date**
+            **Cards travel as PNGs**
 
-            - LoraShelf now checks your installed LoRAs against CivitAI. Newer versions surface in a dedicated update menu with a droplet animation, as update badges on hover across LoRA cards, and in a compact update card in the detail panel.
-            - The installed version name is stored and shown, so you always know what's on the shelf.
-            - Versions already sitting in your library are never offered again, and legacy slash-form CivitAI model keys are understood too.
-            - The "up to date" notice appears just once — and only when no version is recorded — then fades away after three seconds.
+            - A card detail panel now has an **Export** action: the card is saved as a portable PNG with PromptShelf metadata embedded inside the image.
+            - Drop a PromptShelf PNG back onto the app and the full card is restored — prompts, LoRAs and the rest of the card data come back intact.
+            - Library exports now strip private settings, while local settings are kept on import.
 
-            **Scan a folder, fill the shelf**
+            **Explore opens in its own window**
 
-            - Point PromptShelf at a folder of LoRAs: each file is fingerprinted with SHA-256, looked up on CivitAI and imported in bulk, with results cached and previews fetched.
-            - A scan dialog and a toolbar status chip keep you posted — progress is phase-aware while the scan runs, and the finished-scan reminder can be dismissed.
-            - Scanning is reachable from the toolbar, settings and the empty state, and cached previews carry over to libraries you already have.
+            - Explore can now open in a detached Tauri window, with its own button menu and a **New window** action.
+            - The Explore menu opens on right click while left click stays direct, and the menu now hugs its action and matches the button size.
+            - When the detached Explore window imports something, the shelf refreshes automatically.
 
-            **Authors, one click away**
+            **Card and LoRA details detach too**
 
-            - Author names in the detail panel now open a Civitai user profile overlay — avatar, stats, badges and the author's models.
-            - The profile's model list can be filtered by base model, and your sort and filters are remembered between visits.
-            - When the API returns no avatar, it's resolved from the site profile instead.
+            - Card and LoRA details can open in detached windows, including with a middle click on a tile.
+            - Detached details follow the shelf's theme and language, and a loader shows while the detached card or LoRA detail is still loading.
+            - Pinned state is exposed in card and LoRA detail payloads.
 
-            **New cards read your clipboard**
+            **Hide images you've already saved**
 
-            - Open New card with copied text and it appears as a translucent ghost prompt inside the empty field — press **Tab** to accept it.
-            - The ghost fades and lifts in together with its Tab hint, confirms the accepted text with a soft wash, and snaps instantly under reduced motion.
-            - A copied image gets a preview right in the new card as well.
+            - Explore's CivitAI image filters gain a **Hide saved** modifier. The toggle is persisted with the other filters, and freshly saved tiles drop off the wall immediately.
+            - Already saved images are filtered server-side: `hide_saved` is sent to the indexed Rust filter, saved image ids are read through the partial source_key index, and thinned pages are refilled across cursors for both the public feed and semantic search.
+            - The metadata-only feed keeps its single-request behaviour, and the empty state has a dedicated hint.
 
-            **Prompts, straight from the image**
+            **Drafts that survive a reload**
 
-            - ComfyUI and A1111 generation data is parsed directly from images.
-            - New cards prefill from recognized metadata automatically — the Apply button is gone.
-
-            **Small touches**
-
-            - Grouped LoRA families can be moved to another group as a whole.
-            - Long LoRA names wrap neatly in the tree view.
+            - New-card editors now keep local drafts, with a restore bar to bring them back.
+            - Draft state is saved and restored in the new prompt and LoRA dialogs.
+            - Multiple local drafts per shelf are supported; when the drafts shelf is off, one draft per shelf is kept.
+            - A drafts-only shelf view sits behind a setting, and the **New** button shows a quiet draft indicator.
 
             ---
 
