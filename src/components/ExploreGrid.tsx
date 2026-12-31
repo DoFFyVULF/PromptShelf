@@ -6,6 +6,12 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowUp, ImageOff, Images, Layers2, Layers, Network, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { isDetailMiddleClick } from "../lib/detailClick";
+import {
+  detailTitle,
+  openCardDetailWindow,
+  openLoraDetailWindow,
+} from "../lib/detailWindow";
 import { groupColorStyle } from "../lib/groupStyle";
 import { useLoraUpdate, useLoraUpdatesSummary } from "../lib/loraUpdates";
 import { useTintFlash } from "../lib/tintFlash";
@@ -311,6 +317,17 @@ function ExploreCardBase({
       draggable={!selectMode}
       onDragStartCapture={onDragStart}
       onDragEndCapture={() => setDragging(false)}
+      onMouseDown={(e) => {
+        if (isDetailMiddleClick(e, selectMode)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (!isDetailMiddleClick(e, selectMode)) return;
+        e.preventDefault();
+        void openCardDetailWindow(
+          card.id,
+          detailTitle(card.prompt, t("card.noPrompt")),
+        ).catch(() => undefined);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -559,6 +576,17 @@ function ExploreLoraCardBase({
       onDragStartCapture={onDragStart}
       onDragEndCapture={() => setDragging(false)}
       {...seal.bind}
+      onMouseDown={(e) => {
+        if (isDetailMiddleClick(e, selectMode)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (!isDetailMiddleClick(e, selectMode)) return;
+        e.preventDefault();
+        void openLoraDetailWindow(
+          lora.id,
+          lora.name.trim() || t("app.name"),
+        ).catch(() => undefined);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();

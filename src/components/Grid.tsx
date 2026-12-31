@@ -4,6 +4,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ImageOff, Images, Pin, Star } from "lucide-react";
 import { pluralCategory, useI18n } from "../i18n";
 import { assetUrl } from "../lib/api";
+import { isDetailMiddleClick } from "../lib/detailClick";
+import { detailTitle, openCardDetailWindow } from "../lib/detailWindow";
 import { groupColorStyle } from "../lib/groupStyle";
 import { useTintFlash } from "../lib/tintFlash";
 import { GRID_GAP, useEntranceWindow, useVirtualGrid, VirtualRow } from "../lib/virtualGrid";
@@ -129,6 +131,17 @@ function CardTileBase({
       draggable={!selectMode}
       onDragStartCapture={onDragStart}
       onDragEndCapture={() => setDragging(false)}
+      onMouseDown={(e) => {
+        if (isDetailMiddleClick(e, selectMode)) e.preventDefault();
+      }}
+      onAuxClick={(e) => {
+        if (!isDetailMiddleClick(e, selectMode)) return;
+        e.preventDefault();
+        void openCardDetailWindow(
+          card.id,
+          detailTitle(card.prompt, t("card.noPrompt")),
+        ).catch(() => undefined);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
