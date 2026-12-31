@@ -517,6 +517,49 @@ pub(crate) fn put_setting(conn: &Connection, key: &str, value: &str) -> Result<(
     Ok(())
 }
 
+/// Settings that belong to this installation and must not travel in a library
+/// archive: secrets and absolute machine-local paths.
+pub const PRIVATE_SETTINGS: &[&str] = &["civitai_api_key", "comfyui_models_dir"];
+
+/// Removes installation-private settings from a database snapshot.
+pub fn strip_private_settings(conn: &Connection) -> Result<(), String> {
+    for key in PRIVATE_SETTINGS {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [key])
+            .map_err(es)?;
+    }
+    Ok(())
+}
+
+/// Reads the current installation's private settings so an import can keep
+/// them instead of adopting the archive author's values.
+pub fn capture_private_settings(
+    conn: &Connection,
+) -> Result<Vec<(&'static str, Option<String>)>, String> {
+    let mut saved = Vec::with_capacity(PRIVATE_SETTINGS.len());
+    for key in PRIVATE_SETTINGS {
+        saved.push((*key, read_setting(conn, key)?));
+    }
+    Ok(saved)
+}
+
+/// Restores private settings after an import. Missing local values clear any
+/// value that came from an older archive.
+pub fn restore_private_settings(
+    conn: &Connection,
+    saved: &[(&'static str, Option<String>)],
+) -> Result<(), String> {
+    for (key, value) in saved {
+        match value {
+            Some(v) => put_setting(conn, key, v)?,
+            None => {
+                conn.execute("DELETE FROM settings WHERE key = ?1", [key])
+                    .map_err(es)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_settings(state: tauri::State<'_, crate::AppState>) -> Result<AppSettings, String> {
     let conn = open(&state.dir)?;
