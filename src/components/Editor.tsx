@@ -7,7 +7,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { modKey } from "../lib/platform";
 import { api, assetUrl } from "../lib/api";
-import type { AppSettings, CardDetail, DuplicateHit, ImageMetadata, LoraItem, MetaItem, PasteImageResult, StagedImage, TagCount } from "../lib/types";
+import type { AppSettings, CardDetail, DuplicateHit, ImageMetadata, LoraItem, MetaItem, PasteImageResult, StagedImage, TagCount, WorkflowInfo } from "../lib/types";
 import { Stars } from "./Stars";
 import { TagInput } from "./TagInput";
 import { useToast } from "./Toasts";
@@ -45,6 +45,7 @@ function discardDroppedDraftImages(dropped: AnyStoredDraft[]) {
 /** True when the file carried at least one generation field worth prefilling. */
 function hasImageMeta(m: ImageMetadata): boolean {
   return (
+    m.promptshelf != null ||
     m.prompt.trim() !== "" ||
     m.negative_prompt.trim() !== "" ||
     m.checkpoint.trim() !== "" ||
@@ -97,6 +98,11 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
   const [checkpoint, setCheckpoint] = useState(restored?.checkpoint ?? card?.checkpoint ?? "");
   // "Other metadata" from an import travels with the card; edited nowhere.
   const [meta, setMeta] = useState<MetaItem[]>(restored?.meta ?? card?.meta ?? []);
+  // Prompt variants, compact workflow summary and origin key restored from an
+  // exported PromptShelf PNG; travel with the card on save.
+  const [variants, setVariants] = useState<string[]>(restored?.variants ?? card?.variants ?? []);
+  const [workflow, setWorkflow] = useState<WorkflowInfo | null>(restored?.workflow ?? card?.workflow ?? null);
+  const [restoredSourceKey, setRestoredSourceKey] = useState<string | null>(restored?.sourceKey ?? null);
   // Generation metadata recognized in a dropped/picked image (new card only).
   const [recognized, setRecognized] = useState<ImageMetadata | null>(restored?.recognized ?? null);
   // Restored draft images were already accounted for; don't re-prefill over them.
@@ -125,10 +131,46 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
 
   // Latest generation fields, readable from async metadata callbacks without
   // refetching the whole effect chain.
-  const fieldsRef = useRef({ prompt, negativePrompt, loras, checkpoint, baseModel, meta });
-  fieldsRef.current = { prompt, negativePrompt, loras, checkpoint, baseModel, meta };
+  const fieldsRef = useRef({ prompt, negativePrompt, note, tags, rating, loras, author, checkpoint, baseModel, meta, variants, workflow });
+  fieldsRef.current = { prompt, negativePrompt, note, tags, rating, loras, author, checkpoint, baseModel, meta, variants, workflow };
 
   const applyRecognized = useCallback((m: ImageMetadata) => {
+    const saved = m.promptshelf;
+    if (saved) {
+      // Full PromptShelf card payload: restore every field, not just the
+      // generator-visible prompt/settings.
+      const next = {
+        prompt: saved.prompt,
+        negativePrompt: saved.negative_prompt,
+        note: saved.note,
+        tags: saved.tags,
+        rating: saved.rating,
+        loras: saved.loras,
+        author: saved.author ?? "",
+        checkpoint: saved.checkpoint ?? "",
+        baseModel: saved.base_model,
+        meta: saved.meta,
+        variants: saved.variants,
+        workflow: saved.workflow ?? null
+      };
+      setPrompt(next.prompt);
+      setNegativePrompt(next.negativePrompt);
+      setNote(next.note);
+      setTags(next.tags);
+      setRating(next.rating);
+      setLoras(next.loras);
+      setAuthor(next.author);
+      setCheckpoint(next.checkpoint);
+      setBaseModel(next.baseModel);
+      setMeta(next.meta);
+      setVariants(next.variants);
+      setWorkflow(next.workflow);
+      setRestoredSourceKey(saved.source_key ?? null);
+      setError(null);
+      fieldsRef.current = { ...fieldsRef.current, ...next };
+      toast(t("editor.restoredToast"), "info");
+      return;
+    }
     const keepPrompt = m.prompt.trim() === "";
     if (!keepPrompt) setPrompt(m.prompt);
     setNegativePrompt(m.negative_prompt);
@@ -138,6 +180,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     setMeta(m.meta);
     setError(null);
     fieldsRef.current = {
+      ...fieldsRef.current,
       prompt: keepPrompt ? fieldsRef.current.prompt : m.prompt,
       negativePrompt: m.negative_prompt,
       loras: m.loras,
@@ -145,7 +188,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       baseModel: m.base_model,
       meta: m.meta
     };
-  }, []);
+  }, [t, toast]);
 
   // New card: read generation metadata (ComfyUI / A1111) from each newly
   // staged image. When the form is still empty, prefill it right away; the
@@ -177,10 +220,16 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         const untouched =
           cur.prompt.trim() === "" &&
           cur.negativePrompt.trim() === "" &&
+          cur.note.trim() === "" &&
+          cur.tags.length === 0 &&
+          cur.rating === 0 &&
           cur.loras.length === 0 &&
+          cur.author.trim() === "" &&
           cur.checkpoint.trim() === "" &&
           cur.baseModel.trim() === "" &&
-          cur.meta.length === 0;
+          cur.meta.length === 0 &&
+          cur.variants.length === 0 &&
+          cur.workflow === null;
         if (untouched) applyRecognized(found);
       }
     })();
@@ -289,6 +338,8 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       baseModel.trim() !== "" ||
       checkpoint.trim() !== "" ||
       meta.length > 0 ||
+      variants.length > 0 ||
+      workflow !== null ||
       imagePaths.length > 0;
     if (!hasContent) return null;
     return {
@@ -302,6 +353,9 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       baseModel,
       checkpoint,
       meta,
+      variants,
+      workflow,
+      sourceKey: restoredSourceKey,
       recognized,
       images: imagePaths,
     };
@@ -317,6 +371,9 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     baseModel,
     checkpoint,
     meta,
+    variants,
+    workflow,
+    restoredSourceKey,
     recognized,
     imagePaths,
   ]);
@@ -367,6 +424,9 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
     setBaseModel("");
     setCheckpoint("");
     setMeta([]);
+    setVariants([]);
+    setWorkflow(null);
+    setRestoredSourceKey(null);
     setRecognized(null);
     setLoraDraft(null);
     setError(null);
@@ -812,7 +872,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
         dupProceedRef.current = false;
         const created = await api.createCard({
           prompt: prompt.trim(),
-          variants: [],
+          variants,
           negative_prompt: negativePrompt.trim(),
           note,
           rating,
@@ -823,7 +883,9 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
           author: author.trim() || null,
           checkpoint: checkpoint.trim() || null,
           base_model: baseModel.trim() || null,
-          meta
+          meta,
+          workflow,
+          source_key: restoredSourceKey
         });
         finalizeDraft();
         onSaved(created);
@@ -833,7 +895,7 @@ export function Editor({ card, staged, onStaged, settings, groupId, suggestions,
       toast(msg.includes("PROMPT_REQUIRED") ? t("toast.promptRequired") : t("toast.error"), "error");
       setSaving(false);
     }
-  }, [card, groupId, imagePaths, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, baseModel, checkpoint, meta, finalizeDraft]);
+  }, [card, groupId, imagePaths, loras, loraDraft, note, onSaved, prompt, negativePrompt, rating, removed, staged, t, tags, toast, author, baseModel, checkpoint, meta, variants, workflow, restoredSourceKey, finalizeDraft]);
 
   const existing = (card?.images ?? []).filter((i) => !removed.includes(i.id));
   const hasImages = existing.length > 0 || staged.length > 0 || pendingPaths.length > 0;

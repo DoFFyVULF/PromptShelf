@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { ImageMetadata, LoraItem, MetaItem } from "./types";
+import type { ImageMetadata, LoraItem, MetaItem, WorkflowInfo, WorkflowNode } from "./types";
 
 /**
  * In-progress "New card" / "New lora" forms, kept in localStorage until the
@@ -38,6 +38,12 @@ export interface PromptDraftData {
   baseModel: string;
   checkpoint: string;
   meta: MetaItem[];
+  /** Prompt variants from a restored PromptShelf PNG. */
+  variants: string[];
+  /** Compact workflow summary (the graph itself stays in the staged PNG). */
+  workflow: WorkflowInfo | null;
+  /** Origin fingerprint from a restored PromptShelf PNG. */
+  sourceKey: string | null;
   /** Generation metadata recognized in one of the staged images. */
   recognized: ImageMetadata | null;
   /** Staged temp files only — previews are re-derived on restore. */
@@ -98,7 +104,39 @@ function asMeta(v: unknown): MetaItem[] {
   return out;
 }
 
+function asWorkflowNode(v: unknown): WorkflowNode | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const name = asString(r.name);
+  if (!name) return null;
+  return { name, count: Math.max(0, Math.round(asNumber(r.count))) };
+}
+
+function asWorkflow(v: unknown): WorkflowInfo | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const engine = asString(r.engine);
+  const nodeCount = Math.max(0, Math.round(asNumber(r.node_count)));
+  const title = asString(r.title);
+  if (!engine && nodeCount === 0 && !title) return null;
+  return {
+    engine,
+    node_count: nodeCount,
+    link_count: Math.max(0, Math.round(asNumber(r.link_count))),
+    group_count: Math.max(0, Math.round(asNumber(r.group_count))),
+    node_types: Array.isArray(r.node_types)
+      ? r.node_types.map(asWorkflowNode).filter((n): n is WorkflowNode => n !== null)
+      : [],
+    image_id: asString(r.image_id),
+    title,
+    saved_file: typeof r.saved_file === "string" && r.saved_file ? r.saved_file : null,
+  };
+}
+
 function asImageMetadata(v: unknown): ImageMetadata | null {
+  // The lossless payload and the raw graph are deliberately left out of
+  // localStorage drafts: the staged PNG already carries them for the backend,
+  // and restored cards keep the summary in the dedicated draft fields.
   if (!v || typeof v !== "object") return null;
   const r = v as Record<string, unknown>;
   const out: ImageMetadata = {
@@ -134,6 +172,9 @@ function parsePromptDraft(raw: unknown): PromptDraftData | null {
     baseModel: asString(r.baseModel),
     checkpoint: asString(r.checkpoint),
     meta: asMeta(r.meta),
+    variants: asStringList(r.variants),
+    workflow: asWorkflow(r.workflow),
+    sourceKey: typeof r.sourceKey === "string" && r.sourceKey ? r.sourceKey : null,
     recognized: asImageMetadata(r.recognized),
     images: asStringList(r.images),
   };
