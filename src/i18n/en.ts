@@ -515,6 +515,8 @@ export const en = {
   "browse.mod.early.hint": "Include early-access versions",
   "browse.mod.metaOnly": "Metadata only",
   "browse.mod.metaOnly.hint": "Only images published with generation parameters",
+  "browse.mod.hideSaved": "Hide saved",
+  "browse.mod.hideSaved.hint": "Hide images already saved in PromptShelf",
   "browse.technique.trained": "Trained",
   "browse.technique.merge": "Merge",
 
@@ -716,6 +718,7 @@ export const en = {
   "browse.end": "You've reached the end",
   "browse.empty": "Nothing matched these filters",
   "browse.empty.hint": "Try another period or base model.",
+  "browse.empty.hideSaved": "Every matching image is already saved on your shelf. Turn off “Hide saved” to see them.",
   "browse.empty.searchImages": "No images match “{q}”",
   "browse.empty.searchModels": "No models match “{q}”",
   "browse.empty.searchHint": "Try a shorter phrase, or widen the selected filters.",

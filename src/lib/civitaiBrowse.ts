@@ -280,6 +280,9 @@ export interface BrowseImageQuery {
   /** "Metadata only" modifier: enforced locally in Rust, because the public
    *  API has no server-side equivalent (its `withMeta` only embeds meta). */
   meta_only?: boolean | null;
+  /** "Hide already saved" modifier: Rust drops images whose CivitAI origin
+   *  already exists on the local prompt shelf and refills across feed pages. */
+  hide_saved?: boolean | null;
   domain?: BrowseDomain;
 }
 

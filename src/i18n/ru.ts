@@ -515,6 +515,8 @@ export const ru: Record<DictKey, string> = {
   "browse.mod.early.hint": "Включать версии раннего доступа",
   "browse.mod.metaOnly": "Только с метаданными",
   "browse.mod.metaOnly.hint": "Только изображения с параметрами генерации",
+  "browse.mod.hideSaved": "Скрыть сохранённое",
+  "browse.mod.hideSaved.hint": "Скрывать изображения, уже сохранённые в PromptShelf",
   "browse.technique.trained": "Обученная",
   "browse.technique.merge": "Слияние",
 
@@ -716,6 +718,7 @@ export const ru: Record<DictKey, string> = {
   "browse.end": "Это всё",
   "browse.empty": "Ничего не найдено",
   "browse.empty.hint": "Попробуйте другой период или базовую модель.",
+  "browse.empty.hideSaved": "Все подходящие изображения уже сохранены на полке. Отключите «Скрыть сохранённое», чтобы увидеть их.",
   "browse.empty.searchImages": "Нет изображений по запросу «{q}»",
   "browse.empty.searchModels": "Нет моделей по запросу «{q}»",
   "browse.empty.searchHint": "Попробуйте более короткую фразу или ослабьте выбранные фильтры.",

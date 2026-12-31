@@ -130,6 +130,7 @@ const IMAGE_DEFAULTS = {
   media: "",
   nsfw: "None",
   metaOnly: false,
+  hideSaved: false,
   query: "",
 };
 const MODEL_DEFAULTS = {
@@ -155,6 +156,7 @@ type ImageFilters = {
   media: string;
   nsfw: string;
   metaOnly: boolean;
+  hideSaved: boolean;
   query: string;
 };
 type ModelFilters = {
@@ -224,6 +226,7 @@ function readBrowseFilters(): BrowseFilterState {
         media: stringOr(images.media, IMAGE_DEFAULTS.media),
         nsfw: enumOr(images.nsfw, NSFW_LEVELS, IMAGE_DEFAULTS.nsfw),
         metaOnly: boolOr(images.metaOnly, IMAGE_DEFAULTS.metaOnly),
+        hideSaved: boolOr(images.hideSaved, IMAGE_DEFAULTS.hideSaved),
         query: stringOr(images.query, IMAGE_DEFAULTS.query),
       },
       models: {
@@ -822,6 +825,9 @@ export function CivitaiBrowser({
   const [imageMetaOnly, setImageMetaOnly] = useState(
     initialFilters.images.metaOnly,
   );
+  const [imageHideSaved, setImageHideSaved] = useState(
+    initialFilters.images.hideSaved,
+  );
   const [imageQuery, setImageQuery] = useState(initialFilters.images.query);
   // Seed the debounced value too, so the first request already carries a
   // restored search instead of flashing the unfiltered wall.
@@ -868,6 +874,11 @@ export function CivitaiBrowser({
   // closing it returns to the model exactly where the user left off.
   const [openedImage, setOpenedImage] = useState<BrowseImage | null>(null);
   const [addStates, setAddStates] = useState<Record<string, BrowseAddState>>({});
+  // Images saved during this visit, so "Hide already saved" drops their tile
+  // from the wall immediately without waiting for a feed refetch.
+  const [recentlySaved, setRecentlySaved] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // A tag handed over from a model card stacked over Explore re-filters the
@@ -938,6 +949,7 @@ export function CivitaiBrowser({
         media: imageMedia,
         nsfw: imageNsfw,
         metaOnly: imageMetaOnly,
+        hideSaved: imageHideSaved,
         query: imageQuery,
       },
       models: {
@@ -963,6 +975,7 @@ export function CivitaiBrowser({
     imageMedia,
     imageNsfw,
     imageMetaOnly,
+    imageHideSaved,
     imageQuery,
     modelSort,
     modelPeriod,
@@ -1007,6 +1020,7 @@ export function CivitaiBrowser({
         media_type: imageMedia || null,
         query: debouncedImageQuery.trim() || null,
         meta_only: imageMetaOnly || null,
+        hide_saved: imageHideSaved || null,
         domain,
       }),
     [
@@ -1018,6 +1032,7 @@ export function CivitaiBrowser({
       imageMedia,
       debouncedImageQuery,
       imageMetaOnly,
+      imageHideSaved,
       domain,
     ],
   );
@@ -1069,6 +1084,7 @@ export function CivitaiBrowser({
       if (clear) {
         setImages([]);
         setModels([]);
+        setRecentlySaved(new Set<number>());
       }
       try {
         if (tab === "images") {
@@ -1188,6 +1204,14 @@ export function CivitaiBrowser({
           ? "inShelf"
           : "idle";
     setAdd(kind, id, next);
+    if (kind === "images" && (outcome === "added" || outcome === "duplicate")) {
+      setRecentlySaved((prev) => {
+        if (prev.has(id)) return prev;
+        const updated = new Set(prev);
+        updated.add(id);
+        return updated;
+      });
+    }
     if (outcome === "added") {
       toast(kind === "images" ? t("browse.toast.added") : t("browse.toast.addedLora"));
     } else if (outcome === "duplicate") {
@@ -1369,6 +1393,7 @@ export function CivitaiBrowser({
     imageMedia !== IMAGE_DEFAULTS.media ||
     imageNsfw !== IMAGE_DEFAULTS.nsfw ||
     imageMetaOnly !== IMAGE_DEFAULTS.metaOnly ||
+    imageHideSaved !== IMAGE_DEFAULTS.hideSaved ||
     imageQuery.trim() !== "";
   const modelDirty =
     modelSort !== MODEL_DEFAULTS.sort ||
@@ -1392,6 +1417,7 @@ export function CivitaiBrowser({
       setImageMedia(IMAGE_DEFAULTS.media);
       setImageNsfw(IMAGE_DEFAULTS.nsfw);
       setImageMetaOnly(IMAGE_DEFAULTS.metaOnly);
+      setImageHideSaved(IMAGE_DEFAULTS.hideSaved);
       setImageQuery(IMAGE_DEFAULTS.query);
     } else {
       setModelSort(MODEL_DEFAULTS.sort);
@@ -1455,7 +1481,14 @@ export function CivitaiBrowser({
     })),
   ];
 
-  const count = tab === "images" ? images.length : models.length;
+  const visibleImages = useMemo(
+    () =>
+      imageHideSaved
+        ? images.filter((item) => !recentlySaved.has(item.id))
+        : images,
+    [images, imageHideSaved, recentlySaved],
+  );
+  const count = tab === "images" ? visibleImages.length : models.length;
   const countLabel =
     tab === "images"
       ? t("browse.count.images", { n: `${count}${cursor ? "+" : ""}` })
@@ -1478,6 +1511,7 @@ export function CivitaiBrowser({
           platform: false,
           early: false,
           metaOnly: imageMetaOnly,
+          hideSaved: imageHideSaved,
         }
       : {
           sort: modelSort,
@@ -1492,6 +1526,7 @@ export function CivitaiBrowser({
           platform: modelPlatform,
           early: modelEarly,
           metaOnly: false,
+          hideSaved: false,
         };
 
   const filterOptions: BrowseFilterOptions = {
@@ -1527,6 +1562,9 @@ export function CivitaiBrowser({
           break;
         case "metaOnly":
           setImageMetaOnly(Boolean(value));
+          break;
+        case "hideSaved":
+          setImageHideSaved(Boolean(value));
           break;
         default:
           break;
@@ -1579,6 +1617,7 @@ export function CivitaiBrowser({
           imageNsfw !== IMAGE_DEFAULTS.nsfw,
           imageMedia !== "",
           imageMetaOnly,
+          imageHideSaved,
           imageQuery.trim() !== "",
         ].filter(Boolean).length
       : [
@@ -1598,9 +1637,9 @@ export function CivitaiBrowser({
   const targets = useMemo<BrowseTarget[]>(
     () =>
       tab === "images"
-        ? images.map((item) => ({ kind: "image" as const, item }))
+        ? visibleImages.map((item) => ({ kind: "image" as const, item }))
         : models.map((item) => ({ kind: "model" as const, item })),
-    [tab, images, models],
+    [tab, visibleImages, models],
   );
 
   const wallColumns = useMemo(
@@ -1862,7 +1901,9 @@ export function CivitaiBrowser({
               <p className="max-w-[340px] text-[12.5px] text-muted">
                 {activeQuery
                   ? t("browse.empty.searchHint")
-                  : t("browse.empty.hint")}
+                  : tab === "images" && imageHideSaved
+                    ? t("browse.empty.hideSaved")
+                    : t("browse.empty.hint")}
               </p>
               <button
                 type="button"

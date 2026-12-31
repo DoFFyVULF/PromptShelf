@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Check,
+  EyeOff,
   Factory,
   FileJson,
   Images,
@@ -32,7 +33,8 @@ export type BrowseFilterKey =
   | "generation"
   | "platform"
   | "early"
-  | "metaOnly";
+  | "metaOnly"
+  | "hideSaved";
 
 export interface BrowseFilterValues {
   sort: string;
@@ -48,6 +50,8 @@ export interface BrowseFilterValues {
   early: boolean;
   /** Images-tab "Metadata only" modifier; always false on the models tab. */
   metaOnly: boolean;
+  /** Images-tab "Hide already saved" modifier; always false on the models tab. */
+  hideSaved: boolean;
 }
 
 export interface BrowseFilterOptions {
@@ -531,14 +535,24 @@ export function BrowseFilterSheet({
                   <Section title={t("browse.filter.modifiers")}>
                     <div className="flex flex-wrap gap-1.5">
                       {tab === "images" ? (
-                        <Chip
-                          active={values.metaOnly}
-                          onClick={() => onChange("metaOnly", !values.metaOnly)}
-                          icon={<FileJson size={12} />}
-                          title={t("browse.mod.metaOnly.hint")}
-                        >
-                          {t("browse.mod.metaOnly")}
-                        </Chip>
+                        <>
+                          <Chip
+                            active={values.metaOnly}
+                            onClick={() => onChange("metaOnly", !values.metaOnly)}
+                            icon={<FileJson size={12} />}
+                            title={t("browse.mod.metaOnly.hint")}
+                          >
+                            {t("browse.mod.metaOnly")}
+                          </Chip>
+                          <Chip
+                            active={values.hideSaved}
+                            onClick={() => onChange("hideSaved", !values.hideSaved)}
+                            icon={<EyeOff size={12} />}
+                            title={t("browse.mod.hideSaved.hint")}
+                          >
+                            {t("browse.mod.hideSaved")}
+                          </Chip>
+                        </>
                       ) : (
                         <>
                           <Chip
