@@ -1870,15 +1870,13 @@ fn semantic_images_once(
 
 fn semantic_images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     let hide_saved = q.hide_saved.unwrap_or(false);
-    let meta_only = q.meta_only.unwrap_or(false);
-    if !hide_saved && !meta_only {
+    // Only "Hide already saved" refills across searches: semantic search is
+    // rate-limited and each extra page costs another search call. "Metadata
+    // only" keeps its single request and returns whatever survived.
+    if !hide_saved {
         return semantic_images_once(dir, q, &HashSet::new());
     }
-    let saved = if hide_saved {
-        saved_image_ids(dir).unwrap_or_default()
-    } else {
-        HashSet::new()
-    };
+    let saved = saved_image_ids(dir).unwrap_or_default();
     let limit = q.limit.unwrap_or(IMAGE_LIMIT).clamp(1, 100) as usize;
     let target = (limit / 2).max(1);
     let mut query = q.clone();
@@ -1942,7 +1940,10 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     } else {
         HashSet::new()
     };
-    let api_limit = if meta_only { 100 } else { limit };
+    // Without hide_saved, "Metadata only" keeps its one oversized request
+    // (100 rows) instead of paying for several paged requests. With
+    // hide_saved, pages stay at the normal size and the loop below refills.
+    let api_limit = if meta_only && !hide_saved { 100 } else { limit };
     let mut params = vec![format!("limit={api_limit}"), "withMeta=true".to_string()];
     param(&mut params, "sort", q.sort.as_deref());
     param(&mut params, "period", q.period.as_deref());
@@ -1974,12 +1975,12 @@ fn images_page(dir: &Path, q: &ImageQuery) -> Result<BrowseImagePage, String> {
     param(&mut params, "username", q.username.as_deref());
     model_version_filter(&mut params, q.model_version_id);
 
-    // A locally thinned page can come back sparse (or empty) when many saved
-    // rows sit on top of the feed. Keep walking cursors only while the page is
-    // thin, capped so a pathological filter cannot spam Civitai.
-    let thinned = meta_only || hide_saved;
+    // A page thinned by "Hide already saved" can come back sparse (or empty)
+    // when many saved rows sit on top of the feed. Keep walking cursors only
+    // while the page is thin, capped so a pathological filter cannot spam
+    // Civitai. "Metadata only" alone stays a single oversized request.
     let target = (limit as usize / 2).max(1);
-    let max_attempts = if thinned { MAX_FILL_PAGES } else { 1 };
+    let max_attempts = if hide_saved { MAX_FILL_PAGES } else { 1 };
     let agent = agent(domain);
     let key = api_key(dir);
     let mut cursor = q.cursor.clone();
