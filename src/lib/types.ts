@@ -262,9 +262,39 @@ export interface PasteImageResult {
   height: number;
 }
 
-/** Generation metadata found inside an image file (ComfyUI / A1111). */
+/** Lossless PromptShelf card payload embedded in an exported PNG. */
+export interface PromptCardFile {
+  version: number;
+  prompt: string;
+  variants: string[];
+  negative_prompt: string;
+  note: string;
+  rating: number;
+  tags: string[];
+  loras: LoraItem[];
+  author: string | null;
+  checkpoint: string | null;
+  base_model: string;
+  meta: MetaItem[];
+  workflow: WorkflowInfo | null;
+  source_key: string | null;
+  exported_at: string;
+}
+
+/** Result of exporting one card as a portable PNG. */
+export interface ExportCardResult {
+  path: string;
+  /** The card carries a ComfyUI workflow summary. */
+  workflow_expected: boolean;
+  /** The full graph made it into the PNG. */
+  workflow_embedded: boolean;
+  /** Why the graph is missing even though the card has a workflow. */
+  workflow_error?: string | null;
+}
+
+/** Generation metadata found inside an image file (ComfyUI / A1111 / PromptShelf). */
 export interface ImageMetadata {
-  /** "ComfyUI" or "A1111". */
+  /** "ComfyUI", "A1111" or "PromptShelf". */
   engine: string;
   prompt: string;
   negative_prompt: string;
@@ -272,6 +302,10 @@ export interface ImageMetadata {
   base_model: string;
   loras: LoraItem[];
   meta: MetaItem[];
+  /** Full card payload when the file was exported by PromptShelf. */
+  promptshelf?: PromptCardFile | null;
+  /** ComfyUI graph JSON embedded next to a PromptShelf payload. */
+  workflow_graph?: string | null;
 }
 
 export interface CivitaiImport {

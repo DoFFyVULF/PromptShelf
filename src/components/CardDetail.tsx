@@ -24,7 +24,7 @@ import {
   ListTree,
   SquareArrowOutUpRight
 } from "lucide-react";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { api, assetUrl } from "../lib/api";
 import { modKey } from "../lib/platform";
@@ -83,6 +83,20 @@ function loraShape(lora: LoraItem): string {
   let h = 0;
   for (let i = 0; i < lora.name.length; i++) h = (h * 31 + lora.name.charCodeAt(i)) >>> 0;
   return LORA_SHAPES[h % LORA_SHAPES.length];
+}
+
+/** Desktop-file-name base for an exported card: checkpoint first, then the
+ *  opening words of the prompt, with reserved characters stripped. */
+function exportFileName(card: CardDetailType): string {
+  const raw = (card.checkpoint ?? "").trim() || card.prompt.trim().split(/\s+/)[0] || "";
+  const clean = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/^\.+|\.+$/g, "")
+    .slice(0, 48)
+    .replace(/[-.]+$/g, "");
+  return `${clean || "promptshelf-card"}.png`;
 }
 
 /** Sequential assignment to left/right branches in strength order — never
@@ -165,6 +179,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
   /** Dialog panel the lora bubble is confined to. */
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [workflowSaving, setWorkflowSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const promptPages = [card.prompt, ...card.variants];
   const storedPrompt = promptPages[Math.min(promptIdx, promptPages.length - 1)] ?? "";
@@ -239,6 +254,7 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
     setCopiedAllLoras(false);
     setWorkflowMenu(null);
     setWorkflowSaving(false);
+    setExporting(false);
     setEditing(false);
     setSaving(false);
     setPrompt(card.prompt);
@@ -517,6 +533,31 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
       setWorkflowSaving(false);
     }
   }, [card.id, card.workflow, refresh, t, toast]);
+
+  const exportCardPng = useCallback(async () => {
+    if (exporting) return;
+    try {
+      const path = await saveFileDialog({
+        title: t("detail.export.dialogTitle"),
+        defaultPath: exportFileName(card),
+        filters: [{ name: "PNG", extensions: ["png"] }]
+      });
+      if (!path) return;
+      setExporting(true);
+      const res = await api.exportCardPng(card.id, path);
+      if (res.workflow_embedded) {
+        toast(t("detail.export.doneWorkflow"));
+      } else if (res.workflow_expected && res.workflow_error) {
+        toast(t("detail.export.doneNoWorkflow"), "info");
+      } else {
+        toast(t("detail.export.done"));
+      }
+    } catch {
+      toast(t("toast.error"), "error");
+    } finally {
+      setExporting(false);
+    }
+  }, [card, exporting, t, toast]);
 
   const deleteImage = useCallback(
     async (img: ImageInfo) => {
@@ -1219,9 +1260,9 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                   </section>
                 )}
 
-                {(card.meta?.length ?? 0) > 0 && (
-                  <section>
-                    <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("detail.other")}</p>
+                <section>
+                  <p className="text-[10.5px] font-semibold tracking-[0.07em] text-faint uppercase select-none">{t("detail.other")}</p>
+                  {(card.meta?.length ?? 0) > 0 && (
                     <div className="mt-2 rounded-xl bg-parchment px-4 py-3 text-[12.5px]">
                       {card.meta.map((row) => (
                         <div key={row.k} className="flex gap-3 py-[1.5px]">
@@ -1230,8 +1271,25 @@ export function CardDetail({ card, pinned, onTogglePin, promptIdx, onPromptIdxCh
                         </div>
                       ))}
                     </div>
-                  </section>
-                )}
+                  )}
+                  <div className="mt-2.5 flex items-center justify-between gap-3">
+                    <span className="min-w-0 text-[11px] leading-snug text-faint">{t("detail.export.hint")}</span>
+                    <button
+                      type="button"
+                      onClick={() => void exportCardPng()}
+                      disabled={exporting}
+                      title={t("detail.export.dialogTitle")}
+                      className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-card pr-2.5 pl-2 text-[11.5px] font-medium text-ink transition-colors hover:border-line-hover disabled:cursor-default disabled:opacity-60"
+                    >
+                      {exporting ? (
+                        <Loader2 size={12.5} className="spin" />
+                      ) : (
+                        <Download size={12.5} className="text-muted" />
+                      )}
+                      <span>{exporting ? t("detail.export.busy") : t("detail.export")}</span>
+                    </button>
+                  </div>
+                </section>
 
                 {card.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">

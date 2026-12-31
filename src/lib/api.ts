@@ -6,6 +6,7 @@ import type {
   CivitaiImport,
   CivitaiLoraImport,
   DuplicateHit,
+  ExportCardResult,
   GroupInfo,
   ImageInfo,
   ImageMetadata,
@@ -58,6 +59,9 @@ export const api = {
   createCard: (input: NewCardInput) => invoke<CardDetail>("create_card", { input }),
   updateCard: (input: UpdateCardInput) => invoke<void>("update_card", { input }),
   deleteCard: (id: string) => invoke<void>("delete_card", { id }),
+  /** Exports a card as a portable PNG with generator + PromptShelf metadata. */
+  exportCardPng: (id: string, path: string) =>
+    invoke<ExportCardResult>("export_card_png", { id, path }),
 
   addCardImage: (card: string, path: string) => invoke<void>("add_card_image", { card, path }),
   deleteCardImage: (id: string) => invoke<void>("delete_card_image", { id }),
