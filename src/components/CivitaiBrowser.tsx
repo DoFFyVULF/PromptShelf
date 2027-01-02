@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { animate, utils } from "animejs";
+import type { JSAnimation } from "animejs";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
@@ -317,12 +327,6 @@ function mergeById<T extends { id: number }>(prev: T[], next: T[]): T[] {
   return [...prev, ...next.filter((x) => !seen.has(x.id))];
 }
 
-function aspectOf(width: number, height: number): string {
-  const ratio =
-    width > 0 && height > 0 ? Math.min(1.9, Math.max(0.55, width / height)) : 0.8;
-  return `${ratio}`;
-}
-
 // ---------------------------------------------------------------- tiles
 
 function TileAddButton({
@@ -403,8 +407,7 @@ function ImageTile({
         ease: EASE,
         delay: Math.min(index, 14) * 0.028,
       }}
-      style={{ aspectRatio: aspectOf(image.width, image.height) }}
-      className="group relative mb-3 break-inside-avoid overflow-hidden rounded-[14px] bg-card"
+      className="group relative h-full min-h-0 w-full overflow-hidden rounded-[14px] bg-card"
     >
       <button
         type="button"
@@ -582,13 +585,7 @@ function ModelTile({
         ease: EASE,
         delay: Math.min(index, 14) * 0.028,
       }}
-      style={{
-        aspectRatio: aspectOf(
-          model.cover_width || 3,
-          model.cover_height || 4,
-        ),
-      }}
-      className="group relative mb-3 break-inside-avoid overflow-hidden rounded-[14px] bg-card"
+      className="group relative h-full min-h-0 w-full overflow-hidden rounded-[14px] bg-card"
     >
       <button
         type="button"
@@ -677,45 +674,219 @@ function SkeletonWall() {
   );
 }
 
-/** Keeps a masonry wall stable while pages stream in: CSS columns re-balance
- *  every item on each append, which makes the whole gallery jump. Placing each
- *  new tile in the shortest column appends without moving earlier ones. */
-function distributeColumns<T>(
-  items: T[],
-  count: number,
-  ratioOf: (item: T) => number,
-): { item: T; index: number }[][] {
-  const columns = Array.from({ length: count }, () => [] as { item: T; index: number }[]);
-  const heights = new Array<number>(count).fill(0);
-  items.forEach((item, index) => {
-    let at = 0;
-    for (let i = 1; i < count; i += 1) {
-      if (heights[i] < heights[at] - 1e-6) at = i;
+const WALL_GAP = 12;
+
+interface WallTile {
+  key: string;
+  target: BrowseTarget;
+  index: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function wallItemKey(target: BrowseTarget): string {
+  return `${target.kind}:${target.item.id}`;
+}
+
+/** Aspect ratio shared by the tile and the masonry calculator. */
+function wallRatio(target: BrowseTarget): number {
+  const ratio =
+    target.kind === "image"
+      ? target.item.width > 0 && target.item.height > 0
+        ? target.item.width / target.item.height
+        : 0.8
+      : (target.item.cover_width || 3) / (target.item.cover_height || 4);
+  return Math.max(0.55, Math.min(1.9, ratio || 0.8));
+}
+
+/** Absolute masonry: each item keeps its column for life, so appending pages
+ *  or removing one saved tile only slides the tiles below it — nothing crosses
+ *  columns and no DOM node gets remounted (which would reload its photo). */
+function layoutWall(
+  targets: BrowseTarget[],
+  columns: number,
+  width: number,
+  columnOf: Map<string, number>,
+): { tiles: WallTile[]; height: number } {
+  if (columns <= 0 || width <= 0) return { tiles: [], height: 0 };
+  const columnWidth = (width - (columns - 1) * WALL_GAP) / columns;
+  const heights = new Array<number>(columns).fill(0);
+  const tiles: WallTile[] = [];
+  const seen = new Set<string>();
+  targets.forEach((target, index) => {
+    const key = wallItemKey(target);
+    seen.add(key);
+    let at = columnOf.get(key);
+    if (at === undefined || at < 0 || at >= columns) {
+      at = 0;
+      for (let c = 1; c < columns; c += 1) {
+        if (heights[c] < heights[at] - 0.5) at = c;
+      }
+      columnOf.set(key, at);
     }
-    columns[at].push({ item, index });
-    const ratio = Math.max(0.45, Math.min(2, ratioOf(item) || 0.8));
-    heights[at] += 1 / ratio + 0.09;
+    const height = columnWidth / wallRatio(target);
+    tiles.push({
+      key,
+      target,
+      index,
+      left: at * (columnWidth + WALL_GAP),
+      top: heights[at],
+      width: columnWidth,
+      height,
+    });
+    heights[at] += height + WALL_GAP;
   });
-  return columns;
+  for (const key of [...columnOf.keys()]) {
+    if (!seen.has(key)) columnOf.delete(key);
+  }
+  return {
+    tiles,
+    height: heights.length ? Math.max(0, Math.max(...heights) - WALL_GAP) : 0,
+  };
 }
 
 /** Tailwind's md/xl/2xl breakpoints, measured on the wall itself so the
  *  scrollbar and page padding can't push it into the wrong column count. */
 function useWallColumns() {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const [count, setCount] = useState(4);
-  useEffect(() => {
+  const [metrics, setMetrics] = useState({ count: 4, width: 0 });
+  useLayoutEffect(() => {
     if (!el) return;
     const measure = () => {
-      const w = el.clientWidth;
-      setCount(w >= 1536 ? 5 : w >= 1280 ? 4 : w >= 768 ? 3 : 2);
+      const width = el.clientWidth;
+      const count = width >= 1536 ? 5 : width >= 1280 ? 4 : width >= 768 ? 3 : 2;
+      setMetrics((prev) =>
+        prev.count === count && prev.width === width
+          ? prev
+          : { count, width },
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [el]);
-  return { setEl, count };
+  return { setEl, ...metrics };
+}
+
+/** One absolutely placed tile. Anime.js owns its box after mount: when the
+ *  masonry reflows, the cell tweens from its painted box to the new one while
+ *  the photo inside stays mounted and loaded. Interruptions resume from the
+ *  painted position instead of snapping; reduced motion sets the box directly. */
+function WallCell({
+  left,
+  top,
+  width,
+  height,
+  reduce,
+  exiting = false,
+  onExited,
+  children,
+}: {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  reduce: boolean;
+  exiting?: boolean;
+  onExited?: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const animRef = useRef<JSAnimation | null>(null);
+  const pausedRef = useRef<JSAnimation[]>([]);
+  const targetRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const onExitedRef = useRef(onExited);
+  onExitedRef.current = onExited;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const prev = targetRef.current;
+    targetRef.current = { left, top, width, height };
+    if (!prev) {
+      utils.set(el, { left, top, width, height });
+      return;
+    }
+    if (
+      prev.left === left &&
+      prev.top === top &&
+      prev.width === width &&
+      prev.height === height
+    ) {
+      return;
+    }
+    if (animRef.current) {
+      animRef.current.pause();
+      pausedRef.current.push(animRef.current);
+      animRef.current = null;
+    }
+    if (reduce) {
+      for (const anim of pausedRef.current) anim.revert();
+      pausedRef.current = [];
+      utils.set(el, { left, top, width, height });
+      return;
+    }
+    const cs = getComputedStyle(el);
+    const px = (raw: string, fallback: number) => {
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    animRef.current = animate(el, {
+      left: [px(cs.left, prev.left), left],
+      top: [px(cs.top, prev.top), top],
+      width: [px(cs.width, prev.width), width],
+      height: [px(cs.height, prev.height), height],
+      duration: 340,
+      ease: "out(3)",
+    });
+  }, [left, top, width, height, reduce]);
+
+  useEffect(() => {
+    if (!exiting) return;
+    const el = ref.current;
+    if (!el) return;
+    if (reduce) {
+      onExitedRef.current?.();
+      return;
+    }
+    const anim = animate(el, {
+      opacity: [1, 0],
+      scale: [1, 0.955],
+      duration: 230,
+      ease: "in(2)",
+      onComplete: () => onExitedRef.current?.(),
+    });
+    return () => {
+      anim.revert();
+    };
+  }, [exiting, reduce]);
+
+  useEffect(
+    () => () => {
+      animRef.current?.revert();
+      animRef.current = null;
+      for (const anim of pausedRef.current) anim.revert();
+      pausedRef.current = [];
+    },
+    [],
+  );
+
+  return (
+    <div
+      ref={ref}
+      className={`absolute ${exiting ? "pointer-events-none z-10" : ""}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** The toolbar search pill. Shared by both tabs so the Images wall gets the
@@ -879,6 +1050,8 @@ export function CivitaiBrowser({
   const [recentlySaved, setRecentlySaved] = useState<Set<number>>(
     () => new Set(),
   );
+  // A saved tile stays mounted while its cell fades out, then leaves the DOM.
+  const [leaving, setLeaving] = useState<WallTile[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // A tag handed over from a model card stacked over Explore re-filters the
@@ -903,6 +1076,14 @@ export function CivitaiBrowser({
   useSmoothScroll(scrollRef);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const wall = useWallColumns();
+  const columnOfRef = useRef<{
+    columns: number;
+    map: Map<string, number>;
+  }>({ columns: 0, map: new Map() });
+  const wallLayoutRef = useRef<{ tiles: WallTile[]; height: number }>({
+    tiles: [],
+    height: 0,
+  });
 
   // ------------------------------------------------------------ account
 
@@ -1085,6 +1266,7 @@ export function CivitaiBrowser({
         setImages([]);
         setModels([]);
         setRecentlySaved(new Set<number>());
+        setLeaving([]);
       }
       try {
         if (tab === "images") {
@@ -1180,6 +1362,10 @@ export function CivitaiBrowser({
     setAddStates((prev) => ({ ...prev, [`${kind}:${id}`]: state }));
   };
 
+  const finishLeaving = useCallback((key: string) => {
+    setLeaving((prev) => prev.filter((tile) => tile.key !== key));
+  }, []);
+
   const add = async (
     kind: Tab,
     id: number,
@@ -1205,6 +1391,18 @@ export function CivitaiBrowser({
           : "idle";
     setAdd(kind, id, next);
     if (kind === "images" && (outcome === "added" || outcome === "duplicate")) {
+      if (imageHideSaved && !reduce) {
+        const tile = wallLayoutRef.current.tiles.find(
+          (item) => item.key === `image:${id}`,
+        );
+        if (tile) {
+          setLeaving((prev) =>
+            prev.some((item) => item.key === tile.key)
+              ? prev
+              : [...prev, tile],
+          );
+        }
+      }
       setRecentlySaved((prev) => {
         if (prev.has(id)) return prev;
         const updated = new Set(prev);
@@ -1642,17 +1840,17 @@ export function CivitaiBrowser({
     [tab, visibleImages, models],
   );
 
-  const wallColumns = useMemo(
-    () =>
-      distributeColumns(targets, wall.count, (target) =>
-        target.kind === "image"
-          ? target.item.width > 0 && target.item.height > 0
-            ? target.item.width / target.item.height
-            : 0.8
-          : (target.item.cover_width || 3) / (target.item.cover_height || 4),
-      ),
-    [targets, wall.count],
-  );
+  const wallLayout = useMemo(() => {
+    const store = columnOfRef.current;
+    if (store.columns !== wall.count) {
+      store.columns = wall.count;
+      store.map = new Map();
+    }
+    return layoutWall(targets, wall.count, wall.width, store.map);
+  }, [targets, wall.count, wall.width]);
+  useLayoutEffect(() => {
+    wallLayoutRef.current = wallLayout;
+  }, [wallLayout]);
 
   const errorText =
     error === "auth"
@@ -1676,6 +1874,41 @@ export function CivitaiBrowser({
         selected.item.id,
       )
     : "idle";
+
+  const renderWallTile = (tile: WallTile) => {
+    const target = tile.target;
+    return target.kind === "image" ? (
+      <ImageTile
+        image={target.item}
+        index={tile.index}
+        addState={addStateOf("images", target.item.id)}
+        myReaction={reactions[`image:${target.item.id}`] ?? null}
+        heartDelta={heartDeltas[`image:${target.item.id}`] ?? 0}
+        reacting={Boolean(reactionBusy[`image:${target.item.id}`])}
+        onOpen={() => setSelectedId(target.item.id)}
+        onAdd={() =>
+          void add("images", target.item.id, () =>
+            onAddImage(target.item.id, domain),
+          )
+        }
+        onReact={(reaction) =>
+          void react("image", target.item.id, reaction)
+        }
+      />
+    ) : (
+      <ModelTile
+        model={target.item}
+        index={tile.index}
+        addState={addStateOf("models", target.item.id)}
+        onOpen={() => setSelectedId(target.item.id)}
+        onAdd={() =>
+          void add("models", target.item.id, () =>
+            onAddModel(target.item.id, target.item.version_id, domain),
+          )
+        }
+      />
+    );
+  };
 
   // ------------------------------------------------------------ render
 
@@ -1883,7 +2116,7 @@ export function CivitaiBrowser({
             </div>
           ) : loading && count === 0 ? (
             <SkeletonWall />
-          ) : count === 0 ? (
+          ) : count === 0 && leaving.length === 0 ? (
             <div className="flex min-h-[52vh] flex-col items-center justify-center gap-2.5 text-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-full border border-hairline bg-card text-faint">
                 {tab === "images" ? <Images size={20} /> : <Boxes size={20} />}
@@ -1916,53 +2149,37 @@ export function CivitaiBrowser({
             </div>
           ) : (
             <>
-              <div ref={wall.setEl} className="flex items-start gap-3">
-                {wallColumns.map((column, ci) => (
-                  <div key={ci} className="flex min-w-0 flex-1 flex-col">
-                    {column.map(({ item: target, index }) =>
-                      target.kind === "image" ? (
-                        <ImageTile
-                          key={target.item.id}
-                          image={target.item}
-                          index={index}
-                          addState={addStateOf("images", target.item.id)}
-                          myReaction={
-                            reactions[`image:${target.item.id}`] ?? null
-                          }
-                          heartDelta={heartDeltas[`image:${target.item.id}`] ?? 0}
-                          reacting={Boolean(
-                            reactionBusy[`image:${target.item.id}`],
-                          )}
-                          onOpen={() => setSelectedId(target.item.id)}
-                          onAdd={() =>
-                            void add("images", target.item.id, () =>
-                              onAddImage(target.item.id, domain),
-                            )
-                          }
-                          onReact={(reaction) =>
-                            void react("image", target.item.id, reaction)
-                          }
-                        />
-                      ) : (
-                        <ModelTile
-                          key={target.item.id}
-                          model={target.item}
-                          index={index}
-                          addState={addStateOf("models", target.item.id)}
-                          onOpen={() => setSelectedId(target.item.id)}
-                          onAdd={() =>
-                            void add("models", target.item.id, () =>
-                              onAddModel(
-                                target.item.id,
-                                target.item.version_id,
-                                domain,
-                              ),
-                            )
-                          }
-                        />
-                      ),
-                    )}
-                  </div>
+              <div
+                ref={wall.setEl}
+                className="relative"
+                style={{
+                  height: Math.max(
+                    wallLayout.height,
+                    ...leaving.map((tile) => tile.top + tile.height),
+                  ),
+                }}
+              >
+                {[
+                  ...wallLayout.tiles.map((tile) => ({
+                    tile,
+                    exiting: false,
+                  })),
+                  ...leaving.map((tile) => ({ tile, exiting: true })),
+                ].map(({ tile, exiting }) => (
+                  <WallCell
+                    key={tile.key}
+                    left={tile.left}
+                    top={tile.top}
+                    width={tile.width}
+                    height={tile.height}
+                    reduce={reduce}
+                    exiting={exiting}
+                    onExited={
+                      exiting ? () => finishLeaving(tile.key) : undefined
+                    }
+                  >
+                    {renderWallTile(tile)}
+                  </WallCell>
                 ))}
               </div>
 
