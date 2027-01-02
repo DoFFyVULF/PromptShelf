@@ -584,10 +584,14 @@ function Shell() {
     });
   }, []);
 
+  // A text query is shelf-wide: the backend ignores group_id while `q` is
+  // set, so every grid labels each result's group while searching.
+  const searching = debouncedQ.trim() !== "";
+
   // "With workflow" narrows the prompt shelf like a filter, even though it is
   // chosen in the sort menu — an empty result must read as "nothing matched".
   const anyFilter =
-    debouncedQ.trim() !== "" ||
+    searching ||
     selectedTags.length > 0 ||
     models.length > 0 ||
     (mode === "prompt" && sort === "workflow");
@@ -637,13 +641,15 @@ function Shell() {
   }, [setLang]);
 
   const loadCards = useCallback(async () => {
+    const q = debouncedQ.trim();
     const filter: ListFilter = {
-      q: debouncedQ.trim() || null,
+      q: q || null,
       tags: selectedTags,
       match_all_tags: matchAllTags,
       min_rating: 0,
       sort: promptSort,
-      group_id: groupId || null,
+      // A text query is shelf-wide; the group only scopes browsing and tags.
+      group_id: q ? null : groupId || null,
       models: promptModels,
     };
     try {
@@ -701,13 +707,15 @@ function Shell() {
   }, []);
 
   const loadLoras = useCallback(async () => {
+    const q = debouncedQ.trim();
     const filter: ListFilter = {
-      q: debouncedQ.trim() || null,
+      q: q || null,
       tags: selectedTags,
       match_all_tags: matchAllTags,
       min_rating: 0,
       sort: loraSort,
-      group_id: loraGroupId || null,
+      // A text query is shelf-wide; the group only scopes browsing and tags.
+      group_id: q ? null : loraGroupId || null,
       models: loraModels,
     };
     try {
@@ -2613,6 +2621,7 @@ function Shell() {
         }}
         shown={activeCards.length}
         filtering={anyFilter}
+        searching={searching}
         group={currentGroup}
         onOpenGroups={() => {
           setDraftsView(false);
@@ -2731,6 +2740,7 @@ function Shell() {
                     onToggleSelect={toggleSelect}
                     onTogglePin={toggleCardPin}
                     groups={groups}
+                    searching={searching}
                     scrollRef={scrollRef}
                   />
                 ) : (
@@ -2745,6 +2755,7 @@ function Shell() {
                     onToggleSelect={toggleSelect}
                     onTogglePin={toggleCardPin}
                     groups={groups}
+                    searching={searching}
                     scrollRef={scrollRef}
                   />
                 )}
@@ -2767,6 +2778,7 @@ function Shell() {
                     onToggleSelect={toggleSelect}
                     onTogglePin={toggleLoraPin}
                     groups={loraGroups}
+                    searching={searching}
                     families={groupedFamilies}
                     onOpenFamily={setFamilyOpenId}
                     onToggleFamilyPin={toggleFamilyPin}
@@ -2785,6 +2797,7 @@ function Shell() {
                     onToggleSelect={toggleSelect}
                     onTogglePin={toggleLoraPin}
                     groups={loraGroups}
+                    searching={searching}
                     families={groupedFamilies}
                     onOpenFamily={setFamilyOpenId}
                     onToggleFamilyPin={toggleFamilyPin}

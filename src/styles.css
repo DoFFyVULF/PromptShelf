@@ -1740,6 +1740,150 @@ html.dark-gallery {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--tile-tint) 16%, transparent);
 }
 
+/* ------------------------------------------------------- search shelf mark
+
+   While a text query is active the shelf is one mixed list across every group,
+   so each result wears a small index tab naming where it lives: the group's
+   colour as a spine strip, its glyph, and its name. Paper cards set the tab on
+   card stock; Explore photos float it as tinted glass over the image. It
+   exists only during search — normal browsing keeps the quiet footer dot. */
+
+.group-mark {
+  --mark-tint: var(--group-tint, var(--color-muted));
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px 0 9px;
+  overflow: hidden;
+  border-radius: 4px 10px 10px 4px;
+  border: 1px solid color-mix(in oklab, var(--mark-tint) 30%, var(--color-hairline));
+  background: color-mix(in oklab, var(--mark-tint) 9%, var(--color-card));
+  color: color-mix(in oklab, var(--mark-tint) 52%, var(--color-ink));
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.002em;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55);
+  transform-origin: left center;
+  animation: group-mark-in 0.26s var(--ease-apple) both;
+}
+.dark .group-mark {
+  --mark-tint: var(--group-tint-dark, var(--group-tint, var(--color-muted)));
+  border-color: color-mix(in oklab, var(--mark-tint) 34%, var(--color-hairline));
+  background: color-mix(in oklab, var(--mark-tint) 15%, var(--color-card));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.group-mark__spine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--mark-tint);
+  opacity: 0.9;
+}
+.group-mark__glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--mark-tint);
+}
+.group-mark__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Over a photo the surface is always dark, so the tab leans on the lifted
+   sibling for any custom hex and brightens dark palette keys toward white. */
+.group-mark--glass {
+  --mark-tint: color-mix(
+    in oklab,
+    var(--group-tint-dark, var(--group-tint, #a1a1aa)) 78%,
+    white
+  );
+  border-color: rgb(255 255 255 / 0.16);
+  background: color-mix(in oklab, var(--mark-tint) 16%, rgb(18 18 21 / 0.58));
+  color: rgb(255 255 255 / 0.94);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 6px 16px -8px rgb(0 0 0 / 0.55);
+}
+.group-mark--glass .group-tint,
+.dark .group-mark--glass .group-tint {
+  color: var(--mark-tint);
+}
+.group-mark--glass .group-tint-bg,
+.dark .group-mark--glass .group-tint-bg {
+  background-color: var(--mark-tint);
+}
+@keyframes group-mark-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .group-mark {
+    animation: none;
+  }
+}
+
+/* Explore wall: search marks and the photo's own top labels share one
+   top-left stack, so labels always flow below the marks (even when a deck's
+   marks wrap) and the photo keeps one clean reading order. */
+.xpl-top-stack {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 46px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.xpl-top-stack .xpl-static-top {
+  position: static;
+  inset: auto;
+  max-width: 100%;
+}
+.xpl-group-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+/* Tabs keep their natural width and break to a second row when a multi-group
+   deck cannot fit them; within a row a very long name still ellipsizes inside
+   its tab (title/aria carry the full name). */
+.xpl-group-marks .group-mark {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.xpl-card.is-selecting .xpl-top-stack {
+  left: 42px;
+  right: 10px;
+}
+.xpl-card.is-searching .xpl-top {
+  top: 28px;
+}
+
 /* One-shot wash when a card is filed into another group (or its group's
    Appearance colour is edited). Paint is static; only opacity and scale move,
    so the blur stays on the compositor. */

@@ -7,7 +7,9 @@ import { useLoraUpdatesSummary } from "../lib/loraUpdates";
 import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
 import { CARD_DRAG_TYPE } from "./Grid";
+import { distinctMemberGroups, GroupMark } from "./GroupMark";
 import type { LoraFamily } from "../lib/loraFamilies";
+import type { GroupInfo } from "../lib/types";
 
 interface LoraFamilyTileProps {
   family: LoraFamily;
@@ -20,6 +22,9 @@ interface LoraFamilyTileProps {
   delay: number;
   /** First-screen tiles keep the staggered entrance; scrolled-in ones do not. */
   enter: boolean;
+  /** Group metadata for the search-only shelf marks of each member. */
+  groupsById: Map<string, GroupInfo>;
+  searching: boolean;
 }
 
 /**
@@ -37,6 +42,8 @@ export function LoraFamilyTile({
   onToggleSelect,
   delay,
   enter,
+  groupsById,
+  searching,
 }: LoraFamilyTileProps) {
   const { t, lang, formatDate } = useI18n();
   const reduce = useReducedMotion() ?? false;
@@ -45,6 +52,9 @@ export function LoraFamilyTile({
   const [stagger] = useState(() => Math.min(delay, 320));
   // A deck mounted by the virtual window after the first beat stays quiet.
   const [entrance] = useState(enter);
+  // Cross-group search can fold variants filed under different groups into
+  // one deck; each distinct group earns its shelf mark, in member order.
+  const memberGroups = searching ? distinctMemberGroups(family, groupsById) : [];
 
   // The deck is one shelf entry: it only reads as pinned when every variant
   // is, and toggling it pins the whole group at once.
@@ -249,6 +259,13 @@ export function LoraFamilyTile({
       </div>
 
       <div className={`flex min-h-0 flex-1 flex-col px-3.5 pt-2.5 pb-3 transition-opacity duration-200 ease-out ${dragging ? "opacity-35" : ""}`}>
+        {memberGroups.length > 0 && (
+          <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
+            {memberGroups.map(({ key, group }, index) => (
+              <GroupMark key={key} group={group} delay={index * 45} />
+            ))}
+          </div>
+        )}
         <p className="line-clamp-2 min-h-[2.2em] text-[13.5px] font-semibold leading-[1.38] tracking-[-0.01em] text-ink">
           {family.name}
         </p>

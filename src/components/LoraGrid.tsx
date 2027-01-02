@@ -12,6 +12,7 @@ import { useTintFlash } from "../lib/tintFlash";
 import { GRID_GAP, useEntranceWindow, useVirtualGrid, VirtualRow } from "../lib/virtualGrid";
 import { attachCardGhost } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
+import { GroupMark } from "./GroupMark";
 import { ImportJobTile, type ImportJob } from "./ImportJobs";
 import { CARD_DRAG_TYPE } from "./Grid";
 import { LoraFamilyTile } from "./LoraFamilyTile";
@@ -38,6 +39,8 @@ interface LoraGridProps {
   onToggleFamilySelect: (memberIds: string[]) => void;
   /** Group Appearance colours, resolved per tile so a colour edit re-tints the shelf. */
   groups: GroupInfo[];
+  /** Text query active: the shelf is a cross-group result list. */
+  searching: boolean;
   /** The shelf's scroll container, used to window the rows. */
   scrollRef: RefObject<HTMLElement | null>;
 }
@@ -52,10 +55,10 @@ interface LoraTileProps {
   selected: boolean;
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
-  /** The lora's group Appearance colour; "" leaves the tile neutral. */
-  tint: string;
-  /** Group name behind the quiet colour dot. */
-  groupName: string;
+  /** The lora's group; null/untinted leaves the tile neutral. */
+  group: GroupInfo | null;
+  /** Shows the search-only shelf mark naming this tile's group. */
+  searching: boolean;
 }
 
 function LoraTileBase({
@@ -67,11 +70,13 @@ function LoraTileBase({
   selected,
   onToggleSelect,
   onTogglePin,
-  tint,
-  groupName
+  group,
+  searching
 }: LoraTileProps) {
   const { formatDate, t } = useI18n();
   const reduced = useReducedMotion();
+  const tint = group?.color ?? "";
+  const groupName = group?.name ?? "";
   const tintStyle = tint ? groupColorStyle(tint) : undefined;
   const tinted = Boolean(tintStyle);
   const tintFlash = useTintFlash(tint);
@@ -278,6 +283,11 @@ function LoraTileBase({
       </div>
 
       <div className={`flex min-h-0 flex-1 flex-col px-3.5 pt-2.5 pb-3 transition-opacity duration-200 ease-out ${dragging ? "opacity-35" : ""}`}>
+        {searching && (
+          <div className="mb-2 flex min-w-0">
+            <GroupMark group={group} />
+          </div>
+        )}
         <p className="line-clamp-2 min-h-[2.2em] text-[13.5px] font-semibold leading-[1.38] tracking-[-0.01em] text-ink">
           {lora.name}
         </p>
@@ -340,8 +350,8 @@ const LoraTile = memo(LoraTileBase, (a: LoraTileProps, b: LoraTileProps) => (
   a.onOpen === b.onOpen &&
   a.onToggleSelect === b.onToggleSelect &&
   a.onTogglePin === b.onTogglePin &&
-  a.tint === b.tint &&
-  a.groupName === b.groupName
+  a.group === b.group &&
+  a.searching === b.searching
 ));
 
 type LoraEntry =
@@ -362,6 +372,7 @@ interface LoraRowProps {
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
   onToggleFamilySelect: (memberIds: string[]) => void;
   groupsById: Map<string, GroupInfo>;
+  searching: boolean;
 }
 
 /**
@@ -382,7 +393,8 @@ const LoraRow = memo(function LoraRow({
   onOpenFamily,
   onToggleFamilyPin,
   onToggleFamilySelect,
-  groupsById
+  groupsById,
+  searching
 }: LoraRowProps) {
   return (
     <>
@@ -405,11 +417,13 @@ const LoraRow = memo(function LoraRow({
                 onToggleSelect={onToggleFamilySelect}
                 delay={enter ? index * 28 : 0}
                 enter={enter}
+                groupsById={groupsById}
+                searching={searching}
               />
             </TileShell>
           );
         }
-        const group = groupsById.get(entry.lora.group_id);
+        const group = groupsById.get(entry.lora.group_id) ?? null;
         return (
           <TileShell key={entry.key} pinned={entry.lora.pinned}>
             <LoraTile
@@ -421,8 +435,8 @@ const LoraRow = memo(function LoraRow({
               selected={selection.includes(entry.lora.id)}
               onToggleSelect={onToggleSelect}
               onTogglePin={onTogglePin}
-              tint={group?.color ?? ""}
-              groupName={group?.name ?? ""}
+              group={group}
+              searching={searching}
             />
           </TileShell>
         );
@@ -431,7 +445,7 @@ const LoraRow = memo(function LoraRow({
   );
 });
 
-export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, onToggleFamilySelect, groups, scrollRef }: LoraGridProps) {
+export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, selectMode, selection, onToggleSelect, onTogglePin, families, onOpenFamily, onToggleFamilyPin, onToggleFamilySelect, groups, searching, scrollRef }: LoraGridProps) {
   const entering = useEntranceWindow();
   const groupsById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   // Members disappear from the grid and are represented by one deck tile at
@@ -503,6 +517,7 @@ export function LoraGrid({ loras, jobs, onJobRetry, onJobDismiss, onOpen, select
                   onToggleFamilyPin={onToggleFamilyPin}
                   onToggleFamilySelect={onToggleFamilySelect}
                   groupsById={groupsById}
+                  searching={searching}
                 />
               </VirtualRow>
             );

@@ -9,6 +9,9 @@ export const ru: Record<DictKey, string> = {
   "search.placeholder": "Поиск по промптам, заметкам, тегам…",
   "search.placeholderLora": "Поиск по лорам…",
   "search.shortcut": "F",
+  "search.groupHint": "Группа «{name}»",
+  "search.allGroups": "Все группы",
+  "search.scopeHint": "Поиск идёт по всем группам",
 
   "action.new": "Новый промпт",
   "action.newLora": "Новая лора",

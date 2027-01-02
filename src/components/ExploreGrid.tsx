@@ -21,6 +21,7 @@ import { useCardSize } from "../lib/cardSize";
 import { useEntranceWindow } from "../lib/virtualGrid";
 import { attachCardGhost, EXPLORE_GHOST_SCALE } from "../lib/dragGhost";
 import { GridImage } from "./GridImage";
+import { distinctMemberGroups, GroupMark } from "./GroupMark";
 import { ImportJobTile, type ImportJob } from "./ImportJobs";
 import { CARD_DRAG_TYPE } from "./Grid";
 import { TileShell } from "./PinShell";
@@ -245,8 +246,8 @@ interface ExploreCardProps {
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
   selection: string[];
-  tint: string;
-  groupName: string;
+  group: GroupInfo | null;
+  searching: boolean;
 }
 
 function ExploreCardBase({
@@ -260,11 +261,13 @@ function ExploreCardBase({
   onToggleSelect,
   onTogglePin,
   selection,
-  tint,
-  groupName,
+  group,
+  searching,
 }: ExploreCardProps) {
   const { formatDate, t, lang } = useI18n();
   const reduced = useReducedMotion();
+  const tint = group?.color ?? "";
+  const groupName = group?.name ?? "";
   const tintStyle = tint ? groupColorStyle(tint) : undefined;
   const tinted = Boolean(tintStyle);
   const tintFlash = useTintFlash(tint);
@@ -306,7 +309,9 @@ function ExploreCardBase({
     <motion.article
       className={`xpl-card group ${entrance ? "anim-tile " : ""}${
         tinted ? "is-tinted " : ""
-      }${card.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}`}
+      }${card.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}${
+        searching ? "is-searching " : ""
+      }${selectMode ? "is-selecting " : ""}`}
       style={{
         ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
         ...tintStyle,
@@ -379,6 +384,14 @@ function ExploreCardBase({
       </div>
 
       <span aria-hidden className="xpl-scrim" />
+
+      {searching && (
+        <div className="xpl-top-stack">
+          <div className="xpl-group-marks">
+            <GroupMark group={group} variant="glass" />
+          </div>
+        </div>
+      )}
 
       {/* top badges: what the photo cannot say about itself */}
       <div className={`${REVEAL_CLASS} xpl-top`}>
@@ -480,8 +493,8 @@ const ExploreCard = memo(ExploreCardBase, (a: ExploreCardProps, b: ExploreCardPr
   a.onOpen === b.onOpen &&
   a.onToggleSelect === b.onToggleSelect &&
   a.onTogglePin === b.onTogglePin &&
-  a.tint === b.tint &&
-  a.groupName === b.groupName
+  a.group === b.group &&
+  a.searching === b.searching
 ));
 
 // ------------------------------------------------------------------ lora card
@@ -496,8 +509,8 @@ interface ExploreLoraCardProps {
   onOpen: (id: string) => void;
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
-  tint: string;
-  groupName: string;
+  group: GroupInfo | null;
+  searching: boolean;
 }
 
 function ExploreLoraCardBase({
@@ -510,11 +523,13 @@ function ExploreLoraCardBase({
   onOpen,
   onToggleSelect,
   onTogglePin,
-  tint,
-  groupName,
+  group,
+  searching,
 }: ExploreLoraCardProps) {
   const { formatDate, t } = useI18n();
   const reduced = useReducedMotion();
+  const tint = group?.color ?? "";
+  const groupName = group?.name ?? "";
   const tintStyle = tint ? groupColorStyle(tint) : undefined;
   const tinted = Boolean(tintStyle);
   const tintFlash = useTintFlash(tint);
@@ -564,7 +579,9 @@ function ExploreLoraCardBase({
     <motion.article
       className={`xpl-card group ${entrance ? "anim-tile " : ""}${
         tinted ? "is-tinted " : ""
-      }${lora.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}`}
+      }${lora.pinned ? "is-pinned " : ""}${dragging ? "is-dragging " : ""}${
+        searching ? "is-searching " : ""
+      }${selectMode ? "is-selecting " : ""}`}
       style={{
         ...(entrance ? { animationDelay: `${stagger}ms` } : {}),
         ...tintStyle,
@@ -632,38 +649,45 @@ function ExploreLoraCardBase({
 
       <span aria-hidden className="xpl-scrim" />
 
-      {/* The model type is identity, not hover detail — it stays on the photo
-          like CivitAI's own model label. The installed seal joins it only while
-          the card is addressed, then hands the photo back on leave. */}
-      {!selectMode && (lora.primary_tag || lora.downloaded) && (
-        <div className="xpl-static-top">
-          {lora.primary_tag && <span className="xpl-kind">{lora.primary_tag}</span>}
-          {lora.downloaded && (
-            <span
-              ref={seal.badgeRef}
-              className="xpl-dl"
-              role="img"
-              aria-label={t("lora.downloaded")}
-              title={t("lora.downloaded.hint")}
-            >
-              <span ref={seal.haloRef} aria-hidden className="xpl-dl__halo" />
-              <span aria-hidden className="xpl-dl__check">
-                <svg viewBox="0 0 24 24" fill="none">
-                  <path
-                    ref={seal.tickRef}
-                    d="M5.5 12.7 10 17.2 18.6 7.6"
-                    stroke="currentColor"
-                    strokeWidth="3.4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+      {/* Search marks and the model-type labels share one top-left stack so
+          the labels flow below the mark row, even when a multi-group deck
+          wraps its marks. */}
+      <div className="xpl-top-stack">
+        {searching && (
+          <div className="xpl-group-marks">
+            <GroupMark group={group} variant="glass" />
+          </div>
+        )}
+        {!selectMode && (lora.primary_tag || lora.downloaded) && (
+          <div className="xpl-static-top">
+            {lora.primary_tag && <span className="xpl-kind">{lora.primary_tag}</span>}
+            {lora.downloaded && (
+              <span
+                ref={seal.badgeRef}
+                className="xpl-dl"
+                role="img"
+                aria-label={t("lora.downloaded")}
+                title={t("lora.downloaded.hint")}
+              >
+                <span ref={seal.haloRef} aria-hidden className="xpl-dl__halo" />
+                <span aria-hidden className="xpl-dl__check">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path
+                      ref={seal.tickRef}
+                      d="M5.5 12.7 10 17.2 18.6 7.6"
+                      stroke="currentColor"
+                      strokeWidth="3.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span className="xpl-dl__label">{t("lora.downloaded")}</span>
               </span>
-              <span className="xpl-dl__label">{t("lora.downloaded")}</span>
-            </span>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+      </div>
 
       {!selectMode && !dragging && (
         <div
@@ -768,8 +792,8 @@ const ExploreLoraCard = memo(ExploreLoraCardBase, (a: ExploreLoraCardProps, b: E
   a.onOpen === b.onOpen &&
   a.onToggleSelect === b.onToggleSelect &&
   a.onTogglePin === b.onTogglePin &&
-  a.tint === b.tint &&
-  a.groupName === b.groupName
+  a.group === b.group &&
+  a.searching === b.searching
 ));
 
 // ------------------------------------------------------------------ family card
@@ -784,6 +808,8 @@ interface ExploreFamilyCardProps {
   onOpen: (id: string) => void;
   onTogglePin: (memberIds: string[], pinned: boolean) => void;
   onToggleSelect: (memberIds: string[]) => void;
+  groupsById: Map<string, GroupInfo>;
+  searching: boolean;
 }
 
 function ExploreFamilyCardBase({
@@ -796,12 +822,15 @@ function ExploreFamilyCardBase({
   onOpen,
   onTogglePin,
   onToggleSelect,
+  groupsById,
+  searching,
 }: ExploreFamilyCardProps) {
   const { t, lang, formatDate } = useI18n();
   const reduced = useReducedMotion();
   const [dragging, setDragging] = useState(false);
   const [stagger] = useState(() => Math.min(delay, 320));
   const [entrance] = useState(enter);
+  const familyGroups = searching ? distinctMemberGroups(family, groupsById) : [];
   const pinned = family.members.every((lora) => lora.pinned);
   const memberIds = family.members.map((lora) => lora.id);
   const updateSummary = useLoraUpdatesSummary(memberIds);
@@ -849,7 +878,9 @@ function ExploreFamilyCardBase({
     <motion.article
       className={`xpl-card group ${entrance ? "anim-tile " : ""}${
         pinned ? "is-pinned " : ""
-      }${dragging ? "is-dragging " : ""}`}
+      }${dragging ? "is-dragging " : ""}${
+        searching ? "is-searching " : ""
+      }${selectMode ? "is-selecting " : ""}`}
       style={entrance ? { animationDelay: `${stagger}ms` } : undefined}
       onClick={activate}
       role="button"
@@ -895,14 +926,23 @@ function ExploreFamilyCardBase({
 
       {/* The deck reads as a deck even before the hover: a blue reason badge
           and the variant count, both borrowed from the paper family tile. */}
-      <div className="xpl-static-top">
-        <span className="xpl-kind is-deck">
-          {t(family.reason === "version" ? "family.badge.version" : "family.badge.model")}
-        </span>
-        <span className="xpl-glass">
-          <Layers2 size={10.5} strokeWidth={2.2} />
-          {n}
-        </span>
+      <div className="xpl-top-stack">
+        {familyGroups.length > 0 && (
+          <div className="xpl-group-marks">
+            {familyGroups.map(({ key, group }, index) => (
+              <GroupMark key={key} group={group} variant="glass" delay={index * 45} />
+            ))}
+          </div>
+        )}
+        <div className="xpl-static-top">
+          <span className="xpl-kind is-deck">
+            {t(family.reason === "version" ? "family.badge.version" : "family.badge.model")}
+          </span>
+          <span className="xpl-glass">
+            <Layers2 size={10.5} strokeWidth={2.2} />
+            {n}
+          </span>
+        </div>
       </div>
 
       {!selectMode && !dragging && (
@@ -1121,6 +1161,8 @@ interface ExploreCardGridProps {
   onToggleSelect: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
   groups: GroupInfo[];
+  /** Text query active: the wall is a cross-group result list. */
+  searching: boolean;
   scrollRef: RefObject<HTMLElement | null>;
 }
 
@@ -1135,6 +1177,7 @@ export function ExploreCardGrid({
   onToggleSelect,
   onTogglePin,
   groups,
+  searching,
   scrollRef,
 }: ExploreCardGridProps) {
   const entering = useEntranceWindow();
@@ -1188,8 +1231,8 @@ export function ExploreCardGrid({
                     onToggleSelect={onToggleSelect}
                     onTogglePin={onTogglePin}
                     selection={selection}
-                    tint={group?.color ?? ""}
-                    groupName={group?.name ?? ""}
+                    group={group ?? null}
+                    searching={searching}
                   />
                 </TileShell>
               </WallCell>
@@ -1219,6 +1262,7 @@ interface ExploreLoraGridProps {
   onToggleFamilyPin: (memberIds: string[], pinned: boolean) => void;
   onToggleFamilySelect: (memberIds: string[]) => void;
   groups: GroupInfo[];
+  searching: boolean;
   scrollRef: RefObject<HTMLElement | null>;
 }
 
@@ -1237,6 +1281,7 @@ export function ExploreLoraGrid({
   onToggleFamilyPin,
   onToggleFamilySelect,
   groups,
+  searching,
   scrollRef,
 }: ExploreLoraGridProps) {
   const entering = useEntranceWindow();
@@ -1325,6 +1370,8 @@ export function ExploreLoraGrid({
                       onOpen={onOpenFamily}
                       onTogglePin={onToggleFamilyPin}
                       onToggleSelect={onToggleFamilySelect}
+                      groupsById={groupsById}
+                      searching={searching}
                     />
                   </TileShell>
                 </WallCell>
@@ -1350,8 +1397,8 @@ export function ExploreLoraGrid({
                     onOpen={onOpen}
                     onToggleSelect={onToggleSelect}
                     onTogglePin={onTogglePin}
-                    tint={group?.color ?? ""}
-                    groupName={group?.name ?? ""}
+                    group={group ?? null}
+                    searching={searching}
                   />
                 </TileShell>
               </WallCell>
