@@ -2621,7 +2621,6 @@ function Shell() {
         }}
         shown={activeCards.length}
         filtering={anyFilter}
-        searching={searching}
         group={currentGroup}
         onOpenGroups={() => {
           setDraftsView(false);

@@ -8,8 +8,6 @@ export const en = {
   "search.placeholderLora": "Search loras…",
   "search.shortcut": "F",
   "search.groupHint": "In group {name}",
-  "search.allGroups": "All groups",
-  "search.scopeHint": "Search runs across every group",
 
   "action.new": "New prompt",
   "action.newLora": "New lora",

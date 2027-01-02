@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, ChevronDown, Folder, ListChecks, NotebookPen, Search, Tag, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Folder, ListChecks, NotebookPen, Tag, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { groupColorStyle } from "../lib/groupStyle";
 import type { GroupInfo, TagCount } from "../lib/types";
@@ -12,8 +12,6 @@ interface FilterBarProps {
   onClear: () => void;
   shown: number;
   filtering: boolean;
-  /** Text query active: results span every group regardless of the chip. */
-  searching?: boolean;
   group: GroupInfo | null;
   onOpenGroups: () => void;
   onOpenTags: () => void;
@@ -40,7 +38,6 @@ export function FilterBar({
   onClear,
   shown,
   filtering,
-  searching,
   group,
   onOpenGroups,
   onOpenTags,
@@ -76,16 +73,6 @@ export function FilterBar({
         </span>
         <ChevronDown size={12} className="text-faint" />
       </button>
-
-      {searching && (
-        <span
-          title={t("search.scopeHint")}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-dashed border-hairline px-2.5 text-[12px] font-medium text-muted"
-        >
-          <Search size={12} className="text-faint" aria-hidden />
-          {t("search.allGroups")}
-        </span>
-      )}
 
       <button
         type="button"
