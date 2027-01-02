@@ -92,6 +92,8 @@ fn test_any_and_all_tag_filters_on_both_shelves() {
                 assert_eq!(list_ids(&filter), expected, "lora={lora}, all={match_all_tags}, tags={tags:?}");
             }
         }
+        // A text query searches the whole shelf: group_id is ignored while `q`
+        // is present, so "extra" in g2 joins "both" in g1.
         let filter = ListFilter {
             q: Some("sample".into()),
             tags: vec!["portrait".into(), "film".into()],
@@ -100,7 +102,22 @@ fn test_any_and_all_tag_filters_on_both_shelves() {
             group_id: Some("g1".into()),
             ..no_filter()
         };
-        assert_eq!(list_ids(&filter), vec!["both"]);
+        assert_eq!(list_ids(&filter), vec!["both", "extra"]);
+        // Without a query the group filter still scopes browsing; a blank
+        // query counts as no query.
+        let scoped = ListFilter {
+            tags: vec!["portrait".into()],
+            group_id: Some("g1".into()),
+            ..no_filter()
+        };
+        assert_eq!(list_ids(&scoped), vec!["a", "both"]);
+        let blank_q = ListFilter {
+            q: Some("   ".into()),
+            tags: vec!["portrait".into()],
+            group_id: Some("g1".into()),
+            ..no_filter()
+        };
+        assert_eq!(list_ids(&blank_q), vec!["a", "both"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

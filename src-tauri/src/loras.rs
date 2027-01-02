@@ -158,6 +158,11 @@ fn build_filter_sql(filter: &ListFilter) -> (String, Vec<rusqlite::types::Value>
     use rusqlite::types::Value;
     let mut clauses: Vec<String> = Vec::new();
     let mut vals: Vec<Value> = Vec::new();
+    let searching = filter
+        .q
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
 
     if let Some(q) = filter.q.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
         let escaped = q
@@ -205,9 +210,14 @@ fn build_filter_sql(filter: &ListFilter) -> (String, Vec<rusqlite::types::Value>
         vals.push(Value::Integer(min_rating));
     }
 
-    if let Some(g) = filter.group_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        clauses.push("c.group_id = ?".to_string());
-        vals.push(Value::Text(g.to_string()));
+    // A text query is a shelf-wide lookup: matches surface from every group,
+    // each carrying its group mark in the UI. The active group still scopes
+    // normal browsing and tag filters when there is no query.
+    if !searching {
+        if let Some(g) = filter.group_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            clauses.push("c.group_id = ?".to_string());
+            vals.push(Value::Text(g.to_string()));
+        }
     }
 
     let models: Vec<String> = filter
